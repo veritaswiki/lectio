@@ -148,9 +148,10 @@ class MainActivity : AppCompatActivity() {
         setBackgroundColor(if (isSystemNightMode()) COLOR_DARK_BG else COLOR_LIGHT_BG)
         overScrollMode = View.OVER_SCROLL_NEVER
 
+        val wv = this
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
-            setAcceptThirdPartyCookies(this@apply, true)
+            setAcceptThirdPartyCookies(wv, true)
         }
 
         settings.apply {
