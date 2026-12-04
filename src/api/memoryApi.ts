@@ -29,6 +29,7 @@ export const memoryApi = {
     target_retention?: number;
     include_unseen?: boolean;
     topic_id?: string | null;
+    stream_limit?: number;
   }) =>
     request<StreamQueuePayload>(
       withQuery('/api/stream', {
@@ -36,6 +37,7 @@ export const memoryApi = {
         target_retention: params.target_retention,
         include_unseen: params.include_unseen,
         topic_id: params.topic_id || undefined,
+        stream_limit: params.stream_limit,
       }),
     ),
 
@@ -119,11 +121,13 @@ export const memoryApi = {
     duration_ms: number;
     target_retention?: number;
     include_unseen?: boolean;
+    stream_limit?: number;
   }) => postJson<ReviewSubmissionResult>('/api/reviews', input),
 
-  undoReview: () =>
+  undoReview: (input?: { stream_limit?: number }) =>
     postJson<{ undone_card_id: string; remaining_undo_depth: number; stream: StreamQueuePayload }>(
       '/api/reviews/undo',
+      input ?? {},
     ),
 
   createOcclusionCards: (input: {

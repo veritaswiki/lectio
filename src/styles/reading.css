@@ -553,7 +553,9 @@
 }
 
 .prose.is-long-doc .blk:not(.is-editing) { content-visibility: auto; contain-intrinsic-size: auto 56px; }
-.blk + .blk { margin-top: 1.15em; }
+.blk-virt-spacer { flex: 0 0 auto; width: 100%; pointer-events: none; contain: strict; }
+.blk + .blk,
+.blk-virt-spacer + .blk { margin-top: 1.15em; }
 .blk:hover { background: color-mix(in srgb, var(--ink-1) 2.2%, transparent); }
 .blk.is-current { background: transparent; box-shadow: none; }
 .blk.is-reader-focus { background: var(--bg-surface); }
@@ -641,8 +643,8 @@
 
 .blk blockquote {
   margin: 0;
-  padding: 4px 0 4px 18px;
-  border-left: 1px solid var(--border-strong);
+  padding: 5px 0 5px 18px;
+  border-left: 2.5px solid color-mix(in srgb, var(--accent) 42%, var(--border-strong));
   color: var(--ink-2);
   font-style: italic;
 }
@@ -761,38 +763,13 @@
   padding: 0 2px;
 }
 
-/* CSS Custom Highlights API (Fine-Press Low-Noise Underlines — Zero Heavy Blocks) */
-::highlight(symbiote-vocab-lv2) {
-  background-color: var(--vocab-lv2);
-  text-decoration: underline;
-  text-decoration-color: var(--vocab-lv2-line);
-  text-decoration-thickness: 1.35px;
-  text-underline-offset: 3.5px;
-}
-
-::highlight(symbiote-vocab-lv1) {
-  background-color: var(--vocab-lv1);
-  text-decoration: underline;
-  text-decoration-color: var(--vocab-lv1-line);
-  text-decoration-thickness: 1.5px;
-  text-underline-offset: 3.5px;
-}
-
-::highlight(symbiote-vocab-lv3) {
-  background-color: var(--vocab-lv3);
-  text-decoration: underline;
-  text-decoration-color: var(--vocab-lv3-line);
-  text-decoration-thickness: 1.2px;
-  text-underline-offset: 3.5px;
-}
-
-::highlight(symbiote-vocab-lv4) {
-  background-color: transparent;
-  text-decoration: underline dotted;
-  text-decoration-color: var(--vocab-lv4-line);
-  text-decoration-thickness: 1.2px;
-  text-underline-offset: 3.5px;
-}
+/* CSS Custom Highlights API (Fine-Press Paper-Tint Highlights — Zero Descender Collision)
+   Note: Chromium ::highlight() ignores text-underline-offset & text-decoration-skip-ink,
+   so learned-word tiers use calm editorial tint washes rather than colliding underlines. */
+::highlight(symbiote-vocab-lv2) { background-color: var(--vocab-lv2); }
+::highlight(symbiote-vocab-lv1) { background-color: var(--vocab-lv1); }
+::highlight(symbiote-vocab-lv3) { background-color: var(--vocab-lv3); }
+::highlight(symbiote-vocab-lv4) { background-color: var(--vocab-lv4); }
 
 /* When POS colored underlines are active, vocab levels render soft background only */
 ::highlight(symbiote-vocab-lv1-bg) { background-color: var(--vocab-lv1); }
@@ -800,12 +777,14 @@
 ::highlight(symbiote-vocab-lv3-bg) { background-color: var(--vocab-lv3); }
 ::highlight(symbiote-vocab-lv4-bg) { background-color: var(--vocab-lv4); }
 
+/* Direct RGBA token avoids Chromium color-mix() currentColor fallback inside ::highlight() */
 ::highlight(symbiote-vocab-new) {
   background-color: transparent;
   text-decoration: underline dotted;
-  text-decoration-color: color-mix(in srgb, var(--cobalt) 52%, transparent);
-  text-decoration-thickness: 1.35px;
-  text-underline-offset: 3.5px;
+  text-decoration-color: var(--vocab-new-line);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  text-decoration-skip-ink: auto;
 }
 
 ::highlight(symbiote-vocab-known) {
@@ -1806,8 +1785,8 @@ button.vocab-pos-badge:hover:not(:disabled) {
 @media (max-width: 600px) {
   .doc-header { padding: 20px 14px 6px; }
   .doc-bar-wrap { padding: 6px 14px 6px; margin-bottom: 12px; }
-  .doc-scroll { padding: 8px 8px 96px; }
-  .doc-prose { padding: 0 12px; }
+  .doc-scroll { padding: 8px 8px calc(108px + env(safe-area-inset-bottom, 0px)); }
+  .doc-prose { padding: 0 12px 32px; }
 
   .blk-gutter,
   .blk-sec-num { display: none; }
@@ -2098,8 +2077,8 @@ button.vocab-pos-badge:hover:not(:disabled) {
 }
 
 .lex-block { display: flex; flex-direction: column; gap: 10px; }
-.lex-textarea { min-height: 78px; border-color: transparent; background: var(--bg-surface); }
-.lex-textarea-sm { min-height: 62px; border-color: transparent; background: var(--bg-surface); }
+.lex-textarea { min-height: 78px; border-color: transparent; background: var(--bg-surface); resize: none; }
+.lex-textarea-sm { min-height: 62px; border-color: transparent; background: var(--bg-surface); resize: none; }
 
 .lex-textarea:hover:not(:focus),
 .lex-textarea-sm:hover:not(:focus) { border-color: var(--border); }

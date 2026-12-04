@@ -118,6 +118,9 @@ export const contentApi = {
   getReadingActivity: (days = 14) =>
     request<ReadingActivityPayload>(withQuery('/api/analytics/reading-activity', { days })),
 
+  listExtracts: (topicId?: string | null) =>
+    request<Extract[]>(withQuery('/api/extracts', { topic_id: topicId || undefined })),
+
   // ── Extracts ────────────────────────────────────────────────────
   createExtract: (input: {
     topic_id: string;

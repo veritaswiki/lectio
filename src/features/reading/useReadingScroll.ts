@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { findCurrentBlock } from '../../../shared/scrollMath.ts';
 import { computeScrollProgress } from '../../app/shortcuts.ts';
 import { scrollBehavior } from '../../ui/motion.ts';
+import { VIRTUAL_BLOCKS_HANDLES } from '../editor/useVirtualBlocks.ts';
 
 export interface ScrollProgressState {
   ratio: number;
@@ -39,6 +40,8 @@ export function useReadingScroll({
   const progressFillRef = useRef<HTMLDivElement | null>(null);
   const offsetsRef = useRef<number[] | null>(null);
   const rafRef = useRef<number | null>(null);
+  const blockSettleTimerRef = useRef<number | null>(null);
+  const pendingBlockRef = useRef<number>(initialReadOffset);
   const prevTopicIdRef = useRef<string | null>(topicId);
 
   const [currentBlock, setCurrentBlock] = useState(initialReadOffset);
@@ -64,6 +67,10 @@ export function useReadingScroll({
         cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
       }
+      if (blockSettleTimerRef.current !== null) {
+        window.clearTimeout(blockSettleTimerRef.current);
+        blockSettleTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -82,9 +89,25 @@ export function useReadingScroll({
   const syncScrollMetrics = useCallback(() => {
     const wrap = scrollRef.current;
     if (!wrap) return;
-    const offsets = offsetsRef.current ?? measureOffsets();
-    const nextBlock = findCurrentBlock(offsets, wrap.scrollTop + 96);
-    setCurrentBlock((prev) => (prev === nextBlock ? prev : nextBlock));
+    const prose = proseRef.current;
+    const virtHandle = prose ? VIRTUAL_BLOCKS_HANDLES.get(prose) : undefined;
+    const nextBlock = virtHandle && prose
+      ? virtHandle.getBlockIndexAtOffset(Math.max(0, wrap.scrollTop + 96 - prose.offsetTop))
+      : findCurrentBlock(offsetsRef.current ?? measureOffsets(), wrap.scrollTop + 96);
+    if (virtHandle) {
+      // Defer React currentBlock state commit until scroll settles so active scroll frames skip full ReadingAtelier re-renders
+      pendingBlockRef.current = nextBlock;
+      if (blockSettleTimerRef.current !== null) {
+        window.clearTimeout(blockSettleTimerRef.current);
+      }
+      blockSettleTimerRef.current = window.setTimeout(() => {
+        blockSettleTimerRef.current = null;
+        const settled = pendingBlockRef.current;
+        setCurrentBlock((prev) => (prev === settled ? prev : settled));
+      }, 110);
+    } else {
+      setCurrentBlock((prev) => (prev === nextBlock ? prev : nextBlock));
+    }
     const next = computeScrollProgress(wrap.scrollTop, wrap.scrollHeight, wrap.clientHeight);
     if (progressFillRef.current) {
       progressFillRef.current.style.setProperty('--progress', String(next.scrollable ? next.ratio : 0));
@@ -102,7 +125,7 @@ export function useReadingScroll({
       }
       return next;
     });
-  }, [measureOffsets]);
+  }, [measureOffsets, proseRef]);
 
   useEffect(() => {
     offsetsRef.current = null;
@@ -140,15 +163,34 @@ export function useReadingScroll({
 
   const jumpToBlock = useCallback((idx: number) => {
     const wrap = scrollRef.current;
-    const el = wrap?.querySelector<HTMLElement>(`[data-block-index="${idx}"]`);
-    if (!wrap || !el) return;
-    wrap.scrollTo({ top: Math.max(0, el.offsetTop - 24), behavior: scrollBehavior() });
+    if (!wrap) return;
+    const highlightBlock = (el: HTMLElement) => {
+      wrap.scrollTo({ top: Math.max(0, el.offsetTop - 24), behavior: scrollBehavior() });
+      setCurrentBlock(idx);
+      el.classList.remove('is-anchor-hit');
+      void el.offsetWidth;
+      el.classList.add('is-anchor-hit');
+      window.setTimeout(() => el.classList.remove('is-anchor-hit'), 720);
+    };
+
+    const el = wrap.querySelector<HTMLElement>(`[data-block-index="${idx}"]`);
+    if (el) {
+      highlightBlock(el);
+      return;
+    }
+
+    const prose = proseRef.current;
+    const virtHandle = prose ? VIRTUAL_BLOCKS_HANDLES.get(prose) : undefined;
+    if (!prose || !virtHandle) return;
+    const targetTop = Math.max(0, prose.offsetTop + virtHandle.getBlockOffset(idx) - 24);
+    virtHandle.ensureIndexVisible(idx);
+    wrap.scrollTo({ top: targetTop, behavior: 'auto' });
     setCurrentBlock(idx);
-    el.classList.remove('is-anchor-hit');
-    void el.offsetWidth;
-    el.classList.add('is-anchor-hit');
-    window.setTimeout(() => el.classList.remove('is-anchor-hit'), 720);
-  }, []);
+    requestAnimationFrame(() => {
+      const mounted = wrap.querySelector<HTMLElement>(`[data-block-index="${idx}"]`);
+      if (mounted) highlightBlock(mounted);
+    });
+  }, [proseRef]);
 
   return {
     scrollRef,

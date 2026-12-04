@@ -100,6 +100,29 @@ export function getBacklinksForTitle(db: WikiLinkDbTarget, title: string): Backl
   return result;
 }
 
+const SQL_ALL_OUTLINKS = `SELECT src_type, src_id, target_norm FROM wiki_links`;
+
+/**
+ * 一次性读取全库已索引的 `wiki_links` 出链映射，按 `src_type:src_id -> target_norm[]` 返回。
+ * 供分析与图谱服务在不读取全文正文的前提下 O(N) 构建双向知识图谱。
+ */
+export function getAllOutlinksMap(db: WikiLinkDbTarget): Map<string, string[]> {
+  const rows = getCachedStatement(db, SQL_ALL_OUTLINKS).all() as unknown as Array<{
+    src_type: WikiLinkSourceType;
+    src_id: string;
+    target_norm: string;
+  }>;
+  const map = new Map<string, string[]>();
+  for (const row of rows) {
+    const key = `${row.src_type}:${row.src_id}`;
+    const list = map.get(key);
+    const norm = String(row.target_norm);
+    if (list) list.push(norm);
+    else map.set(key, [norm]);
+  }
+  return map;
+}
+
 /**
  * 一次性加载全库 `target_norm -> BacklinkItem[]` 映射，供列表查询 O(1) 查找入链。
  */

@@ -7,8 +7,8 @@ import {
   Plus,
   RotateCcw,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
-  Unlock,
 } from 'lucide-react';
 import { useMemo, useState, type Dispatch, type SetStateAction } from 'react';
 import { DAY_MS } from '../../../shared/constants.ts';
@@ -280,7 +280,7 @@ export function PlannerDailyTab({
                         title={slot.fixed ? '切换为弹性块（参与自动重平衡）' : '锁定为固定时间块'}
                         onClick={() => onToggleSlotFixed(slot.id)}
                       >
-                        {slot.fixed ? <Lock size={11} strokeWidth={1.75} /> : <Unlock size={11} strokeWidth={1.75} />}
+                        {slot.fixed ? <Lock size={11} strokeWidth={1.75} /> : <SlidersHorizontal size={11} strokeWidth={1.75} />}
                         <span>{slot.fixed ? '固定' : '弹性'}</span>
                       </button>
                       <button

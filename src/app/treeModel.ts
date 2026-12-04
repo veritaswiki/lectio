@@ -171,8 +171,10 @@ export function treeNodeTitleTooltip(node: LibraryNode): string {
   return node.title;
 }
 
+const ZH_COLLATOR = new Intl.Collator('zh-CN');
+
 const byTitle = (a: LibraryNode, b: LibraryNode) =>
-  a.title.localeCompare(b.title, 'zh-CN') || a.id.localeCompare(b.id);
+  ZH_COLLATOR.compare(a.title, b.title) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 function kindRank(kind: LibraryNodeKind): number {
   if (kind === 'folder') return 0;
@@ -250,23 +252,45 @@ function normalizeExtractMatchKey(raw: string): string {
   return raw.replace(/[#>*`\[\]]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
-function isExtractPromotedToChildTopic(
+interface PromotedChildLookup {
+  exact: Set<string>;
+  prefixes: string[];
+}
+
+function buildPromotedChildLookup(childTopics: readonly Topic[]): PromotedChildLookup | null {
+  if (childTopics.length === 0) return null;
+  let exact: Set<string> | null = null;
+  let prefixes: string[] | null = null;
+  for (let i = 0; i < childTopics.length; i += 1) {
+    const child = childTopics[i]!;
+    if (child.is_folder) continue;
+    const childNorm = normalizeExtractMatchKey(child.title).replace(/…$/, '');
+    if (!childNorm) continue;
+    if (!exact) exact = new Set<string>();
+    exact.add(childNorm);
+    if (childNorm.length >= 8) {
+      if (!prefixes) prefixes = [];
+      prefixes.push(childNorm);
+    }
+  }
+  return exact ? { exact, prefixes: prefixes ?? [] } : null;
+}
+
+function isExtractPromotedToChildTopicFast(
   ex: Extract,
   parentTopic: Topic,
-  childTopics: readonly Topic[],
+  lookup: PromotedChildLookup | null,
 ): boolean {
-  if (childTopics.length === 0) return false;
+  if (!lookup) return false;
   const expected = normalizeExtractMatchKey(deriveChildExtractTitle(ex.text, parentTopic.title)).replace(
     /…$/,
     '',
   );
+  if (expected && lookup.exact.has(expected)) return true;
+  if (lookup.prefixes.length === 0) return false;
   const fullNorm = normalizeExtractMatchKey(ex.text);
-  for (const child of childTopics) {
-    if (child.is_folder) continue;
-    const childNorm = normalizeExtractMatchKey(child.title).replace(/…$/, '');
-    if (!childNorm) continue;
-    if (expected && childNorm === expected) return true;
-    if (childNorm.length >= 8 && fullNorm.startsWith(childNorm)) return true;
+  for (let i = 0; i < lookup.prefixes.length; i += 1) {
+    if (fullNorm.startsWith(lookup.prefixes[i]!)) return true;
   }
   return false;
 }
@@ -391,9 +415,18 @@ export function buildLibraryTree(
     path.delete(topic.id);
 
     const directChildTopics = childrenOf.get(topic.id) ?? [];
-    const topicExtracts = (extractsByTopic.get(topic.id) ?? []).filter(
-      (ex) => !isExtractPromotedToChildTopic(ex, topic, directChildTopics),
-    );
+    const rawTopicExtracts = extractsByTopic.get(topic.id);
+    let topicExtracts: Extract[];
+    if (!rawTopicExtracts || rawTopicExtracts.length === 0) {
+      topicExtracts = [];
+    } else if (directChildTopics.length === 0) {
+      topicExtracts = rawTopicExtracts;
+    } else {
+      const childLookup = buildPromotedChildLookup(directChildTopics);
+      topicExtracts = childLookup
+        ? rawTopicExtracts.filter((ex) => !isExtractPromotedToChildTopicFast(ex, topic, childLookup))
+        : rawTopicExtracts;
+    }
     const activeExtractIds = new Set(topicExtracts.map((ex) => ex.id));
     const topicCards = (cardsByTopic.get(topic.id) ?? []).slice().sort(compareCards);
 
@@ -477,22 +510,30 @@ export function ancestorIdsOf(nodes: LibraryNode[], targetId: string): string[] 
 }
 
 export function ancestorNodesOf(nodes: LibraryNode[], targetId: string): LibraryNode[] {
-  const walk = (list: LibraryNode[], trail: LibraryNode[]): LibraryNode[] | null => {
-    for (const node of list) {
-      if (node.id === targetId) return trail;
-      const found = walk(node.children, [...trail, node]);
-      if (found) return found;
+  const trail: LibraryNode[] = [];
+  const walk = (list: LibraryNode[]): boolean => {
+    for (let i = 0; i < list.length; i += 1) {
+      const node = list[i]!;
+      if (node.id === targetId) return true;
+      if (node.children.length > 0) {
+        trail.push(node);
+        if (walk(node.children)) return true;
+        trail.pop();
+      }
     }
-    return null;
+    return false;
   };
-  return walk(nodes, []) ?? [];
+  return walk(nodes) ? trail : [];
 }
 
 export function findTreeNode(nodes: LibraryNode[], targetId: string): LibraryNode | null {
-  for (const node of nodes) {
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i]!;
     if (node.id === targetId) return node;
-    const hit = findTreeNode(node.children, targetId);
-    if (hit) return hit;
+    if (node.children.length > 0) {
+      const hit = findTreeNode(node.children, targetId);
+      if (hit) return hit;
+    }
   }
   return null;
 }
@@ -503,12 +544,16 @@ export function visibleLibraryRows(
   depth = 0,
 ): Array<{ node: LibraryNode; depth: number }> {
   const out: Array<{ node: LibraryNode; depth: number }> = [];
-  for (const node of nodes) {
-    out.push({ node, depth });
-    if (node.children.length > 0 && expanded.has(node.id)) {
-      out.push(...visibleLibraryRows(node.children, expanded, depth + 1));
+  const push = (list: LibraryNode[], d: number) => {
+    for (let i = 0; i < list.length; i += 1) {
+      const node = list[i]!;
+      out.push({ node, depth: d });
+      if (node.children.length > 0 && expanded.has(node.id)) {
+        push(node.children, d + 1);
+      }
     }
-  }
+  };
+  push(nodes, depth);
   return out;
 }
 

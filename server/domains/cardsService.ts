@@ -1,8 +1,3 @@
-import {
-  computeMedianRtMs,
-  disperseReviewQueue,
-  orderForCognitiveFlow,
-} from '../../shared/cognitiveScheduler.ts';
 import { DAY_MS } from '../../shared/constants.ts';
 import {
   clozeBracketPreview,
@@ -12,15 +7,13 @@ import {
 import { clampScheduleDays } from '../../shared/supermemo18.ts';
 import type { Card, CardKind } from '../../shared/types.ts';
 import { SQL_IN_CHUNK_SIZE } from '../config.ts';
-import { PREDICTION_CACHE_TTL_MS, type StoreContext } from '../db/context.ts';
+import type { StoreContext } from '../db/context.ts';
 import {
-  mapJoinedCardRow,
   uid,
   type CardRow,
   type CountRow,
   type ExtractRow,
   type IdRow,
-  type JoinedCardRow,
   type NoteRow,
   type TopicRow,
 } from '../db/rows.ts';
@@ -31,6 +24,17 @@ import {
   toFsrsGrade,
 } from '../scheduler/fsrsAdapter.ts';
 import type { RwkvCardMeta } from '../scheduler/types.ts';
+import {
+  computeFsrsLiveRetrievability,
+  effectiveRecall,
+  getRollingMedianRtMs,
+  listCardsWithLiveRecall,
+  patchCompactCardCacheAfterMutation,
+  patchJoinedCardCacheAfterMutation,
+  selectCompactCards,
+  selectJoinedCards,
+  sortDueCardsForCognitiveFlow,
+} from './cardsQueryService.ts';
 import {
   creationMsForCardRow,
   DEFAULT_PRESET_ID,
@@ -46,221 +50,20 @@ import {
 } from './safetyService.ts';
 import { topicScopeIds } from './topicsService.ts';
 
-export { fsrsMemoryStateOf, rowToFsrsCard, toFsrsGrade };
-
-export function computeFsrsLiveRetrievability(
-  ctx: StoreContext,
-  row: CardRow,
-  queryTimestampMs: number,
-): number | null {
-  return ctx.engine.predictFsrs(row, queryTimestampMs);
-}
-
-export function effectiveRecall(ctx: StoreContext, card: Card): number | null {
-  if (ctx.engine.getEffectiveMode() === 'fsrs-6') {
-    return card.fsrs_retrievability;
-  }
-  return card.rwkv_recall ?? card.fsrs_retrievability;
-}
-
-/**
- * Compute the user's rolling personal median reaction time (ms) from recent valid
- * reviews using the LRU prepared-statement cache (`ctx.stmt`). Returns `null` during
- * cold start (< 5 valid samples) so FSRS-6 remains untouched until calibrated.
- */
-export function getRollingMedianRtMs(ctx: StoreContext, sampleLimit = 80): number | null {
-  const safeLimit = Math.max(5, Math.min(500, Math.trunc(sampleLimit)));
-  const rows = ctx
-    .stmt(
-      `SELECT duration_ms
-       FROM review_log
-       WHERE duration_ms >= 300 AND duration_ms <= 120000
-       ORDER BY reviewed_at DESC, id DESC
-       LIMIT ?`,
-    )
-    .all(safeLimit) as Array<{ duration_ms: number }>;
-  return computeMedianRtMs(
-    rows.map((r) => Number(r.duration_ms)),
-    5,
-  );
-}
-
-/**
- * Cognitive flow + anti-interference due-queue ordering for live review streams.
- *
- * Keeps `urgentCards` & `unseenCards` cleanly separated for API inspection while
- * constructing a sibling-dispersed, warm-up-primed `stream_queue`. For very large
- * backlogs (> 600 cards), optimizes the actionable head window in O(K * W) so
- * snapshot latency stays sub-millisecond even at 10k-card scale.
- */
-export function sortDueCardsForCognitiveFlow(input: {
-  urgentCards: ReadonlyArray<Card>;
-  unseenCards: ReadonlyArray<Card>;
-  includeUnseen: boolean;
-  targetRetention: number;
-  topicPriorityMap?: ReadonlyMap<string, number>;
-  queryTimestampMs: number;
-}): Card[] {
-  const {
-    urgentCards,
-    unseenCards,
-    includeUnseen,
-    targetRetention,
-    topicPriorityMap,
-    queryTimestampMs,
-  } = input;
-
-  const MAX_FULL_DISPERSE = 600;
-  const ACTIVE_HEAD_CAP = 240;
-
-  const optimizeSeen = (list: ReadonlyArray<Card>): Card[] => {
-    if (list.length <= 1) return [...list];
-    if (list.length <= MAX_FULL_DISPERSE) {
-      return orderForCognitiveFlow(list, {
-        targetRetention,
-        topicPriorityById: topicPriorityMap,
-        nowMs: queryTimestampMs,
-      });
-    }
-    const head = orderForCognitiveFlow(list.slice(0, ACTIVE_HEAD_CAP), {
-      targetRetention,
-      topicPriorityById: topicPriorityMap,
-      nowMs: queryTimestampMs,
-    });
-    return [...head, ...list.slice(ACTIVE_HEAD_CAP)];
-  };
-
-  const orderedUrgent = optimizeSeen(urgentCards);
-  if (!includeUnseen || unseenCards.length === 0) {
-    return orderedUrgent;
-  }
-
-  const orderedUnseen =
-    unseenCards.length <= MAX_FULL_DISPERSE
-      ? disperseReviewQueue(unseenCards)
-      : [...disperseReviewQueue(unseenCards.slice(0, ACTIVE_HEAD_CAP)), ...unseenCards.slice(ACTIVE_HEAD_CAP)];
-
-  if (orderedUrgent.length === 0) {
-    return orderedUnseen;
-  }
-
-  // Interleave 3 due review cards : 1 unseen card, then run a final anti-interference
-  // pass across the active head so urgent/unseen siblings never collide at the seam.
-  const interleaved: Card[] = [];
-  let uIdx = 0;
-  let nIdx = 0;
-  while (uIdx < orderedUrgent.length || nIdx < orderedUnseen.length) {
-    for (let k = 0; k < 3 && uIdx < orderedUrgent.length; k++) {
-      interleaved.push(orderedUrgent[uIdx++]!);
-    }
-    if (nIdx < orderedUnseen.length) {
-      interleaved.push(orderedUnseen[nIdx++]!);
-    }
-  }
-
-  // Preserve warm-up cards at the opening while dispersing the active tail against them.
-  const warmupCount = orderedUrgent.length >= 4 ? Math.min(2, orderedUrgent.length) : 0;
-  const headLimit =
-    interleaved.length <= MAX_FULL_DISPERSE ? interleaved.length : ACTIVE_HEAD_CAP;
-  if (headLimit <= warmupCount + 1) {
-    return interleaved;
-  }
-
-  const warmups = interleaved.slice(0, warmupCount);
-  const dispersedHead = disperseReviewQueue(interleaved.slice(warmupCount, headLimit), {
-    minGap: 3,
-    windowSize: 16,
-    seedHistory: warmups,
-  });
-
-  return headLimit < interleaved.length
-    ? [...warmups, ...dispersedHead, ...interleaved.slice(headLimit)]
-    : [...warmups, ...dispersedHead];
-}
-
-function selectJoinedCards(ctx: StoreContext, cardIds?: string[]): JoinedCardRow[] {
-  if (cardIds !== undefined) {
-    if (cardIds.length === 0) return [];
-    const uniqueIds = Array.from(new Set(cardIds));
-    const collected: JoinedCardRow[] = [];
-    for (let offset = 0; offset < uniqueIds.length; offset += SQL_IN_CHUNK_SIZE) {
-      const chunk = uniqueIds.slice(offset, offset + SQL_IN_CHUNK_SIZE);
-      const placeholders = chunk.map(() => '?').join(', ');
-      const chunkRows = ctx.queryAll<JoinedCardRow>(
-        `SELECT c.*, COALESCE(t.title, n.title, '独立卡片') AS deck_name,
-                t.reference AS topic_reference
-         FROM cards c
-         LEFT JOIN topics t ON t.id = c.topic_id
-         LEFT JOIN notes n ON n.id = c.note_id
-         WHERE c.id IN (${placeholders})
-         ORDER BY c.created_at DESC`,
-        ...chunk,
-      );
-      collected.push(...chunkRows);
-    }
-    if (uniqueIds.length > SQL_IN_CHUNK_SIZE) {
-      collected.sort((a, b) => Number(b.created_at) - Number(a.created_at));
-    }
-    return collected;
-  }
-
-  return ctx.queryAll<JoinedCardRow>(
-    `SELECT c.*, COALESCE(t.title, n.title, '独立卡片') AS deck_name,
-            t.reference AS topic_reference
-     FROM cards c
-     LEFT JOIN topics t ON t.id = c.topic_id
-     LEFT JOIN notes n ON n.id = c.note_id
-     ORDER BY c.created_at DESC`,
-  );
-}
-
-export async function listCardsWithLiveRecall(
-  ctx: StoreContext,
-  queryTimestampMs = Date.now(),
-  cardIds?: string[],
-): Promise<Card[]> {
-  const rows = selectJoinedCards(ctx, cardIds);
-  if (rows.length === 0) return [];
-
-  let preds: Record<string, number> = {};
-  const effectiveMode = ctx.engine.getEffectiveMode();
-  if (effectiveMode !== 'fsrs-6') {
-    const cacheable = cardIds === undefined;
-    const cached =
-      cacheable &&
-      ctx.predictionCache &&
-      ctx.predictionCache.epoch === ctx.predictionEpoch &&
-      ctx.predictionCache.mode === effectiveMode &&
-      Math.abs(ctx.predictionCache.timestampMs - queryTimestampMs) <= PREDICTION_CACHE_TTL_MS
-        ? ctx.predictionCache
-        : null;
-    if (cached) {
-      preds = cached.predictions;
-    } else {
-      const predRes = await ctx.engine.predictAll(
-        queryTimestampMs,
-        rows.map((r) => Number(r.numeric_id)),
-      );
-      preds = predRes.predictions;
-      if (cacheable) {
-        ctx.predictionCache = {
-          epoch: ctx.predictionEpoch,
-          mode: effectiveMode,
-          timestampMs: queryTimestampMs,
-          predictions: preds,
-        };
-      }
-    }
-  }
-
-  return rows.map((r) =>
-    mapJoinedCardRow(
-      r,
-      computeFsrsLiveRetrievability(ctx, r, queryTimestampMs),
-      preds[String(r.numeric_id)],
-    ),
-  );
-}
+export {
+  computeFsrsLiveRetrievability,
+  effectiveRecall,
+  fsrsMemoryStateOf,
+  getRollingMedianRtMs,
+  listCardsWithLiveRecall,
+  patchCompactCardCacheAfterMutation,
+  patchJoinedCardCacheAfterMutation,
+  rowToFsrsCard,
+  selectCompactCards,
+  selectJoinedCards,
+  sortDueCardsForCognitiveFlow,
+  toFsrsGrade,
+};
 
 export async function createCard(
   ctx: StoreContext,

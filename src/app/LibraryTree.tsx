@@ -1,38 +1,31 @@
 import {
   ArrowUpDown,
-  ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
   FilePlus,
   FileText,
-  Folder,
-  FolderOpen,
   FolderPlus,
   Layers2,
-  MoreHorizontal,
-  Plus,
   SquareDashed,
   TextQuote,
-  Trash2,
 } from 'lucide-react';
 import { type CSSProperties, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Card, Extract, RevisionEntityType, Topic, TopicStatus } from '../../shared/types.ts';
 import { api } from '../api/client.ts';
 import { readStorageString, STORAGE_KEYS, writeStorageString } from '../lib/storage.ts';
-import { ConfirmDialog, Dialog, PromptDialog } from '../ui/Dialog.tsx';
 import { errorMessage } from '../ui/Formatters.ts';
 import type { ToastFn } from '../ui/Toast.tsx';
-import { BranchStatsDialog } from './BranchStatsDialog.tsx';
-import { ElementParametersDialog, type ElementParametersTarget } from './ElementParametersDialog.tsx';
+import type { ElementParametersTarget } from './ElementParametersDialog.tsx';
+import { LibraryTreeDialogs } from './LibraryTreeDialogs.tsx';
 import { LibraryTreeMenu, type LibraryTreeMenuState } from './LibraryTreeMenu.tsx';
-import { MoveElementDialog, type MoveElementTarget } from './MoveElementDialog.tsx';
+import { LibraryTreeHoistBar, LibraryTreeRow, type DropTargetState } from './LibraryTreeRow.tsx';
+import type { MoveElementTarget } from './MoveElementDialog.tsx';
 import {
   allExpandableIds,
   allFolderIds,
   ancestorIdsOf,
   ancestorNodesOf,
   buildLibraryTree,
-  buildTreeRowClassName,
   collectBranchExpandIds,
   filterLibraryTree,
   findSiblingNeighborId,
@@ -40,8 +33,6 @@ import {
   isTopicBackedNode,
   resolveTreeKeyIntent,
   TREE_SORTS,
-  treeNodeKindTooltip,
-  treeNodeTitleTooltip,
   visibleLibraryRows,
   type LibraryNode,
   type TreeSort,
@@ -88,20 +79,6 @@ export interface LibraryTreeProps {
   toast: ToastFn;
 }
 
-function renderNodeIcon(node: LibraryNode, isExpanded: boolean, hasChildren: boolean) {
-  if (node.kind === 'folder') {
-    return isExpanded && hasChildren ? (
-      <FolderOpen size={14} strokeWidth={1.65} />
-    ) : (
-      <Folder size={14} strokeWidth={1.65} />
-    );
-  }
-  if (node.kind === 'document') return <FileText size={14} strokeWidth={1.65} />;
-  if (node.kind === 'extract') return <TextQuote size={13.5} strokeWidth={1.7} />;
-  if (node.cardKind === 'cloze') return <SquareDashed size={13} strokeWidth={1.7} />;
-  return <Layers2 size={13} strokeWidth={1.7} />;
-}
-
 export function LibraryTree({
   topics,
   extracts,
@@ -139,7 +116,16 @@ export function LibraryTree({
     () => buildLibraryTree(topics, sort, cards, { includeCards: showCards, extracts }),
     [cards, extracts, showCards, sort, topics],
   );
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(allFolderIds(tree)));
+  const [expanded, setExpanded] = useState<Set<string>>(() =>
+    topics.length > 400
+      ? new Set(tree.filter((n) => n.kind === 'folder').map((n) => n.id))
+      : new Set(allFolderIds(tree)),
+  );
+  const treeListRef = useRef<HTMLDivElement | null>(null);
+  const treeScrollRafRef = useRef<number | null>(null);
+  const [treeScrollTop, setTreeScrollTop] = useState(0);
+  const [treeViewportH, setTreeViewportH] = useState(640);
+  const [treeRowPitch, setTreeRowPitch] = useState(31);
   const [hoistedId, setHoistedId] = useState<string | null>(null);
   const [menu, setMenu] = useState<LibraryTreeMenuState | null>(null);
   const [extractMenu, setExtractMenu] = useState<{ node: LibraryNode; x: number; y: number } | null>(null);
@@ -147,7 +133,7 @@ export function LibraryTree({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [dragId, setDragId] = useState<string | null>(null);
-  const [dropTarget, setDropTarget] = useState<{ id: string; pos: 'before' | 'inside' | 'after' } | null>(null);
+  const [dropTarget, setDropTarget] = useState<DropTargetState>(null);
   const [dropRootHot, setDropRootHot] = useState(false);
 
   const [newDocParent, setNewDocParent] = useState<string | null | undefined>(undefined);
@@ -213,6 +199,56 @@ export function LibraryTree({
   const rows = useMemo(() => visibleLibraryRows(filteredTree, effectiveExpanded), [filteredTree, effectiveExpanded]);
   const allExpandable = useMemo(() => allExpandableIds(activeRoots), [activeRoots]);
   const allExpanded = allExpandable.length > 0 && allExpandable.every((id) => expanded.has(id));
+
+  const TREE_VIRTUAL_THRESHOLD = 80;
+  const TREE_OVERSCAN = 10;
+  const isTreeVirtualized = rows.length > TREE_VIRTUAL_THRESHOLD;
+
+  useEffect(() => {
+    const el = treeListRef.current;
+    if (!el) return;
+    const syncMetrics = () => {
+      if (el.clientHeight > 0) setTreeViewportH(el.clientHeight);
+      const rawRowH = parseFloat(window.getComputedStyle(el).getPropertyValue('--tree-row-h'));
+      if (Number.isFinite(rawRowH) && rawRowH >= 20) {
+        setTreeRowPitch(Math.round(rawRowH) + 1);
+      }
+    };
+    syncMetrics();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncMetrics) : null;
+    ro?.observe(el);
+    return () => {
+      ro?.disconnect();
+      if (treeScrollRafRef.current !== null) {
+        cancelAnimationFrame(treeScrollRafRef.current);
+        treeScrollRafRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleTreeScroll = useCallback(() => {
+    if (treeScrollRafRef.current !== null) return;
+    treeScrollRafRef.current = requestAnimationFrame(() => {
+      treeScrollRafRef.current = null;
+      const el = treeListRef.current;
+      if (el) setTreeScrollTop(el.scrollTop);
+    });
+  }, []);
+
+  const treeWindow = useMemo(() => {
+    if (!isTreeVirtualized) {
+      return { start: 0, end: rows.length, topPad: 0, bottomPad: 0 };
+    }
+    const start = Math.max(0, Math.floor(treeScrollTop / treeRowPitch) - TREE_OVERSCAN);
+    const visibleCount = Math.ceil(treeViewportH / treeRowPitch) + TREE_OVERSCAN * 2;
+    const end = Math.min(rows.length, start + visibleCount);
+    return {
+      start,
+      end,
+      topPad: start * treeRowPitch,
+      bottomPad: Math.max(0, (rows.length - end) * treeRowPitch),
+    };
+  }, [isTreeVirtualized, rows.length, treeRowPitch, treeScrollTop, treeViewportH]);
 
   const toggleAllFolders = useCallback(() => {
     setExpanded(allExpanded ? new Set() : new Set(allExpandable));
@@ -392,7 +428,20 @@ export function LibraryTree({
       if (intent.type === 'random-test' && !onRandomTestBranch) return;
       e.preventDefault();
       const focusRow = (targetId: string) => {
-        (e.currentTarget.parentElement?.querySelector(`[data-tree-row="${targetId}"]`) as HTMLElement | null)?.focus();
+        const listEl = treeListRef.current;
+        const direct = listEl?.querySelector<HTMLElement>(`[data-tree-row="${targetId}"]`);
+        if (direct) {
+          direct.focus();
+          return;
+        }
+        if (!listEl) return;
+        const idx = rows.findIndex((r) => r.node.id === targetId);
+        if (idx < 0) return;
+        listEl.scrollTop = Math.max(0, idx * treeRowPitch - Math.floor(treeViewportH / 2));
+        setTreeScrollTop(listEl.scrollTop);
+        requestAnimationFrame(() => {
+          listEl.querySelector<HTMLElement>(`[data-tree-row="${targetId}"]`)?.focus();
+        });
       };
       switch (intent.type) {
         case 'move-dialog': openMoveDialogForNode(node); break;
@@ -521,33 +570,12 @@ export function LibraryTree({
       )}
 
       {hoistedNode && (
-        <div className="tree-hoist-bar" role="navigation" aria-label="分支聚焦路径">
-          <div className="tree-hoist-crumbs">
-            <button type="button" className="tree-hoist-crumb" title="返回资料库根目录" onClick={() => setHoistedId(null)}>
-              根目录
-            </button>
-            {hoistAncestors.map((anc) => (
-              <span key={anc.id} className="tree-hoist-seg">
-                <ChevronRight size={10} strokeWidth={1.75} aria-hidden="true" />
-                <button type="button" className="tree-hoist-crumb" title={`聚焦分支：${anc.title}`} onClick={() => setHoistedId(anc.id)}>
-                  {anc.title}
-                </button>
-              </span>
-            ))}
-            <span className="tree-hoist-seg is-cur">
-              <ChevronRight size={10} strokeWidth={1.75} aria-hidden="true" />
-              <strong title={hoistedNode.title}>{hoistedNode.title}</strong>
-            </span>
-          </div>
-          <div className="tree-hoist-actions">
-            <button type="button" className="tree-hoist-btn" title={`在「${hoistedNode.title}」下新建子文档`} onClick={() => setNewDocParent(hoistedNode.id)}>
-              <Plus size={10} strokeWidth={2} />
-            </button>
-            <button type="button" className="tree-hoist-btn" title="返回完整目录" onClick={() => setHoistedId(null)}>
-              返回根
-            </button>
-          </div>
-        </div>
+        <LibraryTreeHoistBar
+          hoistedNode={hoistedNode}
+          hoistAncestors={hoistAncestors}
+          onSetHoistedId={setHoistedId}
+          onNewDocInHoist={setNewDocParent}
+        />
       )}
 
       {dragId && (
@@ -575,9 +603,11 @@ export function LibraryTree({
       )}
 
       <div
+        ref={treeListRef}
         className="tree-list"
         role="tree"
         aria-label="资料库目录"
+        onScroll={isTreeVirtualized ? handleTreeScroll : undefined}
         onDragOver={(e) => {
           if (dragId) e.preventDefault();
         }}
@@ -597,155 +627,43 @@ export function LibraryTree({
             {query ? '无匹配节点' : hoistedNode ? '此分支下暂无内容' : '资料库为空，点击右上角 + 新建文档'}
           </div>
         ) : (
-          rows.map(({ node, depth }, rowIdx) => {
-            const actualDepth = depth + hoistDepthOffset;
-            const isFolder = node.kind === 'folder';
-            const isCard = node.kind === 'card';
-            const isTopicBacked = isTopicBackedNode(node);
-            const hasChildren = node.children.length > 0;
-            const isExpanded = hasChildren && effectiveExpanded.has(node.id);
-            const isActive = isCard
-              ? Boolean(activeCardId && node.id === activeCardId)
-              : isTopicBacked && !isFolder && !activeCardId && node.id === activeTopicId;
-            const isDismissed = isCard
-              ? Boolean(node.card?.suspended)
-              : isTopicBacked && !isFolder && node.topic.status !== 'open';
-            const isRenaming = isTopicBacked && renamingId === node.id;
-
-            return (
-              <div
+          <>
+            {isTreeVirtualized && treeWindow.topPad > 0 && (
+              <div style={{ height: `${treeWindow.topPad}px`, pointerEvents: 'none' }} aria-hidden="true" />
+            )}
+            {rows.slice(treeWindow.start, treeWindow.end).map(({ node, depth }, sliceIdx) => (
+              <LibraryTreeRow
                 key={node.id}
-                role="treeitem"
-                tabIndex={isActive || (!activeTargetId && rowIdx === 0) ? 0 : -1}
-                data-tree-row={node.id}
-                data-tree-kind={node.kind}
-                data-card-kind={node.cardKind}
-                data-tree-depth={actualDepth}
-                aria-expanded={hasChildren ? isExpanded : undefined}
-                aria-selected={isActive}
-                className={buildTreeRowClassName(node, {
-                  isActive,
-                  isExpanded,
-                  isDismissed,
-                  dropPos: dropTarget?.id === node.id ? dropTarget.pos : null,
-                })}
-                style={{ '--tree-depth': depth } as CSSProperties}
-                draggable={isTopicBacked && !isRenaming}
-                onDragStart={(e) => {
-                  if (!isTopicBacked) return;
-                  setDragId(node.id);
-                  e.dataTransfer.effectAllowed = 'move';
-                  e.dataTransfer.setData('text/plain', node.id);
-                }}
-                onDragOver={(e) => {
-                  if (!dragId || dragId === node.id || !isTopicBacked) return;
-                  e.preventDefault();
-                  e.stopPropagation();
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  const ratio = (e.clientY - rect.top) / rect.height;
-                  setDropTarget({ id: node.id, pos: ratio < 0.25 ? 'before' : ratio > 0.75 ? 'after' : 'inside' });
-                }}
-                onDragLeave={() => setDropTarget((cur) => (cur?.id === node.id ? null : cur))}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  const sourceId = dragId;
-                  const target = dropTarget;
-                  setDragId(null);
-                  setDropTarget(null);
-                  if (!sourceId || sourceId === node.id || !target || !isTopicBacked) return;
-                  const placement =
-                    target.pos === 'before' ? { beforeId: node.id } : target.pos === 'after' ? { afterId: node.id } : undefined;
-                  const nextParent = target.pos === 'inside' ? node.id : node.topic.parent_id;
-                  void onMoveTopic(sourceId, nextParent, placement).catch((err) =>
-                    toast(errorMessage(err, '移动失败'), true),
-                  );
-                }}
-                onDragEnd={() => {
-                  setDragId(null);
-                  setDropTarget(null);
-                  setDropRootHot(false);
-                }}
-                onClick={() => activateNode(node)}
-                onKeyDown={(e) => handleRowKeyDown(e, node, rowIdx, isExpanded)}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  openMenuForNode(node, e.clientX, e.clientY);
-                }}
-              >
-                {depth > 0 && (
-                  <span className="tree-guides" aria-hidden="true">
-                    {Array.from({ length: depth }).map((_, g) => (
-                      <span key={g} className="tree-guide-line" style={{ '--guide-col': g } as CSSProperties} />
-                    ))}
-                  </span>
-                )}
-
-                {hasChildren ? (
-                  <button
-                    type="button"
-                    className="tree-toggle"
-                    aria-label={isExpanded ? '收起' : '展开'}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggleExpand(node.id);
-                    }}
-                  >
-                    <ChevronRight size={13} strokeWidth={1.75} className="tree-toggle-chevron" />
-                  </button>
-                ) : (
-                  <span className="tree-toggle is-empty" aria-hidden="true" />
-                )}
-
-                <span className="tree-node-icon" title={treeNodeKindTooltip(node)} aria-hidden="true">
-                  {renderNodeIcon(node, isExpanded, hasChildren)}
-                </span>
-
-                {isRenaming ? (
-                  <input
-                    className="tree-rename-in"
-                    value={renameDraft}
-                    autoFocus
-                    onClick={(e) => e.stopPropagation()}
-                    onChange={(e) => setRenameDraft(e.target.value)}
-                    onBlur={() => void commitRename(node.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') void commitRename(node.id);
-                      if (e.key === 'Escape') setRenamingId(null);
-                    }}
-                  />
-                ) : (
-                  <span className="tree-label" title={treeNodeTitleTooltip(node)}>
-                    {node.title}
-                  </span>
-                )}
-
-                {!isRenaming && hasChildren && !isExpanded && (
-                  <span className="tree-child-count num" aria-hidden="true">
-                    {node.children.length}
-                  </span>
-                )}
-
-                {!isRenaming && (
-                  <span className="tree-row-actions">
-                    <button
-                      type="button"
-                      className="tree-row-act"
-                      title="更多操作"
-                      aria-label={`更多操作 ${node.title}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        const r = e.currentTarget.getBoundingClientRect();
-                        openMenuForNode(node, r.right + 4, r.top);
-                      }}
-                    >
-                      <MoreHorizontal size={14} strokeWidth={1.75} />
-                    </button>
-                  </span>
-                )}
-              </div>
-            );
-          })
+                node={node}
+                depth={depth}
+                rowIdx={treeWindow.start + sliceIdx}
+                hoistDepthOffset={hoistDepthOffset}
+                activeTopicId={activeTopicId}
+                activeCardId={activeCardId}
+                activeTargetId={activeTargetId}
+                effectiveExpanded={effectiveExpanded}
+                renamingId={renamingId}
+                renameDraft={renameDraft}
+                dragId={dragId}
+                dropTarget={dropTarget}
+                onSetDragId={setDragId}
+                onSetDropTarget={setDropTarget}
+                onSetDropRootHot={setDropRootHot}
+                onMoveTopic={onMoveTopic}
+                onActivateNode={activateNode}
+                onRowKeyDown={handleRowKeyDown}
+                onOpenMenuForNode={openMenuForNode}
+                onToggleExpand={toggleExpand}
+                onRenameDraftChange={setRenameDraft}
+                onCommitRename={commitRename}
+                onCancelRename={() => setRenamingId(null)}
+                toast={toast}
+              />
+            ))}
+            {isTreeVirtualized && treeWindow.bottomPad > 0 && (
+              <div style={{ height: `${treeWindow.bottomPad}px`, pointerEvents: 'none' }} aria-hidden="true" />
+            )}
+          </>
         )}
       </div>
 
@@ -820,126 +738,41 @@ export function LibraryTree({
         onOpenHistory={onOpenHistory}
       />
 
-      <BranchStatsDialog
-        topicId={statsNode?.id ?? null}
-        topicTitle={statsNode?.title}
-        onClose={() => setStatsNode(null)}
+      <LibraryTreeDialogs
+        topics={topics}
+        statsNode={statsNode}
+        moveTarget={moveTarget}
+        paramsTarget={paramsTarget}
+        newDocParent={newDocParent}
+        newFolderParent={newFolderParent}
+        priorityNode={priorityNode}
+        doneConfirmNode={doneConfirmNode}
+        deleteCardNode={deleteCardNode}
+        deleteNode={deleteNode}
+        deleteHasDescendants={deleteHasDescendants}
+        deleteBusy={deleteBusy}
+        onCloseStats={() => setStatsNode(null)}
+        onCloseMove={() => setMoveTarget(null)}
+        onCloseParams={() => setParamsTarget(null)}
+        onCloseNewDoc={() => setNewDocParent(undefined)}
+        onCloseNewFolder={() => setNewFolderParent(undefined)}
+        onClosePriority={() => setPriorityNode(null)}
+        onCloseDoneConfirm={() => setDoneConfirmNode(null)}
+        onCloseDeleteCard={() => setDeleteCardNode(null)}
+        onCloseDeleteNode={() => setDeleteNode(null)}
         onReviewBranch={onReviewBranch}
         onRandomTestBranch={onRandomTestBranch}
-        onMutated={refreshTreeData}
+        onRefreshTreeData={refreshTreeData}
+        onMoveFromDialog={handleMoveFromDialog}
+        onCreateTopic={onCreateTopic}
+        onOpenTopic={onOpenTopic}
+        onExpandParent={(parentId) => setExpanded((prev) => new Set(prev).add(parentId))}
+        onPatchTopic={onPatchTopic}
+        onExecuteDone={executeDoneNode}
+        onExecuteDeleteCard={executeDeleteCard}
+        onExecuteDeleteNode={executeDelete}
         toast={toast}
       />
-
-      <MoveElementDialog target={moveTarget} topics={topics} onMove={handleMoveFromDialog} onClose={() => setMoveTarget(null)} />
-
-      <ElementParametersDialog target={paramsTarget} topics={topics} onClose={() => setParamsTarget(null)} onMutated={refreshTreeData} toast={toast} />
-
-      <PromptDialog
-        open={newDocParent !== undefined}
-        title="新建阅读文档"
-        label="文档标题"
-        placeholder="输入标题"
-        confirmLabel="新建并打开"
-        onClose={() => setNewDocParent(undefined)}
-        onSubmit={(title) => {
-          const parentId = newDocParent ?? null;
-          void onCreateTopic({ title, body: '', parent_id: parentId })
-            .then((t) => {
-              if (parentId) setExpanded((prev) => new Set(prev).add(parentId));
-              onOpenTopic(t.id);
-            })
-            .catch((err) => toast(errorMessage(err, '创建失败'), true));
-        }}
-      />
-
-      <PromptDialog
-        open={newFolderParent !== undefined}
-        title="新建文件夹"
-        label="文件夹名称"
-        placeholder="输入文件夹名"
-        confirmLabel="创建"
-        onClose={() => setNewFolderParent(undefined)}
-        onSubmit={(title) => {
-          const parentId = newFolderParent ?? null;
-          void onCreateTopic({ title, body: '', parent_id: parentId, is_folder: true })
-            .then(() => {
-              if (parentId) setExpanded((prev) => new Set(prev).add(parentId));
-            })
-            .catch((err) => toast(errorMessage(err, '创建失败'), true));
-        }}
-      />
-
-      <PromptDialog
-        open={priorityNode !== null}
-        title="调整优先级"
-        subtitle="范围 0–100，数值越高越靠前"
-        label="优先级"
-        initial={priorityNode ? String(priorityNode.topic.priority) : '75'}
-        confirmLabel="保存"
-        onClose={() => setPriorityNode(null)}
-        onSubmit={(val) => {
-          if (!priorityNode) return;
-          void onPatchTopic(priorityNode.id, { priority: Math.min(100, Math.max(0, Math.round(Number(val) || 75))) });
-        }}
-      />
-
-      <ConfirmDialog
-        open={doneConfirmNode !== null}
-        title="消化清空这篇文档？"
-        message={`将清空「${doneConfirmNode?.title ?? ''}」已消化的正文内容并移出待读队列。所有已摘录的子文档与卡片都会完整保留，事后也可通过撤销 (⌘Z) 恢复。`}
-        confirmLabel="确认消化清空"
-        danger
-        onClose={() => setDoneConfirmNode(null)}
-        onConfirm={() => {
-          const target = doneConfirmNode;
-          setDoneConfirmNode(null);
-          if (target) executeDoneNode(target);
-        }}
-      />
-
-      <ConfirmDialog
-        open={deleteCardNode !== null}
-        title="删除这张卡片？"
-        message={`卡片「${deleteCardNode?.title ?? ''}」将移入垃圾箱，随时可通过撤销或垃圾箱恢复。`}
-        confirmLabel={deleteBusy ? '删除中…' : '删除卡片'}
-        danger
-        onClose={() => setDeleteCardNode(null)}
-        onConfirm={() => void executeDeleteCard()}
-      />
-
-      {deleteHasDescendants && deleteNode ? (
-        <Dialog open onClose={() => setDeleteNode(null)} title={`删除「${deleteNode.title}」`} subtitle="该节点下包含子文档、子摘录或子文件夹" size="sm">
-          <div className="sm-params-body">
-            <p className="muted-sm">
-              你可以仅移除此节点并把下级内容上移至父级，或者 <strong>删除整个分支</strong> 一并移入垃圾箱。
-            </p>
-            <div className="sm-params-foot">
-              <button type="button" className="btn btn-sm" disabled={deleteBusy} onClick={() => setDeleteNode(null)}>
-                取消
-              </button>
-              <div className="sm-params-foot-right">
-                <button type="button" className="btn btn-sm" disabled={deleteBusy} onClick={() => void executeDelete(false)}>
-                  仅删本节点（子级上移）
-                </button>
-                <button type="button" className="btn btn-sm btn-danger-solid" disabled={deleteBusy} onClick={() => void executeDelete(true)}>
-                  <Trash2 size={12} strokeWidth={1.75} />
-                  <span>{deleteBusy ? '删除中…' : '删除整个分支'}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </Dialog>
-      ) : (
-        <ConfirmDialog
-          open={deleteNode !== null}
-          title={`删除「${deleteNode?.title ?? ''}」？`}
-          message="该节点将移入垃圾箱，随时可通过撤销或垃圾箱恢复。"
-          confirmLabel="删除"
-          danger
-          onClose={() => setDeleteNode(null)}
-          onConfirm={() => void executeDelete(false)}
-        />
-      )}
     </div>
   );
 }

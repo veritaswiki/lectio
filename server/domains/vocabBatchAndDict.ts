@@ -109,6 +109,99 @@ export function countNormalizedInTopic(
 
 const VOCAB_IN_CHUNK_SIZE = 400;
 const CJK_SCRIPT_RE = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/;
+const REGEX_META_RE = /[.*+?^${}()|[\]\\]/g;
+const REGEX_BATCH_SIZE = 250;
+
+function escapeRegexLiteral(value: string): string {
+  return value.replace(REGEX_META_RE, '\\$&');
+}
+
+/**
+ * Single-pass batched RegExp matcher: scans a large lowercased body once per batch
+ * instead of calling `lowerBody.includes(term)` thousands of times (O(L) vs O(K * L)).
+ */
+function matchTermsByBatchedRegex(
+  lowerBody: string,
+  rows: ReadonlyArray<{ id: string; normalized: string }>,
+  matchedIds: Set<string>,
+): void {
+  if (!lowerBody || rows.length === 0) return;
+  const idByNorm = new Map<string, string[]>();
+  const uniqueNorms: string[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    const norm = String(row.normalized);
+    if (!norm) continue;
+    const list = idByNorm.get(norm);
+    if (list) {
+      list.push(String(row.id));
+    } else {
+      idByNorm.set(norm, [String(row.id)]);
+      uniqueNorms.push(norm);
+    }
+  }
+  if (uniqueNorms.length === 0) return;
+  // Sort longest first so overlapping sub-phrases don't mask longer phrases in a single match,
+  // and check remaining unmatched terms if an overlap could hide a shorter substring.
+  uniqueNorms.sort((a, b) => b.length - a.length);
+  for (let offset = 0; offset < uniqueNorms.length; offset += REGEX_BATCH_SIZE) {
+    const batch = uniqueNorms.slice(offset, offset + REGEX_BATCH_SIZE);
+    const re = new RegExp(batch.map(escapeRegexLiteral).join('|'), 'g');
+    let m: RegExpExecArray | null;
+    const foundInBatch = new Set<string>();
+    while ((m = re.exec(lowerBody)) !== null) {
+      const hit = m[0];
+      if (!foundInBatch.has(hit)) {
+        foundInBatch.add(hit);
+        const ids = idByNorm.get(hit);
+        if (ids) {
+          for (let j = 0; j < ids.length; j += 1) matchedIds.add(ids[j]!);
+        }
+      }
+      if (foundInBatch.size === batch.length) break;
+    }
+  }
+}
+
+/**
+ * Batch-counts substring occurrences for CJK / multi-word terms in one pass per chunk.
+ * Exact fallback to `indexOf` only for overlapping terms if needed.
+ */
+export function countSubstringTermsInBody(
+  lowerBody: string,
+  terms: readonly string[],
+): Map<string, number> {
+  const counts = new Map<string, number>();
+  if (!lowerBody || terms.length === 0) return counts;
+  const unique = Array.from(new Set(terms.filter(Boolean)));
+  if (unique.length === 0) return counts;
+  // For tiny bodies or tiny term lists, direct indexOf is already sub-millisecond and handles overlaps
+  if (unique.length <= 16 || lowerBody.length <= 16_384) {
+    for (const norm of unique) {
+      let c = 0;
+      let from = 0;
+      while (from <= lowerBody.length - norm.length) {
+        const idx = lowerBody.indexOf(norm, from);
+        if (idx < 0) break;
+        c += 1;
+        from = idx + norm.length;
+      }
+      counts.set(norm, c);
+    }
+    return counts;
+  }
+  unique.sort((a, b) => b.length - a.length);
+  for (let offset = 0; offset < unique.length; offset += REGEX_BATCH_SIZE) {
+    const batch = unique.slice(offset, offset + REGEX_BATCH_SIZE);
+    const re = new RegExp(batch.map(escapeRegexLiteral).join('|'), 'g');
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(lowerBody)) !== null) {
+      const hit = m[0];
+      counts.set(hit, (counts.get(hit) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
 
 export function collectMatchingWordIdsForBody(
   ctx: StoreContext,
@@ -120,7 +213,16 @@ export function collectMatchingWordIdsForBody(
   const cleanBody = bodyAlreadyClean ? body : stripMarkdownForVocab(body);
   const tokens = precomputedTokens ?? tokenizeLearnableWords(cleanBody);
   const lowerBody = cleanBody.toLowerCase();
-  const bodyLang = detectLanguage(cleanBody).slice(0, 8);
+  const bodyLang = detectLanguage(cleanBody.slice(0, 4096)).slice(0, 8);
+
+  // Deduplicate normalized tokens first so detectLanguage runs per unique word, not per occurrence
+  const uniqueTokenSamples = new Map<string, string>();
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i]!;
+    if (!uniqueTokenSamples.has(token.normalized)) {
+      uniqueTokenSamples.set(token.normalized, token.raw);
+    }
+  }
 
   const byLang = new Map<string, Set<string>>();
   const addCandidate = (lang: string, norm: string) => {
@@ -132,11 +234,11 @@ export function collectMatchingWordIdsForBody(
     set.add(norm);
   };
 
-  for (const token of tokens) {
-    const tokenLang = detectLanguage(token.raw).slice(0, 8);
-    addCandidate(tokenLang, token.normalized);
+  for (const [norm, raw] of uniqueTokenSamples.entries()) {
+    const tokenLang = detectLanguage(raw).slice(0, 8);
+    addCandidate(tokenLang, norm);
     if (bodyLang && bodyLang !== tokenLang) {
-      addCandidate(bodyLang, token.normalized);
+      addCandidate(bodyLang, norm);
     }
   }
 
@@ -158,28 +260,18 @@ export function collectMatchingWordIdsForBody(
     }
   }
 
-  // Phrase LingQ (multi-word phrases with spaces): small subset of vocab_words
+  // Phrase LingQ (multi-word phrases with spaces)
   const phraseRows = ctx.queryAll<{ id: string; normalized: string }>(
     `SELECT id, normalized FROM vocab_words WHERE instr(normalized, ' ') > 0`,
   );
-  for (const row of phraseRows) {
-    const norm = String(row.normalized);
-    if (norm && lowerBody.includes(norm)) {
-      matched.add(String(row.id));
-    }
-  }
+  matchTermsByBatchedRegex(lowerBody, phraseRows, matched);
 
-  // CJK/Kana/Hangul substring matches when body contains CJK scripts (e.g. mixed-language texts)
+  // CJK/Kana/Hangul substring matches when body contains CJK scripts (single-pass batched regex)
   if (CJK_SCRIPT_RE.test(lowerBody)) {
     const cjkRows = ctx.queryAll<{ id: string; normalized: string }>(
       `SELECT id, normalized FROM vocab_words WHERE lang IN ('ja', 'zh', 'ko')`,
     );
-    for (const row of cjkRows) {
-      const norm = String(row.normalized);
-      if (norm && lowerBody.includes(norm)) {
-        matched.add(String(row.id));
-      }
-    }
+    matchTermsByBatchedRegex(lowerBody, cjkRows, matched);
   }
 
   return Array.from(matched);

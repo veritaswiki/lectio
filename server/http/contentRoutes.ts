@@ -213,6 +213,12 @@ export async function handleTopicAndExtractRoutes(
     return true;
   }
 
+  if (method === 'GET' && pathname === ROUTE_PATHS.extracts) {
+    const topicId = url.searchParams.get('topic_id') ?? undefined;
+    sendJson(res, 200, { ok: true, data: store.listExtracts(topicId) });
+    return true;
+  }
+
   if (method === 'POST' && pathname === ROUTE_PATHS.extracts) {
     const body = assertJsonObject(await readJsonBody(req));
     sendJson(res, 201, {
@@ -387,13 +393,16 @@ export async function handleCardAndReviewRoutes(
         duration_ms: optionalNumber(body, 'duration_ms') ?? 3500,
         target_retention: optionalNumber(body, 'target_retention'),
         include_unseen: optionalBoolean(body, 'include_unseen'),
+        stream_limit: optionalNumber(body, 'stream_limit'),
       }),
     });
     return true;
   }
 
   if (method === 'POST' && pathname === ROUTE_PATHS.reviewsUndo) {
-    sendJson(res, 200, { ok: true, data: await store.undoReview() });
+    const body = await readOptionalJsonBody(req);
+    const streamLimit = body ? optionalNumber(body, 'stream_limit') : undefined;
+    sendJson(res, 200, { ok: true, data: await store.undoReview({ streamLimit }) });
     return true;
   }
 

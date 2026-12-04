@@ -8,7 +8,6 @@ import {
   useState,
   type CSSProperties,
 } from 'react';
-import { plainText } from '../../../shared/parser.ts';
 import type {
   AtomicNote,
   Card,
@@ -21,7 +20,6 @@ import type { TopicPatch } from '../../api/client.ts';
 import type { FloatRect, MarginDock } from '../../app/useLayoutConfig.ts';
 import type { ReadingPrefs, TtsRateOption } from '../../app/useReadingPrefs.ts';
 import type { CardOpenMode } from '../../app/useStore.ts';
-import { isEditableElement } from '../../lib/dom.ts';
 import { DURATION_MS, usePresence } from '../../ui/motion.ts';
 import { prefetchKatexIfMath } from '../../ui/RichRenderers.tsx';
 import { EmptyState } from '../../ui/Skeleton.tsx';
@@ -34,6 +32,7 @@ import { useReadingDocument } from './useReadingDocument.ts';
 import { useReadingFind } from './useReadingFind.ts';
 import { useReadingOverlays } from './useReadingOverlays.ts';
 import { useReadingScroll } from './useReadingScroll.ts';
+import { useReadingShortcuts } from './useReadingShortcuts.ts';
 import { loadVocabDict, useReadingVocab } from './useReadingVocab.ts';
 
 const loadCardReaderView = () =>
@@ -318,150 +317,39 @@ export function ReadingAtelier({
     [overlays.clearSelection, vocabCtrl.clearVocabTarget],
   );
 
-  // Reader keyboard shortcuts: J/K, H, E, B, L, F, Z, ⌥B/X/Z/Q/S, ⌘⇧P, ⌘⇧Enter, ⌘F, ⌘D, ⌘↑
-  useEffect(() => {
-    if (!topic || activeCard) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (editingBlock !== null || vocabCtrl.vocabTarget) return;
-      if (isEditableElement(document.activeElement)) return;
-      if (document.querySelector('.scrim, .float-menu')) return;
-
-      if (e.altKey && !e.metaKey && !e.ctrlKey) {
-        if (e.code === 'KeyB') {
-          e.preventDefault();
-          overlays.setBranchStatsOpen(true);
-          return;
-        }
-        if (overlays.selection) {
-          if (e.code === 'KeyX') {
-            e.preventDefault();
-            void overlays.createExtractFromText(
-              overlays.selection.text,
-              overlays.selection.blockIndex,
-              overlays.selection.blockUid,
-              { asChildTopic: true, openChildAfter: e.shiftKey },
-            );
-          } else if (e.code === 'KeyZ') {
-            e.preventDefault();
-            overlays.startClozeFromSelection();
-          } else if (e.code === 'KeyQ') {
-            e.preventDefault();
-            overlays.startQaFromSelection();
-          } else if (e.code === 'KeyS') {
-            e.preventDefault();
-            overlays.splitFromSelection();
-          }
-          return;
-        }
-      }
-
-      if ((e.metaKey || e.ctrlKey) && !e.altKey) {
-        if (e.shiftKey && e.code === 'KeyP') {
-          e.preventDefault();
-          overlays.setParamsOpen(true);
-          return;
-        }
-        if (e.shiftKey && e.key === 'Enter' && !topic.is_folder) {
-          e.preventDefault();
-          overlays.setConfirmDoneOpen(true);
-          return;
-        }
-        if (e.code === 'KeyF') {
-          e.preventDefault();
-          find.openFind(true);
-          return;
-        }
-        if (e.code === 'KeyD') {
-          e.preventDefault();
-          void doc.toggleDismissCurrentTopic();
-          return;
-        }
-        if (e.key === 'ArrowUp' && topic.parent_id) {
-          const parentTopic = topics.find((t) => t.id === topic.parent_id);
-          if (parentTopic) {
-            e.preventDefault();
-            if (!parentTopic.is_folder) {
-              onOpenTopic(parentTopic.id);
-              toast(`已沿层级锁定来源：「${parentTopic.title}」`);
-            } else {
-              toast(`所属上级目录：「${parentTopic.title}」`);
-            }
-            return;
-          }
-        }
-      }
-
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const k = e.key.toLowerCase();
-      if (k === 'j' || k === 'k') {
-        if (doc.blocks.length === 0) return;
-        e.preventDefault();
-        const base = readerFocusBlock ?? scroll.currentBlock;
-        const next = Math.max(0, Math.min(doc.blocks.length - 1, base + (k === 'j' ? 1 : -1)));
-        setReaderFocusBlock(next);
-        scroll.jumpToBlock(next);
-      } else if (k === 'h') {
-        if (overlays.selection) {
-          e.preventDefault();
-          void overlays.createExtractFromText(
-            overlays.selection.text,
-            overlays.selection.blockIndex,
-            overlays.selection.blockUid,
-          );
-        } else if (readerFocusBlock !== null) {
-          e.preventDefault();
-          const uid = topic.blocks?.find((b) => b.ord === readerFocusBlock)?.uid ?? null;
-          void overlays.createExtractFromText(
-            plainText(doc.blocks[readerFocusBlock] ?? ''),
-            readerFocusBlock,
-            uid,
-          );
-        }
-      } else if (k === 'e') {
-        if (doc.blocks.length === 0) return;
-        e.preventDefault();
-        const targetIdx = readerFocusBlock ?? scroll.currentBlock;
-        setEditRequest((prev) => ({ blockIndex: targetIdx, seq: (prev?.seq ?? 0) + 1 }));
-      } else if (k === 'b' && readerFocusBlock !== null) {
-        e.preventDefault();
-        void doc.setReadPoint(readerFocusBlock);
-      } else if (k === 'l') {
-        e.preventDefault();
-        vocabCtrl.toggleUnseenVocab();
-      } else if (k === 'f') {
-        e.preventDefault();
-        setFocusDimMode((v) => !v);
-      } else if (k === 'z') {
-        e.preventDefault();
-        onToggleZen();
-      } else if (e.key === 'Escape') {
-        if (find.open) {
-          e.preventDefault();
-          find.closeFind();
-        } else if (zenMode) {
-          e.preventDefault();
-          onToggleZen();
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    activeCard,
-    doc,
-    editingBlock,
-    find,
-    onOpenTopic,
-    onToggleZen,
-    overlays,
-    readerFocusBlock,
-    scroll,
-    toast,
+  useReadingShortcuts({
     topic,
     topics,
-    vocabCtrl,
+    activeCard,
+    editingBlock,
+    hasVocabTarget: Boolean(vocabCtrl.vocabTarget),
+    blocks: doc.blocks,
+    currentBlock: scroll.currentBlock,
+    readerFocusBlock,
     zenMode,
-  ]);
+    findOpen: find.open,
+    selection: overlays.selection,
+    onSetReaderFocusBlock: setReaderFocusBlock,
+    onJumpToBlock: scroll.jumpToBlock,
+    onRequestEditBlock: (targetIdx) =>
+      setEditRequest((prev) => ({ blockIndex: targetIdx, seq: (prev?.seq ?? 0) + 1 })),
+    onSetReadPoint: doc.setReadPoint,
+    onToggleUnseenVocab: vocabCtrl.toggleUnseenVocab,
+    onToggleFocusDim: () => setFocusDimMode((v) => !v),
+    onToggleZen,
+    onOpenFind: find.openFind,
+    onCloseFind: find.closeFind,
+    onToggleDismissCurrentTopic: doc.toggleDismissCurrentTopic,
+    onOpenTopic,
+    onOpenParams: () => overlays.setParamsOpen(true),
+    onOpenConfirmDone: () => overlays.setConfirmDoneOpen(true),
+    onOpenBranchStats: () => overlays.setBranchStatsOpen(true),
+    onCreateExtractFromText: overlays.createExtractFromText,
+    onStartClozeFromSelection: overlays.startClozeFromSelection,
+    onStartQaFromSelection: overlays.startQaFromSelection,
+    onSplitFromSelection: overlays.splitFromSelection,
+    toast,
+  });
 
   const marginPresence = usePresence(Boolean(topic) && marginOpen && !activeCard && !zenMode, DURATION_MS.fast);
 

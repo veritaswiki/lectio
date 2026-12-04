@@ -55,6 +55,9 @@ export const systemApi = {
     include_bodies?: boolean;
     compact_stream?: boolean;
     include_cards?: boolean;
+    include_extracts?: boolean;
+    stream_limit?: number;
+    reading_queue_limit?: number;
   }) =>
     request<WorkspaceSnapshot>(
       withQuery('/api/snapshot', {
@@ -65,6 +68,9 @@ export const systemApi = {
         include_bodies: params?.include_bodies,
         compact_stream: params?.compact_stream,
         include_cards: params?.include_cards,
+        include_extracts: params?.include_extracts,
+        stream_limit: params?.stream_limit,
+        reading_queue_limit: params?.reading_queue_limit,
       }),
     ),
 

@@ -213,28 +213,82 @@ export function RemNoteTopology({
     ctx.stroke();
     ctx.restore();
 
-    // Edges
-    for (const edge of filteredEdges) {
+    // Viewport bounds in graph space for frustum culling (adds 40px margin)
+    const viewMinX = -offsetX / effScale - 40;
+    const viewMaxX = (cssW - offsetX) / effScale + 40;
+    const viewMinY = -offsetY / effScale - 40;
+    const viewMaxY = (cssH - offsetY) / effScale + 40;
+
+    // Batched Edge Rendering (4 batched stroke passes instead of N save/restore/stroke calls!)
+    const dimAlpha = hoveredId ? 0.1 : 0.24;
+    const edgeBuckets: Array<{
+      strokeStyle: string;
+      alpha: number;
+      lineWidth: number;
+      dashed: boolean;
+      edges: Array<{ sx: number; sy: number; cx: number; cy: number; dx: number; dy: number }>;
+    }> = [
+      { strokeStyle: mutedColor, alpha: dimAlpha, lineWidth: 1, dashed: true, edges: [] },
+      { strokeStyle: mutedColor, alpha: dimAlpha, lineWidth: 1, dashed: false, edges: [] },
+      { strokeStyle: inkColor, alpha: 0.65, lineWidth: 1.5, dashed: true, edges: [] },
+      { strokeStyle: '#c47d3b', alpha: 0.65, lineWidth: 1.5, dashed: false, edges: [] },
+    ];
+
+    for (let i = 0; i < filteredEdges.length; i += 1) {
+      const edge = filteredEdges[i]!;
       const src = layout.get(edge.source);
       const dst = layout.get(edge.target);
       if (!src || !dst) continue;
+      if (
+        (src.x < viewMinX && dst.x < viewMinX) ||
+        (src.x > viewMaxX && dst.x > viewMaxX) ||
+        (src.y < viewMinY && dst.y < viewMinY) ||
+        (src.y > viewMaxY && dst.y > viewMaxY)
+      ) {
+        continue;
+      }
       const isLit =
         !activeFocusId || edge.source === activeFocusId || edge.target === activeFocusId;
       const { ctrlX, ctrlY } = computeEdgeControlPoint(src, dst, edge.kind);
+      const bucketIdx = (isLit ? 2 : 0) + (edge.kind === 'wiki_link' ? 1 : 0);
+      edgeBuckets[bucketIdx]!.edges.push({
+        sx: src.x,
+        sy: src.y,
+        cx: ctrlX,
+        cy: ctrlY,
+        dx: dst.x,
+        dy: dst.y,
+      });
+    }
+
+    for (let b = 0; b < edgeBuckets.length; b += 1) {
+      const bucket = edgeBuckets[b]!;
+      if (bucket.edges.length === 0) continue;
       ctx.save();
+      ctx.strokeStyle = bucket.strokeStyle;
+      ctx.globalAlpha = bucket.alpha;
+      ctx.lineWidth = bucket.lineWidth;
+      if (bucket.dashed) ctx.setLineDash([4, 3]);
       ctx.beginPath();
-      ctx.moveTo(src.x, src.y);
-      ctx.quadraticCurveTo(ctrlX, ctrlY, dst.x, dst.y);
-      ctx.strokeStyle = isLit ? (edge.kind === 'wiki_link' ? '#c47d3b' : inkColor) : mutedColor;
-      ctx.globalAlpha = isLit ? 0.65 : hoveredId ? 0.1 : 0.24;
-      ctx.lineWidth = isLit ? 1.5 : 1;
-      if (edge.kind === 'hierarchy') ctx.setLineDash([4, 3]);
+      for (let i = 0; i < bucket.edges.length; i += 1) {
+        const e = bucket.edges[i]!;
+        ctx.moveTo(e.sx, e.sy);
+        ctx.quadraticCurveTo(e.cx, e.cy, e.dx, e.dy);
+      }
       ctx.stroke();
       ctx.restore();
     }
 
-    // Nodes
+    // Nodes (with viewport frustum culling)
     for (const { node, x, y, radius } of layout.values()) {
+      if (
+        x + radius + 48 < viewMinX ||
+        x - radius - 48 > viewMaxX ||
+        y + radius + 36 < viewMinY ||
+        y - radius - 36 > viewMaxY
+      ) {
+        continue;
+      }
       const color = CANVAS_TONE_COLORS[nodeTone(node, retention)];
       const isSelected = selectedId === node.id;
       const isHovered = hoveredId === node.id;

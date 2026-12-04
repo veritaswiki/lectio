@@ -53,14 +53,15 @@
   --danger-soft: rgba(180, 35, 24, 0.085);
 
   /* Graduated Language Learning Highlight Scale (Fine-Press Low-Noise) */
-  --vocab-lv1: rgba(180, 35, 24, 0.07);
-  --vocab-lv1-line: rgba(180, 35, 24, 0.62);
-  --vocab-lv2: rgba(154, 107, 47, 0.08);
-  --vocab-lv2-line: rgba(154, 107, 47, 0.62);
-  --vocab-lv3: rgba(161, 98, 7, 0.06);
-  --vocab-lv3-line: rgba(161, 98, 7, 0.54);
-  --vocab-lv4: rgba(14, 111, 104, 0.055);
-  --vocab-lv4-line: rgba(14, 111, 104, 0.55);
+  --vocab-new-line: rgba(43, 87, 154, 0.24);
+  --vocab-lv1: rgba(180, 35, 24, 0.11);
+  --vocab-lv1-line: rgba(180, 35, 24, 0.56);
+  --vocab-lv2: rgba(154, 107, 47, 0.12);
+  --vocab-lv2-line: rgba(154, 107, 47, 0.56);
+  --vocab-lv3: rgba(161, 98, 7, 0.09);
+  --vocab-lv3-line: rgba(161, 98, 7, 0.48);
+  --vocab-lv4: rgba(14, 111, 104, 0.08);
+  --vocab-lv4-line: rgba(14, 111, 104, 0.46);
 
   /* Part-of-Speech Semantic Underline Palette */
   --pos-noun: #1D4ED8;
@@ -171,8 +172,8 @@
   --glass-sheet: rgba(19, 30, 48, 0.88);
 
   --ink-1: #EBF0F7;
-  --ink-2: #A8B7CD;
-  --ink-3: #8C9EB8;
+  --ink-2: #B4C2D8;
+  --ink-3: #95A6C0;
 
   --border: rgba(226, 238, 255, 0.08);
   --border-subtle: rgba(226, 238, 255, 0.048);
@@ -198,14 +199,15 @@
   --danger: #F87171;
   --danger-soft: rgba(248, 113, 113, 0.13);
 
-  --vocab-lv1: rgba(248, 113, 113, 0.12);
-  --vocab-lv1-line: rgba(248, 113, 113, 0.72);
-  --vocab-lv2: rgba(212, 163, 89, 0.12);
-  --vocab-lv2-line: rgba(212, 163, 89, 0.72);
-  --vocab-lv3: rgba(234, 179, 8, 0.10);
-  --vocab-lv3-line: rgba(234, 179, 8, 0.64);
-  --vocab-lv4: rgba(45, 212, 191, 0.09);
-  --vocab-lv4-line: rgba(45, 212, 191, 0.64);
+  --vocab-new-line: rgba(148, 184, 232, 0.24);
+  --vocab-lv1: rgba(248, 113, 113, 0.15);
+  --vocab-lv1-line: rgba(248, 113, 113, 0.56);
+  --vocab-lv2: rgba(212, 163, 89, 0.14);
+  --vocab-lv2-line: rgba(212, 163, 89, 0.56);
+  --vocab-lv3: rgba(234, 179, 8, 0.12);
+  --vocab-lv3-line: rgba(234, 179, 8, 0.48);
+  --vocab-lv4: rgba(45, 212, 191, 0.10);
+  --vocab-lv4-line: rgba(45, 212, 191, 0.40);
 
   /* Part-of-Speech Semantic Underline Palette (Dark) */
   --pos-noun: #60A5FA;

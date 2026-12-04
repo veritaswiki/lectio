@@ -284,9 +284,9 @@ export function useReadingVocab({
       const status = vocabStatusByNorm.get(norm);
       if (status === 'learning' || status === 'new') return true;
       if (status === 'known' || status === 'ignored') return false;
-      return showUnseenVocab && unseenNormSet.has(norm);
+      return unseenNormSet.has(norm);
     },
-    [showUnseenVocab, unseenNormSet, vocabStatusByNorm],
+    [unseenNormSet, vocabStatusByNorm],
   );
 
   const getCachedDictHint = useCallback((text: string): VocabDictHint | null => {

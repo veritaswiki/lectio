@@ -12,6 +12,7 @@ import { AppError, PayloadTooLargeError, ValidationError } from '../errors.ts';
 import { logError } from '../logger.ts';
 
 const COMPRESS_MIN_BYTES = 1024;
+const FAST_GZIP_THRESHOLD_BYTES = 512 * 1024;
 
 interface RequestByteQuota {
   maxBytes: number;
@@ -35,22 +36,32 @@ export function setRequestByteQuota(
   });
 }
 
-function negotiateEncoding(req?: IncomingMessage | null): 'br' | 'gzip' | null {
+function negotiateEncoding(
+  req?: IncomingMessage | null,
+  preferFastGzip = false,
+): 'br' | 'gzip' | null {
   const raw = req?.headers['accept-encoding'];
   if (!raw) return null;
   const header = Array.isArray(raw) ? raw.join(',') : raw;
-  if (/\bbr\b/i.test(header)) return 'br';
-  if (/\bgzip\b/i.test(header)) return 'gzip';
+  const hasBr = /\bbr\b/i.test(header);
+  const hasGzip = /\bgzip\b/i.test(header);
+  if (preferFastGzip) {
+    if (hasGzip) return 'gzip';
+    if (hasBr) return 'br';
+    return null;
+  }
+  if (hasBr) return 'br';
+  if (hasGzip) return 'gzip';
   return null;
 }
 
-function compressBuffer(buf: Buffer, encoding: 'br' | 'gzip'): Buffer {
+function compressBuffer(buf: Buffer, encoding: 'br' | 'gzip', fast = false): Buffer {
   if (encoding === 'br') {
     return zlib.brotliCompressSync(buf, {
-      params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 },
+      params: { [zlib.constants.BROTLI_PARAM_QUALITY]: fast ? 1 : 4 },
     });
   }
-  return zlib.gzipSync(buf, { level: 5 });
+  return zlib.gzipSync(buf, { level: fast ? 1 : 5 });
 }
 
 function formatSizeLimit(maxBytes: number): string {
@@ -313,6 +324,58 @@ export function sendNotModified(
   res.end();
 }
 
+export interface PreEncodedJsonBuffer {
+  etag: string;
+  raw: Buffer;
+  br?: Buffer;
+  gzip?: Buffer;
+}
+
+/**
+ * Send a pre-serialized JSON response with lazy Brotli/Gzip buffer caching keyed by ETag.
+ * Eliminates repeated `JSON.stringify` + compression CPU across warm / concurrent reads.
+ */
+export function sendPreEncodedJson(
+  res: ServerResponse,
+  status: number,
+  entry: PreEncodedJsonBuffer,
+  extraHeaders?: OutgoingHttpHeaders,
+): void {
+  const headers: OutgoingHttpHeaders = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'private, no-cache',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    Vary: 'Accept-Encoding',
+    ETag: entry.etag,
+    ...extraHeaders,
+  };
+
+  const isLarge = entry.raw.length >= FAST_GZIP_THRESHOLD_BYTES;
+  const encoding =
+    entry.raw.length >= COMPRESS_MIN_BYTES ? negotiateEncoding(res.req, isLarge) : null;
+  if (encoding === 'br') {
+    if (!entry.br) entry.br = compressBuffer(entry.raw, 'br', isLarge);
+    headers['Content-Encoding'] = 'br';
+    headers['Content-Length'] = entry.br.length;
+    res.writeHead(status, headers);
+    res.end(entry.br);
+    return;
+  }
+  if (encoding === 'gzip') {
+    if (!entry.gzip) entry.gzip = compressBuffer(entry.raw, 'gzip', isLarge);
+    headers['Content-Encoding'] = 'gzip';
+    headers['Content-Length'] = entry.gzip.length;
+    res.writeHead(status, headers);
+    res.end(entry.gzip);
+    return;
+  }
+
+  headers['Content-Length'] = entry.raw.length;
+  res.writeHead(status, headers);
+  res.end(entry.raw);
+}
+
 export function sendJson(
   res: ServerResponse,
   status: number,
@@ -329,9 +392,10 @@ export function sendJson(
     ...extraHeaders,
   };
 
-  const encoding = raw.length >= COMPRESS_MIN_BYTES ? negotiateEncoding(res.req) : null;
+  const isLarge = raw.length >= FAST_GZIP_THRESHOLD_BYTES;
+  const encoding = raw.length >= COMPRESS_MIN_BYTES ? negotiateEncoding(res.req, isLarge) : null;
   if (encoding) {
-    const compressed = compressBuffer(raw, encoding);
+    const compressed = compressBuffer(raw, encoding, isLarge);
     headers['Content-Encoding'] = encoding;
     headers['Content-Length'] = compressed.length;
     res.writeHead(status, headers);

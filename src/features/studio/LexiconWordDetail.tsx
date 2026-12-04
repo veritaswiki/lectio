@@ -62,10 +62,10 @@ export interface LexiconWordDetailProps {
 type MasteryValue = '1' | '2' | '3' | '4' | 'known' | 'ignored';
 
 const MASTERY_OPTIONS: ReadonlyArray<{ value: MasteryValue; label: string; title: string }> = [
-  { value: '1', label: '1 新词', title: VOCAB_LEVEL_LABEL[1] },
-  { value: '2', label: '2 印象', title: VOCAB_LEVEL_LABEL[2] },
-  { value: '3', label: '3 熟悉', title: VOCAB_LEVEL_LABEL[3] },
-  { value: '4', label: '4 快掌握', title: VOCAB_LEVEL_LABEL[4] },
+  { value: '1', label: '1 · 新词', title: VOCAB_LEVEL_LABEL[1] },
+  { value: '2', label: '2 · 印象', title: VOCAB_LEVEL_LABEL[2] },
+  { value: '3', label: '3 · 熟悉', title: VOCAB_LEVEL_LABEL[3] },
+  { value: '4', label: '4 · 快掌握', title: VOCAB_LEVEL_LABEL[4] },
   { value: 'known', label: '已掌握', title: VOCAB_LEVEL_LABEL[5] },
   { value: 'ignored', label: '忽略', title: VOCAB_STATUS_LABEL.ignored },
 ];

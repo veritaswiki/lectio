@@ -43,6 +43,7 @@ import { listExtracts } from './extractsService.ts';
 import { buildLinkIndex } from './linksAndSearch.ts';
 import { listNotes } from './notesService.ts';
 import { buildStreamPayload } from './reviewsService.ts';
+import { buildCompactFsrsStreamFast, buildWindowedFsrsStreamFast } from './streamAndCurve.ts';
 import {
   captureSingleTableSnapshot,
   countTrash,
@@ -401,6 +402,16 @@ export async function importTextbook(ctx: StoreContext): Promise<TextbookImportR
 export function getTelemetry(ctx: StoreContext): ReadingTelemetry {
   const now = Date.now();
   const todayStart = startOfLocalDayMs(now);
+  const revision = ctx.cacheRevision();
+  const cached = ctx.telemetryCache;
+  if (
+    cached &&
+    cached.revision === revision &&
+    cached.dayStart === todayStart &&
+    now - cached.at < STATIC_CACHE_TTL_MS
+  ) {
+    return cached.payload;
+  }
 
   const evRow = ctx.queryGet<{ dwell_ms: number; adv_count: number }>(
     `SELECT
@@ -447,7 +458,7 @@ export function getTelemetry(ctx: StoreContext): ReadingTelemetry {
   const readingCardsCount = Number(cardRow?.reading_count || 0);
   const undoSummary = getUndoHistory(ctx, 1);
 
-  return {
+  const payload: ReadingTelemetry = {
     today_dwell_ms: Number(evRow?.dwell_ms || 0),
     today_topics_advanced: Number(evRow?.adv_count || 0),
     today_extracts_created: Number(extRow?.today_count || 0),
@@ -473,11 +484,14 @@ export function getTelemetry(ctx: StoreContext): ReadingTelemetry {
     last_undo_label: undoSummary.next_undo?.label ?? null,
     last_redo_label: undoSummary.next_redo?.label ?? null,
   };
+  ctx.telemetryCache = { revision, dayStart: todayStart, at: now, payload };
+  return payload;
 }
 
 function staticLists(
   ctx: StoreContext,
   includeBodies: boolean,
+  includeExtracts = true,
 ): {
   topics: Topic[];
   notes: AtomicNote[];
@@ -488,10 +502,11 @@ function staticLists(
   const now = Date.now();
   const fullCached = ctx.staticCache;
   if (fullCached && fullCached.revision === revision && now - fullCached.at < STATIC_CACHE_TTL_MS) {
-    if (includeBodies) return fullCached;
     return {
-      ...fullCached,
-      topics: fullCached.topics.map(summarizeTopic),
+      topics: includeBodies ? fullCached.topics : fullCached.topics.map(summarizeTopic),
+      notes: fullCached.notes,
+      extracts: includeExtracts ? fullCached.extracts : [],
+      externalFolders: fullCached.externalFolders,
     };
   }
   if (!includeBodies) {
@@ -499,17 +514,24 @@ function staticLists(
     if (
       summaryCached &&
       summaryCached.revision === revision &&
-      now - summaryCached.at < STATIC_CACHE_TTL_MS
+      now - summaryCached.at < STATIC_CACHE_TTL_MS &&
+      (!includeExtracts || summaryCached.extracts.length > 0 || ctx.extractsCache?.revision === revision)
     ) {
-      return summaryCached;
+      return {
+        ...summaryCached,
+        extracts: includeExtracts
+          ? (summaryCached.extracts.length > 0 ? summaryCached.extracts : listExtracts(ctx))
+          : [],
+      };
     }
     const linkIndex = buildLinkIndex(ctx);
+    const extracts = includeExtracts ? listExtracts(ctx) : [];
     const freshSummary = {
       revision,
       at: now,
       topics: listTopics(ctx, linkIndex, { includeBodies: false }),
       notes: listNotes(ctx, linkIndex),
-      extracts: listExtracts(ctx),
+      extracts,
       externalFolders: listExternalFoldersCached(ctx),
     };
     ctx.summaryStaticCache = freshSummary;
@@ -522,10 +544,10 @@ function staticLists(
     at: now,
     topics: listTopics(ctx, linkIndex, { includeBodies: true }),
     notes: listNotes(ctx, linkIndex),
-    extracts: listExtracts(ctx),
+    extracts: includeExtracts ? listExtracts(ctx) : [],
     externalFolders: listExternalFoldersCached(ctx),
   };
-  ctx.staticCache = fresh;
+  if (includeExtracts) ctx.staticCache = fresh;
   return fresh;
 }
 
@@ -539,50 +561,116 @@ export async function getSnapshot(
     includeBodies?: boolean;
     compactStream?: boolean;
     includeCards?: boolean;
+    includeExtracts?: boolean;
+    streamLimit?: number;
+    readingQueueLimit?: number;
   },
 ): Promise<WorkspaceSnapshot> {
   const includeBodies = opts?.includeBodies ?? true;
-  const sfKey = `snapshot:${ctx.predictionEpoch}:${opts?.horizonSec ?? 0}:${opts?.targetRetention ?? ''}:${opts?.includeUnseen ?? true}:${opts?.scopeTopicId ?? ''}:${includeBodies}:${opts?.compactStream ?? false}:${opts?.includeCards ?? true}`;
+  const compactStream = Boolean(opts?.compactStream);
+  const includeCards = opts?.includeCards ?? true;
+  const includeExtracts = opts?.includeExtracts ?? true;
+  const streamLimit = opts?.streamLimit;
+  const readingQueueLimit = opts?.readingQueueLimit;
+  const revision = ctx.cacheRevision();
+  const sfKey = `snapshot:${revision}:${ctx.engine.getEffectiveMode()}:${opts?.horizonSec ?? 0}:${opts?.targetRetention ?? ''}:${opts?.includeUnseen ?? true}:${opts?.scopeTopicId ?? ''}:${includeBodies}:${compactStream}:${includeCards}:${includeExtracts}:${streamLimit ?? ''}:${readingQueueLimit ?? ''}`;
+
+  const cachedSnap = ctx.snapshotCache;
+  if (
+    cachedSnap &&
+    cachedSnap.key === sfKey &&
+    Date.now() - cachedSnap.at < STATIC_CACHE_TTL_MS
+  ) {
+    return cachedSnap.snapshot;
+  }
+
   return ctx.singleflight(sfKey, async () => {
-    const { topics, notes, extracts, externalFolders } = staticLists(ctx, includeBodies);
-    const readingQueue = getReadingQueue(ctx, topics);
+    const recheck = ctx.snapshotCache;
+    if (recheck && recheck.key === sfKey && Date.now() - recheck.at < STATIC_CACHE_TTL_MS) {
+      return recheck.snapshot;
+    }
+
+    const { topics, notes, extracts, externalFolders } = staticLists(
+      ctx,
+      includeBodies,
+      includeExtracts,
+    );
+    const fullReadingQueue = getReadingQueue(ctx, topics);
+    const readingQueue =
+      readingQueueLimit !== undefined && readingQueueLimit > 0
+        ? fullReadingQueue.slice(0, Math.trunc(readingQueueLimit))
+        : fullReadingQueue;
     const topicPriorityMap = new Map<string, number>();
     for (const t of topics) topicPriorityMap.set(t.id, t.priority);
 
     const streamT0 = performance.now();
     const queryTimestampMs = Math.round(Date.now() + (opts?.horizonSec ?? 0) * 1000);
-    const cards = await listCardsWithLiveRecall(ctx, queryTimestampMs);
-    const fullStream = buildStreamPayload(
-      ctx,
-      cards,
-      queryTimestampMs,
-      { ...opts, topicPriorityMap },
-      streamT0,
-    );
-    const stream: StreamQueuePayload = opts?.compactStream
-      ? {
-          ...fullStream,
-          urgent_cards: [],
-          unseen_cards: [],
-          stable_cards: [],
-          stream_queue: fullStream.stream_queue.slice(0, 1),
-        }
-      : fullStream;
+    const effectiveMode = ctx.engine.getEffectiveMode();
 
-    const includeCards = opts?.includeCards ?? true;
-    const engine = await buildEngineStatus(ctx, cards.length);
+    let cards: WorkspaceSnapshot['cards'] = [];
+    let stream: StreamQueuePayload;
+    let totalCardsForEngine: number;
 
-    return {
+    if (compactStream && !includeCards && effectiveMode === 'fsrs-6') {
+      const fast = await buildCompactFsrsStreamFast(
+        ctx,
+        queryTimestampMs,
+        { ...opts, topicPriorityMap },
+        streamT0,
+      );
+      stream = fast.stream;
+      totalCardsForEngine = fast.totalCards;
+    } else if (
+      !compactStream &&
+      !includeCards &&
+      effectiveMode === 'fsrs-6' &&
+      streamLimit !== undefined &&
+      streamLimit > 0
+    ) {
+      const fast = await buildWindowedFsrsStreamFast(
+        ctx,
+        queryTimestampMs,
+        { ...opts, topicPriorityMap, streamLimit },
+        streamT0,
+      );
+      stream = fast.stream;
+      totalCardsForEngine = fast.totalCards;
+    } else {
+      const allCards = await listCardsWithLiveRecall(ctx, queryTimestampMs);
+      totalCardsForEngine = allCards.length;
+      const fullStream = buildStreamPayload(
+        ctx,
+        allCards,
+        queryTimestampMs,
+        { ...opts, topicPriorityMap, streamLimit },
+        streamT0,
+      );
+      stream = compactStream
+        ? {
+            ...fullStream,
+            urgent_cards: [],
+            unseen_cards: [],
+            stable_cards: [],
+            stream_queue: fullStream.stream_queue.slice(0, 1),
+          }
+        : fullStream;
+      if (includeCards) cards = allCards;
+    }
+
+    const engine = await buildEngineStatus(ctx, totalCardsForEngine);
+    const snapshot: WorkspaceSnapshot = {
       engine,
       telemetry: getTelemetry(ctx),
       topics,
       reading_queue: readingQueue,
       extracts,
-      cards: includeCards ? cards : [],
+      cards,
       cards_loaded: includeCards,
       stream,
       notes,
       external_folders: externalFolders,
     };
+    ctx.snapshotCache = { key: sfKey, at: Date.now(), snapshot };
+    return snapshot;
   });
 }

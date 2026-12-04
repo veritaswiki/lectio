@@ -29,7 +29,8 @@ import {
 } from './safetyService.ts';
 import {
   buildTopicTokenCounts, collectMatchingWordIdsForBody, countNormalizedInTopic,
-  executeBatchMarkKnown, resolveBlockUid, resolveVocabSentence, syncStatusAndLevel,
+  countSubstringTermsInBody, executeBatchMarkKnown, resolveBlockUid, resolveVocabSentence,
+  syncStatusAndLevel,
 } from './vocabBatchAndDict.ts';
 
 const VOCAB_STATS_SELECT = `
@@ -42,11 +43,13 @@ const VOCAB_STATS_SELECT = `
          (SELECT COUNT(*) FROM cards c WHERE c.vocab_word_id = v.id) AS card_count
   FROM vocab_words v`;
 
-const VOCAB_AGG_JOIN_SELECT = `
+const VOCAB_GLOBAL_SELECT = `
   SELECT v.*,
          COALESCE(oa.occurrence_count, 0) AS occurrence_count,
-         COALESCE(ot.topic_count, 0) AS topic_count,
-         ls.sentence AS last_sentence,
+         0 AS topic_count,
+         (SELECT o.sentence FROM vocab_occurrences o
+           WHERE o.word_id = v.id
+           ORDER BY o.created_at DESC, o.id DESC LIMIT 1) AS last_sentence,
          COALESCE(ca.card_count, 0) AS card_count
   FROM vocab_words v
   LEFT JOIN (
@@ -55,27 +58,34 @@ const VOCAB_AGG_JOIN_SELECT = `
     GROUP BY word_id
   ) oa ON oa.word_id = v.id
   LEFT JOIN (
-    SELECT word_id, COUNT(*) AS topic_count
-    FROM vocab_occurrences
-    WHERE topic_id = ?
-    GROUP BY word_id
-  ) ot ON ot.word_id = v.id
-  LEFT JOIN (
-    SELECT word_id, sentence
-    FROM (
-      SELECT word_id, sentence,
-             ROW_NUMBER() OVER (PARTITION BY word_id ORDER BY created_at DESC, id DESC) AS rn
-      FROM vocab_occurrences
-      WHERE (? IS NULL OR topic_id = ?)
-    )
-    WHERE rn = 1
-  ) ls ON ls.word_id = v.id
-  LEFT JOIN (
     SELECT vocab_word_id, COUNT(*) AS card_count
     FROM cards
     WHERE vocab_word_id IS NOT NULL
     GROUP BY vocab_word_id
   ) ca ON ca.vocab_word_id = v.id`;
+
+/**
+ * Topic-scoped vocab query: filters to ONLY the small matched word-ID set first,
+ * then resolves occurrence/card stats via v20 covering indexes (`idx_vocab_occ_word_topic_latest`,
+ * `idx_vocab_occ_word_latest`, `idx_cards_vocab_word`) — O(K log N) instead of full-table window scan.
+ */
+const VOCAB_TOPIC_SCOPED_SELECT = `
+  WITH target_ids(word_id) AS (
+    SELECT DISTINCT word_id FROM vocab_occurrences WHERE topic_id = ?
+    UNION
+    SELECT value FROM json_each(?)
+  )
+  SELECT v.*,
+         (SELECT COUNT(*) FROM vocab_occurrences o WHERE o.word_id = v.id) AS occurrence_count,
+         (SELECT COUNT(*) FROM vocab_occurrences o WHERE o.word_id = v.id AND o.topic_id = ?) AS topic_count,
+         (SELECT o.sentence FROM vocab_occurrences o
+           WHERE o.word_id = v.id AND o.topic_id = ?
+           ORDER BY o.created_at DESC, o.id DESC LIMIT 1) AS last_sentence,
+         (SELECT COUNT(*) FROM cards c WHERE c.vocab_word_id = v.id) AS card_count
+  FROM vocab_words v
+  JOIN target_ids t ON t.word_id = v.id
+  ORDER BY CASE v.status WHEN 'learning' THEN 0 WHEN 'new' THEN 1 WHEN 'known' THEN 2 ELSE 3 END,
+           v.updated_at DESC`;
 
 function getVocabWordById(
   ctx: StoreContext,
@@ -97,10 +107,9 @@ export function listVocabWords(
 ): VocabWord[] {
   if (!topicId) {
     const rows = ctx.queryAll<VocabWordWithStatsRow>(
-      `${VOCAB_AGG_JOIN_SELECT}
+      `${VOCAB_GLOBAL_SELECT}
        ORDER BY CASE v.status WHEN 'learning' THEN 0 WHEN 'new' THEN 1 WHEN 'known' THEN 2 ELSE 3 END,
                 v.updated_at DESC`,
-      null, null, null,
     );
     return rows.map(mapVocabWordRow);
   }
@@ -115,32 +124,58 @@ export function listVocabWords(
   );
 
   const rows = ctx.queryAll<VocabWordWithStatsRow>(
-    `${VOCAB_AGG_JOIN_SELECT}
-     WHERE ot.topic_count > 0
-        OR v.id IN (SELECT value FROM json_each(?))
-     ORDER BY CASE v.status WHEN 'learning' THEN 0 WHEN 'new' THEN 1 WHEN 'known' THEN 2 ELSE 3 END,
-              v.updated_at DESC`,
-    topicId, topicId, topicId, matchedJson,
+    VOCAB_TOPIC_SCOPED_SELECT,
+    topicId,
+    matchedJson,
+    topicId,
+    topicId,
   );
   return rows.map(mapVocabWordRow);
 }
 
 export function listVocab(ctx: StoreContext, topicId: string | null = null): VocabPayload {
-  const bodyRow = topicId
-    ? ctx.queryGet<TopicBodyRow>('SELECT body FROM topics WHERE id = ?', topicId)
-    : undefined;
+  if (!topicId) {
+    const revision = ctx.cacheRevision();
+    if (ctx.vocabGlobalCache && ctx.vocabGlobalCache.revision === revision) {
+      return ctx.vocabGlobalCache.payload;
+    }
+    const words = listVocabWords(ctx, null);
+    const posQueryWords = new Set<string>();
+    for (const word of words) {
+      if (!word.normalized) continue;
+      posQueryWords.add(word.normalized);
+      for (const stem of stemEnglish(word.normalized)) {
+        posQueryWords.add(stem);
+      }
+    }
+    const dictPosMap = listCachedPosForWords(ctx, Array.from(posQueryWords), 'en');
+    const payload: VocabPayload = {
+      words,
+      candidates: [],
+      stats: computeCoverage('', () => null, []),
+      dict_pos_map: dictPosMap,
+    };
+    ctx.vocabGlobalCache = { revision, payload };
+    return payload;
+  }
+
+  const revision = ctx.cacheRevision();
+  const cachedTopic = ctx.getCachedVocabTopic(topicId, revision);
+  if (cachedTopic) {
+    return cachedTopic;
+  }
+
+  const bodyRow = ctx.queryGet<TopicBodyRow>('SELECT body FROM topics WHERE id = ?', topicId);
   const body = bodyRow ? stripMarkdownForVocab(String(bodyRow.body)) : '';
   const tokens = body ? tokenizeLearnableWords(body) : [];
   const words = listVocabWords(ctx, topicId, body, tokens);
   const statusMap = new Map(words.map((w) => [w.normalized, w.status]));
   const { tokenCounts, lowerBody } = buildTopicTokenCounts(body, tokens, true);
 
-  const candidates = topicId
-    ? topCandidates(body, new Set(statusMap.keys()), 40, tokens).map((c) => ({
-        ...c,
-        dict_hint: readCachedDictHint(ctx, c.word) ?? lookupOfflineDict(c.word),
-      }))
-    : [];
+  const candidates = topCandidates(body, new Set(statusMap.keys()), 40, tokens).map((c) => ({
+    ...c,
+    dict_hint: readCachedDictHint(ctx, c.word) ?? lookupOfflineDict(c.word),
+  }));
 
   const posQueryWords = new Set<string>();
   for (const tokenNorm of tokenCounts.keys()) {
@@ -159,11 +194,32 @@ export function listVocab(ctx: StoreContext, topicId: string | null = null): Voc
   }
   const dictPosMap = listCachedPosForWords(ctx, Array.from(posQueryWords), 'en');
 
-  return {
-    words: words.map((w) => ({
-      ...w,
-      topic_count: countNormalizedInTopic(w.normalized, tokenCounts, lowerBody),
-    })),
+  // Batch-count CJK / multi-word phrase occurrences in a single scan instead of K * O(L)
+  const substringTerms: string[] = [];
+  for (let i = 0; i < words.length; i += 1) {
+    const norm = words[i]!.normalized;
+    if (
+      norm &&
+      !tokenCounts.has(norm) &&
+      (norm.includes(' ') || /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(norm))
+    ) {
+      substringTerms.push(norm);
+    }
+  }
+  const subCounts = countSubstringTermsInBody(lowerBody, substringTerms);
+
+  const payload: VocabPayload = {
+    words: words.map((w) => {
+      const direct = tokenCounts.get(w.normalized);
+      const topicCount =
+        direct !== undefined
+          ? direct
+          : subCounts.get(w.normalized) ?? countNormalizedInTopic(w.normalized, tokenCounts, '');
+      return {
+        ...w,
+        topic_count: topicCount,
+      };
+    }),
     candidates,
     stats: computeCoverage(
       body,
@@ -176,6 +232,8 @@ export function listVocab(ctx: StoreContext, topicId: string | null = null): Voc
     ),
     dict_pos_map: dictPosMap,
   };
+  ctx.setCachedVocabTopic(topicId, revision, payload);
+  return payload;
 }
 
 export function lookupVocab(
