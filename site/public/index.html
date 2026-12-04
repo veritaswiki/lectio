@@ -116,7 +116,7 @@
               <a class="btn-primary" href="https://app.lectio.wiki" data-i18n="hero.cta">Launch Web App</a>
               <p class="hero-secondary-note">
                 <span data-i18n="hero.note.prefix">MIT open source · also available for </span>
-                <a href="https://github.com/veritaswiki/lectio/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="hero.note.mac">macOS Apple Silicon</a>
+                <a href="https://github.com/veritaswiki/lectio/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="hero.note.mac">macOS, Windows, Linux &amp; Android</a>
                 <span data-i18n="hero.note.mid"> or </span>
                 <a href="/docs/" data-i18n="hero.note.selfhost">self-hosting</a>
               </p>
@@ -340,9 +340,9 @@
       <section class="section" id="run">
         <div class="container">
           <div class="section-head">
-            <h2 data-i18n="deploy.title">Three ways to run Lectio</h2>
+            <h2 data-i18n="deploy.title">Available across Web, Desktop, and Android</h2>
             <p data-i18n="deploy.lead">
-              Start immediately on the hosted web app, download the offline macOS Apple Silicon bundle, or self-host on any Node 22 machine.
+              Start immediately on the hosted web app, download offline bundles for macOS, Windows, or Linux, install the native Android APK, or self-host on Node 22.
             </p>
           </div>
 
@@ -352,7 +352,10 @@
                 Web App
               </button>
               <button type="button" role="tab" id="tab-run-mac" aria-selected="false" tabindex="-1" aria-controls="panel-run-mac" data-i18n="deploy.tab.mac">
-                macOS Desktop
+                Desktop
+              </button>
+              <button type="button" role="tab" id="tab-run-android" aria-selected="false" tabindex="-1" aria-controls="panel-run-android" data-i18n="deploy.tab.android">
+                Android
               </button>
               <button type="button" role="tab" id="tab-run-self" aria-selected="false" tabindex="-1" aria-controls="panel-run-self" data-i18n="deploy.tab.self">
                 Self-Host
@@ -379,18 +382,37 @@
             <div class="deploy-panel" id="panel-run-mac" role="tabpanel" aria-labelledby="tab-run-mac" hidden>
               <div class="deploy-grid">
                 <div class="deploy-copy">
-                  <h3 data-i18n="deploy.mac.title">Native offline desktop app for Apple Silicon</h3>
+                  <h3 data-i18n="deploy.mac.title">Native offline desktop apps for macOS, Windows &amp; Linux</h3>
                   <p data-i18n="deploy.mac.body">
-                    Packaged with MyGo, bundling Node 22, Python 3.12, rwkv_srs, and three SHA-256 verified RWKV-7 checkpoints so the neural memory engine runs completely offline.
+                    Packaged with MyGo, bundling Node 22, Python 3.12, rwkv_srs, and three SHA-256 verified RWKV-7 checkpoints so the neural memory engine runs completely offline on every desktop OS.
                   </p>
                   <a class="btn-primary" href="https://github.com/veritaswiki/lectio/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="deploy.mac.cta">
-                    Download v0.2.0 for macOS
+                    Download v0.3.0 Desktop Releases
                   </a>
                 </div>
                 <ul class="deploy-meta-list">
-                  <li data-i18n="deploy.mac.b1">Includes local ad-hoc signing helper for quick first launch</li>
-                  <li data-i18n="deploy.mac.b2">Automatic daily consistent SQLite backup on startup</li>
-                  <li data-i18n="deploy.mac.b3">Data stays in ~/Library/Application Support/Lectio</li>
+                  <li data-i18n="deploy.mac.b1">macOS Apple Silicon (arm64) &amp; Intel (x64) bundles with one-click ad-hoc signing helper</li>
+                  <li data-i18n="deploy.mac.b2">Windows x64 portable ZIP (WebView2) &amp; Linux x64 (.deb / .rpm / .tar.gz)</li>
+                  <li data-i18n="deploy.mac.b3">Automatic daily consistent SQLite backup on startup; 100% local data ownership</li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="deploy-panel" id="panel-run-android" role="tabpanel" aria-labelledby="tab-run-android" hidden>
+              <div class="deploy-grid">
+                <div class="deploy-copy">
+                  <h3 data-i18n="deploy.android.title">Native Android APK for reading &amp; recall anywhere</h3>
+                  <p data-i18n="deploy.android.body">
+                    Lightweight Android 8.0+ app connecting to app.lectio.wiki or your own self-hosted Lectio server, with zero-flash Light/Dark bar sync, native file import/export, and offline review queue.
+                  </p>
+                  <a class="btn-primary" href="https://github.com/veritaswiki/lectio/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="deploy.android.cta">
+                    Download v0.3.0 Android APK
+                  </a>
+                </div>
+                <ul class="deploy-meta-list">
+                  <li data-i18n="deploy.android.b1">Signed universal APK (wiki.lectio.app) with SHA-256 verification</li>
+                  <li data-i18n="deploy.android.b2">Long-press the launcher icon to switch between app.lectio.wiki and self-hosted servers</li>
+                  <li data-i18n="deploy.android.b3">Native document picker for imports and direct Vault ZIP / CSV downloads</li>
                 </ul>
               </div>
             </div>
@@ -424,7 +446,7 @@ LECTIO_DATA_DIR=./data npm run server</code></pre>
       <div class="container footer-inner">
         <div class="footer-meta">
           <img class="brand-mark" src="/assets/favicon.svg" alt="" width="22" height="22" />
-          <span>Lectio v0.2.0</span>
+          <span>Lectio v0.3.0</span>
           <span data-i18n="footer.tagline">MIT Open Source · Incremental Reading &amp; Neural Spaced Repetition</span>
         </div>
         <div class="footer-links">

@@ -120,6 +120,7 @@ func startServer(resources string) (*serverProcess, error) {
 		"LECTIO_READY_FILE="+readyPath,
 		"LECTIO_DATA_DIR="+data,
 		"LECTIO_PYTHON="+python,
+		"PYTHONNOUSERSITE=1",
 		fmt.Sprintf("LECTIO_PARENT_PID=%d", os.Getpid()),
 		"LECTIO_DESKTOP=1",
 		"SYMBIOTE_DESKTOP=1",

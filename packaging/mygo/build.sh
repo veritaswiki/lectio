@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# 构建 Lectio 桌面包（MyGo 壳 + 随包 Node/Python 运行时）。
+# 构建 Lectio 桌面包（MyGo 壳 + 随包 Node 22 / CPython 3.12 / rwkv_srs / RWKV-7 权重）。
 #
 # 用法：
-#   packaging/mygo/build.sh            # 只准备资源并直接 go build
-#   packaging/mygo/build.sh --package  # 走 mygo build，生成 .deb/.rpm/tar.gz
-#   packaging/mygo/build.sh --mac      # 交叉打 macOS arm64 .app（需 Linux + 下载缓存）
+#   packaging/mygo/build.sh                                # 仅组装当前平台资源并 go build
+#   packaging/mygo/build.sh --package                      # 当前 Linux 平台 mygo build (.deb/.rpm/.tar.gz)
+#   packaging/mygo/build.sh --mac                          # 等价 --target darwin-arm64
+#   packaging/mygo/build.sh --target darwin-arm64          # macOS Apple Silicon (.app)
+#   packaging/mygo/build.sh --target darwin-amd64          # macOS Intel (.app)
+#   packaging/mygo/build.sh --target linux-amd64           # Linux x86_64 (.deb/.rpm/.tar.gz)
+#   packaging/mygo/build.sh --target windows-amd64         # Windows x86_64 (Lectio.exe + resources)
 #
-# 约束：不读取、不写入真实数据目录；只把应用代码与运行时复制到
-# packaging/mygo/resources/（已 gitignore）。
+# 约束：不读取、不写入真实数据目录；仅将构建产物复制到 packaging/mygo/resources/（已 gitignore）。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -15,23 +18,44 @@ HERE="$ROOT/packaging/mygo"
 RES="$HERE/resources"
 DEFAULT_GO="${HOME}/.local/toolchains/go/bin/go"
 [[ -x "$DEFAULT_GO" ]] || DEFAULT_GO="$(command -v go || echo go)"
-DEFAULT_BUN="${HOME}/.local/toolchains/bun/bin/bun"
-[[ -x "$DEFAULT_BUN" ]] || DEFAULT_BUN="$(command -v bun || echo bun)"
 GO="${GO:-$DEFAULT_GO}"
-BUN="${BUN:-$DEFAULT_BUN}"
 NODE="${NODE:-$(command -v node)}"
 PYTHON="${PYTHON:-$(command -v python3)}"
-MYGO_CLI="${MYGO_CLI:-}"
+NODE_VERSION="${NODE_VERSION:-v22.22.0}"
+PY_VER="3.12"
+CACHE_ROOT="${RUNTIME_CACHE_ROOT:-/tmp/lectio-runtime-cache}"
 
-PACKAGE=0
-TARGET="${1:-}"
-if [[ "$TARGET" == "--package" ]]; then
-  PACKAGE=1
-elif [[ "$TARGET" == "--mac" ]]; then
-  PACKAGE=2
-fi
-if [[ "$PACKAGE" == "2" ]]; then
-  # macOS 包需要 Darwin 运行时和 mygo build，Linux 上不跑 Linux 便携解释器。
+MODE="local"
+TARGET=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --package)
+      MODE="package-local"
+      shift
+      ;;
+    --mac)
+      MODE="target"
+      TARGET="darwin-arm64"
+      shift
+      ;;
+    --target)
+      MODE="target"
+      TARGET="${2:-}"
+      shift 2
+      ;;
+    --target=*)
+      MODE="target"
+      TARGET="${1#--target=}"
+      shift
+      ;;
+    *)
+      echo "未知参数：$1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+if [[ "$MODE" == "target" ]]; then
   unset PYTHONPATH PYTHONHOME
 fi
 
@@ -56,7 +80,7 @@ if [[ -d "$RES" ]]; then
 fi
 mkdir -p "$RES/app" "$RES/runtime/node" "$RES/runtime/python"
 
-# Node 服务端源码、同构共享层与前端产物。
+# Node 服务端源码、同构共享层与前端产物
 cp -a "$ROOT/dist" "$RES/app/dist"
 cp -a "$ROOT/shared" "$RES/app/shared"
 cp -a "$ROOT/server" "$RES/app/server"
@@ -67,63 +91,100 @@ fi
 cp -a "$ROOT/package.json" "$RES/app/package.json"
 mkdir -p "$RES/app/node_modules"
 cp -a "$ROOT/node_modules/ts-fsrs" "$RES/app/node_modules/ts-fsrs"
-# ts-fsrs 的运行时依赖（ESM 直接 import），漏掉会在安装包里才炸。
 mkdir -p "$RES/app/node_modules/@open-spaced-repetition"
 cp -a "$ROOT/node_modules/@open-spaced-repetition/srs-kit" \
       "$RES/app/node_modules/@open-spaced-repetition/srs-kit"
 
-# Python 侧车与 RWKV 权重。权重不入 git，但打包必须带上。
+# Python 侧车与 RWKV-7 权重
 cp -a "$ROOT/engine" "$RES/app/engine"
 find "$RES/app/engine" -type d -name __pycache__ -prune -exec find {} -mindepth 1 -delete \; -exec rmdir {} \;
 
-# 桌面版备份脚本与真实数据快照。快照只含 SQLite/镜像/资产/checkpoint，
-# 不含任何密钥或登录态；首次启动由 MyGo 壳按“不存在才种”复制。
 mkdir -p "$RES/app/scripts"
 cp -a "$ROOT/scripts/backup-data.mjs" "$RES/app/scripts/backup-data.mjs"
 mkdir -p "$RES/seed"
 if [[ -f "$HERE/seed/symbiote.db" ]]; then
   cp -a "$HERE/seed/." "$RES/seed/"
 else
-  echo "提示：未找到 packaging/mygo/seed/symbiote.db，桌面包将使用空示例库"
+  echo "提示：未找到 packaging/mygo/seed/symbiote.db，桌面包将使用内置引导材料"
 fi
 
-if [[ "$PACKAGE" == "2" ]]; then
-  PY_VER="3.12"
-  MAC_CACHE="${MAC_CACHE:-/tmp/symbiote-mac-build}"
-  MAC_NODE="$MAC_CACHE/node-v22.22.0-darwin-arm64/bin/node"
-  MAC_PY="$MAC_CACHE/python/bin/python${PY_VER}"
-  MAC_RWKV="$MAC_CACHE/pyextract2/rwkv_srs"
-  for f in "$MAC_NODE" "$MAC_PY" "$MAC_RWKV/_native.abi3.so"; do
-    if [[ ! -e "$f" ]]; then
-      echo "缺少 macOS 运行时：$f（先运行 packaging/mygo/prepare-mac.sh）" >&2
-      exit 1
-    fi
-  done
+write_posix_py_wrapper() {
+  local py_prefix="$1"
+  cat > "$py_prefix/bin/python3.sh" <<WRAP
+#!/bin/sh
+here=\$(CDPATH= cd -- "\$(dirname -- "\$0")" && pwd)
+prefix=\$(dirname "\$here")
+export PYTHONHOME="\$prefix"
+export PYTHONPATH="\$prefix/lib/python${PY_VER}:\$prefix/lib/python${PY_VER}/site-packages"
+export PYTHONNOUSERSITE=1
+exec "\$here/python3" "\$@"
+WRAP
+  chmod 755 "$py_prefix/bin/python3.sh"
+}
 
-  # macOS 版 Node / Python 是另一个架构的 Mach-O，不能在 Linux 上执行，
-  # 只能做文件存在性与魔数校验。
-  cp -a "$MAC_NODE" "$RES/runtime/node/node"
-  chmod 0755 "$RES/runtime/node/node"
+if [[ "$MODE" == "target" ]]; then
+  CACHE_DIR="${CACHE_ROOT}/${TARGET}"
+  case "$TARGET" in
+    darwin-arm64)
+      NODE_SRC="$CACHE_DIR/node-${NODE_VERSION}-darwin-arm64/bin/node"
+      GO_OS="darwin"; GO_ARCH="arm64"; EXPECT_FILE="Mach-O 64-bit arm64"
+      ;;
+    darwin-amd64)
+      NODE_SRC="$CACHE_DIR/node-${NODE_VERSION}-darwin-x64/bin/node"
+      GO_OS="darwin"; GO_ARCH="amd64"; EXPECT_FILE="Mach-O 64-bit x86_64"
+      ;;
+    linux-amd64)
+      NODE_SRC="$CACHE_DIR/node-${NODE_VERSION}-linux-x64/bin/node"
+      GO_OS="linux"; GO_ARCH="amd64"; EXPECT_FILE="ELF 64-bit LSB"
+      ;;
+    windows-amd64)
+      NODE_SRC="$CACHE_DIR/node-${NODE_VERSION}-win-x64/node.exe"
+      GO_OS="windows"; GO_ARCH="amd64"; EXPECT_FILE="PE32+ executable"
+      ;;
+    *)
+      echo "不支持的 target：$TARGET（支持 darwin-arm64|darwin-amd64|linux-amd64|windows-amd64）" >&2
+      exit 1
+      ;;
+  esac
+
+  RWKV_SRC="$CACHE_DIR/wheel_extract/rwkv_srs"
+  if [[ ! -d "$RWKV_SRC" || ! -e "$NODE_SRC" ]]; then
+    echo "缺少目标运行时缓存：$CACHE_DIR（请先运行 packaging/mygo/prepare-runtime.sh $TARGET）" >&2
+    exit 1
+  fi
+
   PY_PREFIX="$RES/runtime/python"
-  mkdir -p "$PY_PREFIX/bin" "$PY_PREFIX/lib"
-  cp -a "$MAC_PY" "$PY_PREFIX/bin/python3"
-  chmod 0755 "$PY_PREFIX/bin/python3"
-  cp -a "$MAC_CACHE/python/lib/python${PY_VER}" "$PY_PREFIX/lib/python${PY_VER}"
-  cp -a "$MAC_CACHE/python/lib/libpython${PY_VER}.dylib" "$PY_PREFIX/lib/libpython${PY_VER}.dylib"
-  mkdir -p "$PY_PREFIX/lib/python${PY_VER}/site-packages"
-  cp -a "$MAC_RWKV" "$PY_PREFIX/lib/python${PY_VER}/site-packages/rwkv_srs"
-  if [[ -d "$MAC_CACHE/pyextract2/rwkv_srs-0.1.1.dist-info" ]]; then
-    cp -a "$MAC_CACHE/pyextract2/rwkv_srs-0.1.1.dist-info" \
-          "$PY_PREFIX/lib/python${PY_VER}/site-packages/rwkv_srs-0.1.1.dist-info"
+  if [[ "$GO_OS" == "windows" ]]; then
+    cp -a "$NODE_SRC" "$RES/runtime/node/node.exe"
+    cp -a "$CACHE_DIR/python/." "$PY_PREFIX/"
+    mkdir -p "$PY_PREFIX/Lib/site-packages"
+    cp -a "$RWKV_SRC" "$PY_PREFIX/Lib/site-packages/rwkv_srs"
+    if compgen -G "$CACHE_DIR/wheel_extract/rwkv_srs-*.dist-info" >/dev/null; then
+      cp -a "$CACHE_DIR/wheel_extract"/rwkv_srs-*.dist-info "$PY_PREFIX/Lib/site-packages/"
+    fi
+  else
+    cp -a "$NODE_SRC" "$RES/runtime/node/node"
+    chmod 0755 "$RES/runtime/node/node"
+    mkdir -p "$PY_PREFIX/bin" "$PY_PREFIX/lib"
+    cp -a "$CACHE_DIR/python/bin/python${PY_VER}" "$PY_PREFIX/bin/python3"
+    chmod 0755 "$PY_PREFIX/bin/python3"
+    cp -a "$CACHE_DIR/python/lib/python${PY_VER}" "$PY_PREFIX/lib/python${PY_VER}"
+    if [[ "$GO_OS" == "darwin" ]]; then
+      cp -a "$CACHE_DIR/python/lib/libpython${PY_VER}.dylib" "$PY_PREFIX/lib/libpython${PY_VER}.dylib"
+    else
+      cp -a "$CACHE_DIR/python/lib"/libpython${PY_VER}*.so* "$PY_PREFIX/lib/"
+    fi
+    mkdir -p "$PY_PREFIX/lib/python${PY_VER}/site-packages"
+    cp -a "$RWKV_SRC" "$PY_PREFIX/lib/python${PY_VER}/site-packages/rwkv_srs"
+    if compgen -G "$CACHE_DIR/wheel_extract/rwkv_srs-*.dist-info" >/dev/null; then
+      cp -a "$CACHE_DIR/wheel_extract"/rwkv_srs-*.dist-info "$PY_PREFIX/lib/python${PY_VER}/site-packages/"
+    fi
+    write_posix_py_wrapper "$PY_PREFIX"
   fi
 else
   PY_VER="$("$PYTHON" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
-  # 便携 Node：单文件可执行即可，服务只依赖内置模块 + ts-fsrs。
   cp -a "$(readlink -f "$NODE")" "$RES/runtime/node/node"
   chmod 0755 "$RES/runtime/node/node"
-
-  # 便携 Python：把解释器、标准库与 rwkv_srs 放进同一前缀。
-  # 不复制整个系统 Python，避免把无关包和 site-packages 带进来。
   PY_PREFIX="$RES/runtime/python"
   mkdir -p "$PY_PREFIX/bin" "$PY_PREFIX/lib"
   cp -a "$(readlink -f "$PYTHON")" "$PY_PREFIX/bin/python3"
@@ -138,77 +199,74 @@ else
   mkdir -p "$PY_PREFIX/lib/python${PY_VER}/site-packages"
   cp -a "$ROOT/.venv/lib/python${PY_VER}/site-packages/rwkv_srs" \
         "$PY_PREFIX/lib/python${PY_VER}/site-packages/rwkv_srs"
+  write_posix_py_wrapper "$PY_PREFIX"
 fi
-
-# 让随包 python3 在资源目录内找到自己的标准库（不依赖系统 /usr/lib）。
-# 注意：调用者可能已设置 PYTHONHOME/PYTHONPATH（例如从 .venv 里启动），
-# 这里必须覆盖而不是追加，否则会串到宿主的 site-packages。
-# 桌面壳 main.go 固定调用 python3.sh，Linux 与 macOS 都必须生成。
-cat > "$PY_PREFIX/bin/python3.sh" <<WRAP
-#!/bin/sh
-here=\$(CDPATH= cd -- "\$(dirname -- "\$0")" && pwd)
-prefix=\$(dirname "\$here")
-export PYTHONHOME="\$prefix"
-export PYTHONPATH="\$prefix/lib/python${PY_VER}:\$prefix/lib/python${PY_VER}/site-packages"
-export PYTHONNOUSERSITE=1
-exec "\$here/python3" "\$@"
-WRAP
-chmod 755 "$PY_PREFIX/bin/python3.sh"
 
 echo "[3/6] 校验资源"
 test -s "$RES/app/dist/index.html"
 test -s "$RES/app/server/standalone.ts"
 test -s "$RES/app/engine/models/RWKV_trained_on_5000_10000.safetensors"
-test -x "$RES/runtime/node/node"
-if [[ "$PACKAGE" != "2" ]]; then
+
+if [[ "$MODE" == "target" ]]; then
+  if [[ "$GO_OS" == "windows" ]]; then
+    test -s "$RES/runtime/node/node.exe"
+    test -s "$RES/runtime/python/python.exe"
+    ls "$RES/runtime/python/Lib/site-packages/rwkv_srs"/_native*.pyd >/dev/null
+    file "$RES/runtime/node/node.exe" | grep -q "$EXPECT_FILE"
+    file "$RES/runtime/python/python.exe" | grep -q "$EXPECT_FILE"
+  else
+    test -x "$RES/runtime/node/node"
+    test -x "$RES/runtime/python/bin/python3"
+    test -x "$RES/runtime/python/bin/python3.sh"
+    test -s "$RES/runtime/python/lib/python${PY_VER}/site-packages/rwkv_srs/_native.abi3.so"
+    file "$RES/runtime/node/node" | grep -q "$EXPECT_FILE"
+    file "$RES/runtime/python/bin/python3" | grep -q "$EXPECT_FILE"
+    if [[ "$GO_OS" == "linux" && "$(uname -s)" == "Linux" && "$(uname -m)" == "x86_64" ]]; then
+      "$RES/runtime/python/bin/python3.sh" -c 'import rwkv_srs; print("linux portable python ok:", rwkv_srs.__name__)'
+    fi
+  fi
+else
+  test -x "$RES/runtime/node/node"
   test -x "$RES/runtime/python/bin/python3.sh"
   "$RES/runtime/python/bin/python3.sh" -c 'import rwkv_srs; print("python ok", rwkv_srs.__name__)'
-else
-  test -x "$RES/runtime/python/bin/python3"
-  test -x "$RES/runtime/python/bin/python3.sh"
-  test -s "$RES/runtime/python/lib/python3.12/site-packages/rwkv_srs/_native.abi3.so"
-  file "$RES/runtime/node/node" | grep -q 'Mach-O 64-bit arm64'
-  file "$RES/runtime/python/bin/python3" | grep -q 'Mach-O 64-bit arm64'
 fi
 
 echo "[4/6] 编译 MyGo 壳"
 cd "$HERE"
 "$GO" mod tidy
-if [[ "$PACKAGE" == "2" ]]; then
-  CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 "$GO" build -o "$HERE/build/lectio-desktop-darwin-arm64" .
+if [[ "$MODE" == "target" ]]; then
+  EXT=""
+  [[ "$GO_OS" == "windows" ]] && EXT=".exe"
+  CGO_ENABLED=0 GOOS="$GO_OS" GOARCH="$GO_ARCH" "$GO" build -o "$HERE/build/lectio-desktop-${TARGET}${EXT}" .
 else
   CGO_ENABLED=0 "$GO" build -o "$HERE/build/lectio-desktop" .
 fi
 
-if [[ "$PACKAGE" == "0" ]]; then
-  echo "[5/6] 跳过 mygo build（未指定 --package）"
+if [[ "$MODE" == "local" ]]; then
+  echo "[5/6] 跳过 mygo build（未指定 --package 或 --target）"
   echo "[6/6] 产物：$HERE/build/lectio-desktop"
   exit 0
 fi
 
-if [[ "$PACKAGE" == "2" ]]; then
-  echo "[5/6] mygo build（darwin/arm64）"
-  export PATH="$(dirname "$GO"):$("$GO" env GOPATH)/bin:$PATH"
-  MYGO_BIN="${MYGO_BIN:-$(command -v mygo || echo "$("$GO" env GOPATH)/bin/mygo")}"
-  if [[ ! -x "$MYGO_BIN" ]]; then
-    echo "缺少 mygo CLI：$MYGO_BIN（go install github.com/egoist/mygo/cmd/mygo@v0.9.1）" >&2
-    exit 1
-  fi
-  "$MYGO_BIN" build -platform darwin/arm64 -skip-dmg -o "$HERE/dist-packages"
-  echo "[6/6] 完成：$HERE/dist-packages/darwin-arm64/Lectio.app"
+export PATH="$(dirname "$GO"):$("$GO" env GOPATH)/bin:$PATH"
+MYGO_BIN="${MYGO_BIN:-$(command -v mygo || echo "$("$GO" env GOPATH)/bin/mygo")}"
+if [[ ! -x "$MYGO_BIN" ]]; then
+  echo "缺少 mygo CLI：$MYGO_BIN（go install github.com/egoist/mygo/cmd/mygo@v0.9.1）" >&2
+  exit 1
+fi
+
+if [[ "$MODE" == "target" ]]; then
+  echo "[5/6] mygo build（${GO_OS}/${GO_ARCH}）"
+  EXTRA_FLAGS=()
+  [[ "$GO_OS" == "darwin" ]] && EXTRA_FLAGS+=("-skip-dmg")
+  [[ "$GO_OS" == "windows" ]] && EXTRA_FLAGS+=("-skip-installer")
+  rm -rf "$HERE/dist-packages/${TARGET}"
+  "$MYGO_BIN" build -platform "${GO_OS}/${GO_ARCH}" "${EXTRA_FLAGS[@]}" -o "$HERE/dist-packages"
+  echo "[6/6] 完成：$HERE/dist-packages/${TARGET}"
+  ls -la "$HERE/dist-packages/${TARGET}"
   exit 0
 fi
 
-echo "[5/6] mygo build"
-if [[ -z "$MYGO_CLI" ]]; then
-  if [[ -x "$ROOT/node_modules/.bin/mygo" ]]; then
-    MYGO_CLI="$ROOT/node_modules/.bin/mygo"
-  else
-    MYGO_CLI="npx --yes mygo-cli"
-  fi
-fi
-# mygo.json 的 resources 指向 resources/；mygo build 会把它复制进包。
-cd "$HERE"
-$MYGO_CLI build -o "$HERE/dist-packages"
-
+echo "[5/6] mygo build（当前平台）"
+"$MYGO_BIN" build -o "$HERE/dist-packages"
 echo "[6/6] 完成：$HERE/dist-packages"

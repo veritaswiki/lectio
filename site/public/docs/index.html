@@ -83,7 +83,8 @@
         <aside class="docs-toc" aria-label="On this page">
           <p class="docs-toc-title">On this page</p>
           <a href="#hosted">Hosted Web App</a>
-          <a href="#macos">macOS Desktop</a>
+          <a href="#macos">Desktop (macOS / Win / Linux)</a>
+          <a href="#android">Android App</a>
           <a href="#self-host">Self-Host from Source</a>
           <a href="#rwkv">RWKV-7 Neural Engine</a>
           <a href="#multi-user">Multi-User &amp; systemd</a>
@@ -93,7 +94,7 @@
         <article class="prose">
           <h1>Lectio Documentation</h1>
           <p>
-            Lectio runs the same SQLite WAL core across the hosted web application (<a href="https://app.lectio.wiki">app.lectio.wiki</a>), the offline macOS Apple Silicon desktop app, and self-hosted Linux servers.
+            Lectio runs the same SQLite WAL core across the hosted web application (<a href="https://app.lectio.wiki">app.lectio.wiki</a>), offline desktop apps for macOS, Windows, and Linux, the native Android APK, and self-hosted Linux servers.
           </p>
 
           <h2 id="hosted">Hosted Web App</h2>
@@ -101,18 +102,27 @@
             Visit <a href="https://app.lectio.wiki">https://app.lectio.wiki</a> to create an account with open registration. Each user receives an isolated SQLite database and Markdown vault mirror on disk, running FSRS-6 out of the box. You can export your full library as a Vault ZIP, Anki TSV, or Revlog CSV from Settings at any time.
           </p>
 
-          <h2 id="macos">macOS Apple Silicon Desktop</h2>
+          <h2 id="macos">Desktop Apps (macOS, Windows &amp; Linux)</h2>
           <p>
-            Download <code>Lectio-0.2.0-macOS-arm64.zip</code> from <a href="https://github.com/veritaswiki/lectio/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a>. The bundle includes Node 22, Python 3.12, <code>rwkv_srs</code>, and three SHA-256 verified RWKV-7 weights so the neural engine works offline with zero manual setup.
+            Download prebuilt v0.3.0 desktop bundles from <a href="https://github.com/veritaswiki/lectio/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a>. Every desktop bundle includes Node 22, Python 3.12, <code>rwkv_srs</code>, and three SHA-256 verified RWKV-7 weights so the neural engine works offline with zero manual setup.
+          </p>
+          <ul>
+            <li><strong>macOS (Apple Silicon &amp; Intel)</strong>: Unzip <code>Lectio-0.3.0-macOS-arm64.zip</code> or <code>Lectio-0.3.0-macOS-x64.zip</code>, double-click <code>签名并打开.command</code> to clear quarantine &amp; ad-hoc sign locally, then drag <code>Lectio.app</code> into <code>/Applications</code>.</li>
+            <li><strong>Windows (x64)</strong>: Extract <code>Lectio-0.3.0-windows-amd64.zip</code> and launch <code>Lectio.exe</code> (native WebView2).</li>
+            <li><strong>Linux (x64)</strong>: Install <code>Lectio-0.3.0-linux-amd64.deb</code> or <code>.rpm</code>, or extract <code>Lectio-0.3.0-linux-amd64.tar.gz</code> and run <code>./install.sh</code>.</li>
+          </ul>
+          <p>
+            Local data is stored in <code>~/Library/Application Support/Lectio</code> (macOS), <code>%APPDATA%\Lectio</code> (Windows), or <code>~/Documents/Symbiote</code> (Linux) with automatic daily snapshots retained for 14 days.
+          </p>
+
+          <h2 id="android">Android App (APK)</h2>
+          <p>
+            Download <code>Lectio-0.3.0-android-universal.apk</code> (Android 8.0+ / API 26+) from <a href="https://github.com/veritaswiki/lectio/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a> and verify against <code>SHA256SUMS.txt</code>.
           </p>
           <ol>
-            <li>Unzip <code>Lectio-0.2.0-macOS-arm64.zip</code>.</li>
-            <li>Double-click <code>签名并打开.command</code> to clear the download quarantine flag, ad-hoc sign locally, and start <code>Lectio.app</code>.</li>
-            <li>If Gatekeeper prompts once, right-click <code>Lectio.app</code>, choose Open, and drag the app into <code>/Applications</code>.</li>
+            <li>Install the signed APK and open <strong>Lectio</strong> — it connects directly to <code>https://app.lectio.wiki</code> with synchronized Stone-Paper Light / Deep-Sea Dark system bars and offline review queueing.</li>
+            <li>To connect to a self-hosted Lectio server, long-press the Lectio launcher icon on your home screen and choose <strong>切换服务器</strong> (or open <code>lectio://server</code>).</li>
           </ol>
-          <p>
-            Local data is stored in <code>~/Library/Application Support/Lectio</code> with automatic daily snapshots retained for 14 days.
-          </p>
 
           <h2 id="self-host">Self-Host from Source</h2>
           <p>
@@ -218,7 +228,7 @@ node bin/symbiote.mjs export-revlog ./revlog.csv</code></pre>
       <div class="container footer-inner">
         <div class="footer-meta">
           <img class="brand-mark" src="/assets/favicon.svg" alt="" width="22" height="22" />
-          <span>Lectio v0.2.0</span>
+          <span>Lectio v0.3.0</span>
           <span>MIT Open Source</span>
         </div>
         <div class="footer-links">

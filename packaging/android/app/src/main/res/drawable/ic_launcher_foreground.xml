@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Lectio brand emblem centered in 72dp adaptive icon safe zone -->
+    <group
+        android:translateX="18"
+        android:translateY="18"
+        android:scaleX="0.140625"
+        android:scaleY="0.140625">
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#2DD4BF"
+            android:strokeWidth="26"
+            android:pathData="M256,124 A132,132 0 1,0 256,388 A132,132 0 1,0 256,124 Z" />
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#F8F6F1"
+            android:strokeWidth="26"
+            android:strokeLineCap="round"
+            android:pathData="M196,312 C214,236 256,196 324,196" />
+        <path
+            android:fillColor="#2DD4BF"
+            android:pathData="M324,174 A22,22 0 1,0 324,218 A22,22 0 1,0 324,174 Z" />
+    </group>
+</vector>

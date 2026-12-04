@@ -2,7 +2,7 @@
 
 **Local-First 渐进阅读、蒸馏与 RWKV-7 / FSRS-6 双轨神经间隔重复工作台。**
 
-[官网](https://lectio.wiki) · [在线版](https://app.lectio.wiki) · [macOS 桌面版下载](https://github.com/veritaswiki/lectio/releases/latest) · [部署文档](https://lectio.wiki/docs/) · [English](README.md)
+[官网](https://lectio.wiki) · [在线版](https://app.lectio.wiki) · [全平台桌面与安卓下载](https://github.com/veritaswiki/lectio/releases/latest) · [部署文档](https://lectio.wiki/docs/) · [English](README.md)
 
 ![Lectio 精读台（石纸浅墨）](docs/assets/reading-light.png)
 
@@ -32,7 +32,7 @@
 ![Lectio 实时记忆流（深海观星台暗色）](docs/assets/memory-dark.png)
 
 ### 3. 本地优先、开放数据与多用户自托管
-- **高性能本地内核**：SQLite WAL（schema v19）+ FTS5 全文索引 + 弱 ETag `304` 快照缓存 + 原子写入 + Immutable Brotli 静态资源服务。
+- **高性能本地内核**：SQLite WAL（schema v21，热查询零全表扫描、零 Temp B-Tree）+ FTS5 全文索引 + 弱 ETag `304` 快照缓存 + 原子写入 + Immutable Brotli 静态资源服务。
 - **开放 Markdown Vault**：异步投影至 OpenViking L0/L1/L2 分层目录，并支持 Vault ZIP、Anki TSV 与 Revlog CSV 导出。
 - **开箱即用多用户自托管**：设置 `LECTIO_AUTH_MODE=open`（或 `invite` / `single`）即可像 [app.lectio.wiki](https://app.lectio.wiki) 一样对外提供多用户在线版，每位用户拥有物理隔离的独立 SQLite 与 Vault 目录，并配备 Owner 管理员控制台。
 
@@ -43,8 +43,12 @@
 ### 方式一：直接使用在线版
 访问 **[https://app.lectio.wiki](https://app.lectio.wiki)** 注册账号即可立即使用（按用户物理隔离存储，默认启用 FSRS-6）。
 
-### 方式二：下载 macOS Apple Silicon 桌面版
-前往 **[GitHub Releases](https://github.com/veritaswiki/lectio/releases/latest)** 下载 `Lectio-0.2.0-macOS-arm64.zip`（内置 Node 22、Python 3.12、`rwkv_srs` 与 RWKV-7 权重，纯本地离线运行）。
+### 方式二：下载全平台桌面版与安卓 APK（`v0.3.0`）
+前往 **[GitHub Releases](https://github.com/veritaswiki/lectio/releases/latest)** 下载对应平台安装包：
+- **macOS**：`Lectio-0.3.0-macOS-arm64.zip`（Apple Silicon）与 `Lectio-0.3.0-macOS-x64.zip`（Intel），内置 Node 22、CPython 3.12、`rwkv_srs` 与 RWKV-7 权重，纯本地离线运行。
+- **Windows**：`Lectio-0.3.0-windows-amd64.zip`（x64 绿色便携版，基于原生 WebView2 并内置完整离线引擎）。
+- **Linux**：`Lectio-0.3.0-linux-amd64.deb` / `.rpm` / `.tar.gz`（x64 原生 WebKitGTK 桌面版）。
+- **Android（8.0+）**：`Lectio-0.3.0-android-universal.apk`，默认直连 `app.lectio.wiki`，支持明暗状态栏同步、文件导入导出与离线复习队列；长按桌面图标点击「切换服务器」可随时连接自托管实例。
 
 ### 方式三：源码自托管（Node 22+）
 
