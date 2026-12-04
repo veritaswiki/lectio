@@ -1,0 +1,11 @@
+[Unit]
+Description=Lectio — consistent SQLite & vault data snapshot
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/lectio
+Environment=LECTIO_DATA_DIR=%h/Documents/Lectio
+Environment=LECTIO_BACKUP_DIR=%h/Documents/Lectio-backups
+ExecStart=/usr/bin/node %h/lectio/scripts/backup-data.mjs --prune --keep-days 14
+Nice=10
+IOSchedulingClass=idle

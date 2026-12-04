@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Documentation · Lectio</title>
+    <meta
+      name="description"
+      content="Self-hosting, macOS desktop setup, RWKV-7 neural weights, multi-user authentication, and CLI reference for Lectio."
+    />
+    <meta name="theme-color" content="#F8F6F1" />
+    <link rel="canonical" href="https://lectio.wiki/docs/" />
+    <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
+    <script src="/assets/theme-init.js"></script>
+    <link rel="stylesheet" href="/assets/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header is-scrolled">
+      <div class="container nav-inner">
+        <a class="brand" href="/" aria-label="Lectio Home">
+          <img class="brand-mark" src="/assets/favicon.svg" alt="" width="28" height="28" />
+          <span class="brand-wordmark">Lectio</span>
+        </a>
+
+        <nav class="nav-links" aria-label="Primary">
+          <a href="/">Overview</a>
+          <a href="/docs/" aria-current="page">Docs</a>
+          <a href="/privacy/">Privacy</a>
+          <a href="https://github.com/veritaswiki/lectio" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
+
+        <div class="nav-actions">
+          <button
+            type="button"
+            class="nav-control icon-btn"
+            data-theme-toggle
+            aria-pressed="false"
+            aria-label="Switch to dark theme"
+            title="Switch to dark theme"
+          >
+            <svg class="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+            </svg>
+            <svg class="theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z" />
+            </svg>
+          </button>
+
+          <a class="nav-launch" href="https://app.lectio.wiki">Open App</a>
+
+          <button
+            type="button"
+            id="nav-toggle"
+            class="nav-control icon-btn nav-menu-btn"
+            aria-expanded="false"
+            aria-controls="mobile-drawer"
+            aria-label="Toggle navigation menu"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M4 7h16M4 12h16M4 17h16" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div id="mobile-drawer-backdrop" class="mobile-drawer-backdrop" hidden></div>
+    <div id="mobile-drawer" class="mobile-drawer" hidden>
+      <nav aria-label="Mobile navigation">
+        <a href="/">Overview</a>
+        <a href="/docs/">Docs</a>
+        <a href="/privacy/">Privacy</a>
+        <a href="https://github.com/veritaswiki/lectio" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+      <a class="btn-primary" href="https://app.lectio.wiki">Launch Web App</a>
+    </div>
+
+    <main id="main" class="doc-shell">
+      <div class="container doc-grid">
+        <aside class="docs-toc" aria-label="On this page">
+          <p class="docs-toc-title">On this page</p>
+          <a href="#hosted">Hosted Web App</a>
+          <a href="#macos">macOS Desktop</a>
+          <a href="#self-host">Self-Host from Source</a>
+          <a href="#rwkv">RWKV-7 Neural Engine</a>
+          <a href="#multi-user">Multi-User &amp; systemd</a>
+          <a href="#cli">CLI Reference</a>
+        </aside>
+
+        <article class="prose">
+          <h1>Lectio Documentation</h1>
+          <p>
+            Lectio runs the same SQLite WAL core across the hosted web application (<a href="https://app.lectio.wiki">app.lectio.wiki</a>), the offline macOS Apple Silicon desktop app, and self-hosted Linux servers.
+          </p>
+
+          <h2 id="hosted">Hosted Web App</h2>
+          <p>
+            Visit <a href="https://app.lectio.wiki">https://app.lectio.wiki</a> to create an account with open registration. Each user receives an isolated SQLite database and Markdown vault mirror on disk, running FSRS-6 out of the box. You can export your full library as a Vault ZIP, Anki TSV, or Revlog CSV from Settings at any time.
+          </p>
+
+          <h2 id="macos">macOS Apple Silicon Desktop</h2>
+          <p>
+            Download <code>Lectio-0.2.0-macOS-arm64.zip</code> from <a href="https://github.com/veritaswiki/lectio/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a>. The bundle includes Node 22, Python 3.12, <code>rwkv_srs</code>, and three SHA-256 verified RWKV-7 weights so the neural engine works offline with zero manual setup.
+          </p>
+          <ol>
+            <li>Unzip <code>Lectio-0.2.0-macOS-arm64.zip</code>.</li>
+            <li>Double-click <code>签名并打开.command</code> to clear the download quarantine flag, ad-hoc sign locally, and start <code>Lectio.app</code>.</li>
+            <li>If Gatekeeper prompts once, right-click <code>Lectio.app</code>, choose Open, and drag the app into <code>/Applications</code>.</li>
+          </ol>
+          <p>
+            Local data is stored in <code>~/Library/Application Support/Lectio</code> with automatic daily snapshots retained for 14 days.
+          </p>
+
+          <h2 id="self-host">Self-Host from Source</h2>
+          <p>
+            Lectio uses Node 22's built-in <code>node:sqlite</code> module and requires no external database server.
+          </p>
+          <div class="code-shell">
+            <div class="code-bar">
+              <span>Install &amp; Build</span>
+              <button type="button" class="copy-btn" data-copy-target="doc-cmd-build">Copy</button>
+            </div>
+            <pre id="doc-cmd-build"><code>git clone https://github.com/veritaswiki/lectio.git
+cd lectio
+npm ci
+npm run build
+LECTIO_DATA_DIR=./data npm run server</code></pre>
+          </div>
+          <p>
+            The server listens strictly on <code>http://127.0.0.1:4318</code> by default. Place Caddy, Nginx, or a Cloudflare Tunnel in front of it for HTTPS.
+          </p>
+
+          <h2 id="rwkv">RWKV-7 Neural Engine</h2>
+          <p>
+            Without local weights, Lectio automatically schedules reviews with pure TypeScript FSRS-6. To enable the RWKV-7 continuous-time neural memory sidecar:
+          </p>
+          <div class="code-shell">
+            <div class="code-bar">
+              <span>Fetch Weights</span>
+              <button type="button" class="copy-btn" data-copy-target="doc-cmd-rwkv">Copy</button>
+            </div>
+            <pre id="doc-cmd-rwkv"><code>python3 scripts/fetch-models.py</code></pre>
+          </div>
+          <p>
+            Ensure <code>rwkv_srs</code> is installed in <code>.venv</code> (Python 3.12). Lectio verifies checkpoint checksums automatically and falls back to FSRS-6 if the sidecar is unavailable.
+          </p>
+
+          <h2 id="multi-user">Multi-User Auth &amp; systemd</h2>
+          <p>
+            Configure runtime behavior with <code>LECTIO_*</code> environment variables (legacy <code>SYMBIOTE_*</code> variables remain supported as fallback):
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th>Variable</th>
+                <th>Values</th>
+                <th>Purpose</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>LECTIO_AUTH_MODE</code></td>
+                <td><code>off</code> | <code>single</code> | <code>invite</code> | <code>open</code></td>
+                <td>Controls single-user local mode vs isolated multi-user authentication.</td>
+              </tr>
+              <tr>
+                <td><code>LECTIO_RWKV_POLICY</code></td>
+                <td><code>disabled</code> | <code>owner-only</code> | <code>per-user</code> | <code>all</code></td>
+                <td>Controls which accounts can spawn a Python RWKV-7 sidecar.</td>
+              </tr>
+              <tr>
+                <td><code>LECTIO_DATA_DIR</code></td>
+                <td>Absolute path</td>
+                <td>Root storage directory for SQLite, assets, backups, and user isolation.</td>
+              </tr>
+              <tr>
+                <td><code>LECTIO_TRUST_PROXY</code></td>
+                <td><code>0</code> | <code>1</code></td>
+                <td>Enable when serving behind Cloudflare Tunnel or a trusted reverse proxy.</td>
+              </tr>
+            </tbody>
+          </table>
+          <p>
+            Bootstrap an Owner account before exposing an existing library in multi-user mode:
+          </p>
+          <div class="code-shell">
+            <div class="code-bar">
+              <span>Owner Bootstrap</span>
+              <button type="button" class="copy-btn" data-copy-target="doc-cmd-owner">Copy</button>
+            </div>
+            <pre id="doc-cmd-owner"><code>LECTIO_DATA_DIR=/path/to/lectio-data npm run auth:init-owner</code></pre>
+          </div>
+          <p>
+            Reproducible user-level systemd templates and Cloudflare Tunnel scripts are included under <code>deploy/systemd/</code> in the repository.
+          </p>
+
+          <h2 id="cli">CLI Reference</h2>
+          <div class="code-shell">
+            <div class="code-bar">
+              <span>CLI Commands</span>
+              <button type="button" class="copy-btn" data-copy-target="doc-cmd-cli">Copy</button>
+            </div>
+            <pre id="doc-cmd-cli"><code>node bin/symbiote.mjs status
+node bin/symbiote.mjs queue
+node bin/symbiote.mjs stream --at +6h
+node bin/symbiote.mjs import ./paper.md --priority 80
+node bin/symbiote.mjs mirror
+node bin/symbiote.mjs export-revlog ./revlog.csv</code></pre>
+          </div>
+        </article>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <div class="footer-meta">
+          <img class="brand-mark" src="/assets/favicon.svg" alt="" width="22" height="22" />
+          <span>Lectio v0.2.0</span>
+          <span>MIT Open Source</span>
+        </div>
+        <div class="footer-links">
+          <a href="https://app.lectio.wiki">app.lectio.wiki</a>
+          <a href="/">Home</a>
+          <a href="/privacy/">Privacy</a>
+          <a href="https://github.com/veritaswiki/lectio" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+      </div>
+    </footer>
+
+    <script src="/assets/app.js" defer></script>
+  </body>
+</html>

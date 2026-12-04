@@ -1,0 +1,15 @@
+{
+  "name": "lectio-site",
+  "compatibility_date": "2026-08-04",
+  "assets": {
+    "directory": "./public",
+    "not_found_handling": "404-page"
+  },
+  "routes": [
+    { "pattern": "lectio.wiki", "custom_domain": true },
+    { "pattern": "www.lectio.wiki", "custom_domain": true }
+  ],
+  "observability": {
+    "enabled": true
+  }
+}

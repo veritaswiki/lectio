@@ -1,0 +1,29 @@
+# Local-first deployment & dependencies
+node_modules/
+dist/
+dev-dist/
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+*.crt
+*.key
+.worktreeinclude
+orca.yaml
+site/.wrangler/
+
+# worktree 里可能用软链指向主工作树的依赖目录；带斜杠的规则不匹配软链
+/.venv
+/node_modules
+
+# 运行数据（用户库与镜像，绝不入库）
+data/
+*.db
+*.db-shm
+*.db-wal
+checkpoints/
+
+# RWKV 预训练权重：体积 33MB，且上游 PROVENANCE 未授予公开再分发许可
+# 不提交，用 scripts/fetch-models.py 从上游拉取
+engine/models/*.safetensors
+engine/models/**/*.safetensors

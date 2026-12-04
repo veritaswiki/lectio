@@ -1,0 +1,58 @@
+{
+  "name": "lectio",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Lectio — local-first Incremental Reading & RWKV Real-Time Spaced Repetition Workbench",
+  "homepage": "https://lectio.wiki",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/veritaswiki/lectio.git"
+  },
+  "bugs": {
+    "url": "https://github.com/veritaswiki/lectio/issues"
+  },
+  "bin": {
+    "lectio": "./bin/symbiote.mjs",
+    "symbiote": "./bin/symbiote.mjs"
+  },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173",
+    "build": "tsc --noEmit && vite build",
+    "check:css": "node scripts/css-discipline.mjs",
+    "check:arch": "node scripts/arch-discipline.mjs",
+    "check": "npm run check:css && npm run check:arch && tsc --noEmit",
+    "server": "node --experimental-strip-types server/standalone.ts",
+    "auth:init-owner": "node --experimental-strip-types scripts/init-owner.mjs",
+    "cli": "node bin/symbiote.mjs",
+    "backup": "node scripts/backup-data.mjs --prune",
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "test:engine": "python3 -m unittest discover -s engine/tests -t .",
+    "test:browser": "node scripts/browser-smoke-v2.mjs",
+    "test:jev": "node --experimental-sqlite scripts/jev-lab.mjs",
+    "test:jev:tour": "node scripts/jev-scenario.mjs --mode tour",
+    "test:perf": "node --experimental-strip-types --test test/perf.test.ts",
+    "bench:scroll": "node --experimental-strip-types scripts/bench-scroll.ts"
+  },
+  "dependencies": {
+    "clsx": "^2.1.1",
+    "cmdk": "^1.1.1",
+    "katex": "^0.19.1",
+    "lucide-react": "^1.16.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "sonner": "^2.0.8",
+    "ts-fsrs": "6.0.0",
+    "vite-plugin-pwa": "^2.0.0"
+  },
+  "devDependencies": {
+    "@types/katex": "^0.16.8",
+    "@types/node": "^24.10.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.1.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.2.0"
+  }
+}

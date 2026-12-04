@@ -1,0 +1,18 @@
+name: Feature Request
+description: Propose an improvement grounded in a real reading or memory workflow problem
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you solving?
+      description: Explain the concrete reading, distillation, or spaced-repetition friction you encountered.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the simplest design that solves the problem without adding UI clutter.
+    validations:
+      required: true

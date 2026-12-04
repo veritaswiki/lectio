@@ -1,0 +1,96 @@
+{
+  "model": "jev-latest",
+  "confidence_threshold": 0.55,
+  "max_steps": 18,
+  "actions": {
+    "read_more": {
+      "label": "继续阅读",
+      "description": "向下滚动正文，继续读当前章节；这是低风险默认动作。",
+      "mutates": false,
+      "threshold": 0.4
+    },
+    "open_outline": {
+      "label": "查看目录",
+      "description": "打开或收起章节目录，确认文章结构与当前所在章节。",
+      "mutates": false,
+      "threshold": 0.5
+    },
+    "jump_section": {
+      "label": "跳到章节",
+      "description": "从章节目录点击一个尚未读的章节，验证跳转与高亮。",
+      "mutates": false,
+      "threshold": 0.5
+    },
+    "search": {
+      "label": "搜索材料",
+      "description": "用命令面板搜索一个真实概念，并打开搜索结果。",
+      "mutates": false,
+      "threshold": 0.55
+    },
+    "switch_view": {
+      "label": "切换视图",
+      "description": "在阅读、复习、卡片、笔记、文档、引擎之间切换，检查各视图可用性。",
+      "mutates": false,
+      "threshold": 0.5
+    },
+    "edit_and_save": {
+      "label": "就地改正文",
+      "description": "单击一个正文段落，在点击处补一句，失焦保存并核对数据库。",
+      "mutates": true,
+      "threshold": 0.6
+    },
+    "extract": {
+      "label": "划选摘录",
+      "description": "用真实鼠标划选一句正文，点浮动条摘录，并核对摘录数量。",
+      "mutates": true,
+      "threshold": 0.6
+    },
+    "cloze": {
+      "label": "挖空制卡",
+      "description": "划选一句正文，点挖空，再生成一张挖空卡，并核对卡片数量。",
+      "mutates": true,
+      "threshold": 0.6
+    },
+    "review": {
+      "label": "复习一张卡",
+      "description": "进入实时复习页，揭示答案并评分，核对会话与复习日志。",
+      "mutates": true,
+      "threshold": 0.65
+    },
+    "finish": {
+      "label": "结束本轮",
+      "description": "必做动作已覆盖，或继续操作收益低，结束本轮模拟。",
+      "mutates": false,
+      "threshold": 0.5
+    }
+  },
+  "modes": {
+    "tour": ["read_more", "open_outline", "jump_section", "search", "switch_view", "finish"],
+    "mutate": [
+      "read_more",
+      "open_outline",
+      "jump_section",
+      "search",
+      "switch_view",
+      "edit_and_save",
+      "extract",
+      "cloze",
+      "review",
+      "finish"
+    ]
+  },
+  "required_actions": {
+    "tour": ["read_more", "jump_section", "search", "switch_view"],
+    "mutate": [
+      "read_more",
+      "open_outline",
+      "jump_section",
+      "search",
+      "switch_view",
+      "edit_and_save",
+      "extract",
+      "cloze",
+      "review"
+    ]
+  }
+}

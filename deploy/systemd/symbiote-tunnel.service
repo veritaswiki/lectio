@@ -1,0 +1,16 @@
+[Unit]
+Description=Symbiote Cloudflare Tunnel (cloudflared over HTTP/2)
+After=network-online.target symbiote.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/symbiote/tunnel.env
+ExecStart=/usr/local/bin/cloudflared tunnel --no-autoupdate --protocol http2 run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+Restart=always
+RestartSec=5
+StandardOutput=append:%h/.local/state/symbiote/cloudflared.log
+StandardError=append:%h/.local/state/symbiote/cloudflared.log
+
+[Install]
+WantedBy=default.target

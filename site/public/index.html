@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lectio · Local-First Incremental Reading &amp; RWKV Spaced Repetition</title>
+    <meta
+      name="description"
+      content="Open-source, local-first incremental reading, contextual vocabulary, and RWKV-7 / FSRS-6 dual-track spaced repetition workbench backed by SQLite."
+    />
+    <meta name="theme-color" content="#F8F6F1" />
+    <link rel="canonical" href="https://lectio.wiki/" />
+    <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Lectio" />
+    <meta property="og:url" content="https://lectio.wiki/" />
+    <meta property="og:title" content="Lectio · Read deeply. Remember forever." />
+    <meta
+      property="og:description"
+      content="Open-source, local-first incremental reading and RWKV-7 / FSRS-6 spaced repetition workbench built on SQLite."
+    />
+    <meta property="og:image" content="https://lectio.wiki/assets/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Lectio · Read deeply. Remember forever." />
+    <meta
+      name="twitter:description"
+      content="Open-source, local-first incremental reading and RWKV-7 / FSRS-6 spaced repetition workbench built on SQLite."
+    />
+    <meta name="twitter:image" content="https://lectio.wiki/assets/og-image.png" />
+    <script src="/assets/theme-init.js"></script>
+    <link rel="stylesheet" href="/assets/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header">
+      <div class="container nav-inner">
+        <a class="brand" href="/" aria-label="Lectio Home">
+          <img class="brand-mark" src="/assets/favicon.svg" alt="" width="28" height="28" />
+          <span class="brand-wordmark">Lectio</span>
+        </a>
+
+        <nav class="nav-links" aria-label="Primary">
+          <a href="#workflow" data-i18n="nav.workflow">Workflow</a>
+          <a href="#engine" data-i18n="nav.engine">Memory Engine</a>
+          <a href="#run" data-i18n="nav.run">Run Lectio</a>
+          <a href="/docs/" data-i18n="nav.docs">Docs</a>
+          <a href="/privacy/" data-i18n="nav.privacy">Privacy</a>
+          <a href="https://github.com/veritaswiki/lectio" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
+
+        <div class="nav-actions">
+          <button type="button" class="nav-control" data-lang-toggle aria-label="Switch to Chinese">
+            中文
+          </button>
+
+          <button
+            type="button"
+            class="nav-control icon-btn"
+            data-theme-toggle
+            aria-pressed="false"
+            aria-label="Switch to dark theme"
+            title="Switch to dark theme"
+          >
+            <svg class="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+            </svg>
+            <svg class="theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z" />
+            </svg>
+          </button>
+
+          <a class="nav-launch" href="https://app.lectio.wiki" data-i18n="nav.launch">Open App</a>
+
+          <button
+            type="button"
+            id="nav-toggle"
+            class="nav-control icon-btn nav-menu-btn"
+            aria-expanded="false"
+            aria-controls="mobile-drawer"
+            aria-label="Toggle navigation menu"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M4 7h16M4 12h16M4 17h16" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div id="mobile-drawer-backdrop" class="mobile-drawer-backdrop" hidden></div>
+    <div id="mobile-drawer" class="mobile-drawer" hidden>
+      <nav aria-label="Mobile navigation">
+        <a href="#workflow" data-i18n="nav.workflow">Workflow</a>
+        <a href="#engine" data-i18n="nav.engine">Memory Engine</a>
+        <a href="#run" data-i18n="nav.run">Run Lectio</a>
+        <a href="/docs/" data-i18n="nav.docs">Docs</a>
+        <a href="/privacy/" data-i18n="nav.privacy">Privacy</a>
+        <a href="https://github.com/veritaswiki/lectio" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+      <a class="btn-primary" href="https://app.lectio.wiki" data-i18n="hero.cta">Launch Web App</a>
+    </div>
+
+    <main id="main">
+      <section class="hero">
+        <div class="container">
+          <div class="hero-header">
+            <h1 data-i18n="hero.title">Read deeply. Remember forever.</h1>
+            <p class="hero-subtitle" data-i18n="hero.subtitle">
+              An open-source, local-first incremental reading and RWKV-7 spaced repetition workbench built on SQLite.
+            </p>
+            <div class="hero-action">
+              <a class="btn-primary" href="https://app.lectio.wiki" data-i18n="hero.cta">Launch Web App</a>
+              <p class="hero-secondary-note">
+                <span data-i18n="hero.note.prefix">MIT open source · also available for </span>
+                <a href="https://github.com/veritaswiki/lectio/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="hero.note.mac">macOS Apple Silicon</a>
+                <span data-i18n="hero.note.mid"> or </span>
+                <a href="/docs/" data-i18n="hero.note.selfhost">self-hosting</a>
+              </p>
+            </div>
+          </div>
+
+          <div class="stage-wrap" data-tabs data-caption-target="stage-caption">
+            <div class="stage-toolbar">
+              <div class="segmented" role="tablist" aria-label="Workspace preview">
+                <button
+                  type="button"
+                  role="tab"
+                  id="tab-stage-read"
+                  aria-selected="true"
+                  aria-controls="panel-stage-read"
+                  data-caption-key="stage.caption.read"
+                  data-caption-default="68ch reading measure · 0.00px inline editing · infinite-nesting library tree"
+                  data-i18n="stage.tab.read"
+                >
+                  Reading Atelier · Light
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id="tab-stage-memory"
+                  aria-selected="false"
+                  tabindex="-1"
+                  aria-controls="panel-stage-memory"
+                  data-caption-key="stage.caption.memory"
+                  data-caption-default="Zero telemetry before reveal · 0ms optimistic grading · RWKV-7 &amp; FSRS-6 dual track"
+                  data-i18n="stage.tab.memory"
+                >
+                  Memory Stream · Dark
+                </button>
+              </div>
+              <p class="stage-caption" id="stage-caption" data-i18n="stage.caption.read">
+                68ch reading measure · 0.00px inline editing · infinite-nesting library tree
+              </p>
+            </div>
+
+            <div class="stage-frame">
+              <div class="stage-panel" id="panel-stage-read" role="tabpanel" aria-labelledby="tab-stage-read">
+                <img
+                  src="/assets/reading-light.png"
+                  alt="Lectio Reading Atelier in Stone-Paper Light theme with library tree and clean prose typography"
+                  width="1440"
+                  height="900"
+                />
+              </div>
+              <div class="stage-panel" id="panel-stage-memory" role="tabpanel" aria-labelledby="tab-stage-memory" hidden>
+                <img
+                  src="/assets/memory-dark.png"
+                  alt="Lectio active recall Memory Stream in Deep-Sea Observatory Dark theme"
+                  width="1440"
+                  height="900"
+                  loading="lazy"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="workflow">
+        <div class="container">
+          <div class="section-head">
+            <h2 data-i18n="workflow.title">Reading, distillation, and active recall on one quiet desk</h2>
+            <p data-i18n="workflow.lead">
+              Stop copying highlights across readers, note apps, and flashcard decks. Lectio keeps your entire learning loop in a single low-friction workspace.
+            </p>
+          </div>
+
+          <div class="editorial-list">
+            <article class="editorial-row">
+              <h3 data-i18n="workflow.r1.title">Jump-free inline block reading</h3>
+              <p data-i18n="workflow.r1.body">
+                Click any paragraph to edit in place with zero layout shift. Organize books, papers, extracts, and cards in an infinite-nesting library tree with priority queues and smart chapter splitting.
+              </p>
+            </article>
+
+            <article class="editorial-row">
+              <h3 data-i18n="workflow.r2.title">Extracts and vocabulary grown from context</h3>
+              <p data-i18n="workflow.r2.body">
+                Highlight text to spin off an extract, an i+1 contextual cloze card, or a side note without leaving the page. Non-invasive CSS.highlights layers track unfamiliar words and parts of speech smoothly.
+              </p>
+            </article>
+
+            <article class="editorial-row">
+              <h3 data-i18n="workflow.r3.title">Calm active recall without stat anxiety</h3>
+              <p data-i18n="workflow.r3.body">
+                Before you reveal an answer, every stability number, difficulty score, and latency readout stays hidden. Press Space to reveal, H for progressive hints, and 1 to 4 for instant optimistic grading.
+              </p>
+            </article>
+
+            <article class="editorial-row">
+              <h3 data-i18n="workflow.r4.title">Open local data built for longevity</h3>
+              <p data-i18n="workflow.r4.body">
+                Your entire library lives in one SQLite WAL database with FTS5 search and projects asynchronously to an AI-readable Markdown vault. Export Vault ZIP, Anki TSV, or Revlog CSV at any time.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section section-muted" id="engine">
+        <div class="container">
+          <div class="section-head">
+            <h2 data-i18n="engine.title">Continuous recall scheduling without review avalanches</h2>
+            <p data-i18n="engine.lead">
+              Lectio pairs a five-layer RWKV-7 neural sequence model with a pure TypeScript FSRS-6 fallback, surfacing cards only as their real-time recall probability approaches your target threshold.
+            </p>
+          </div>
+
+          <div class="engine-split">
+            <div class="curve-panel">
+              <div class="curve-controls">
+                <span class="curve-controls-label" data-i18n="engine.label">Target retention R*</span>
+                <div class="segmented" role="tablist" aria-label="Target retention threshold">
+                  <button type="button" role="tab" aria-selected="false" tabindex="-1" data-retention="0.85" class="num">85%</button>
+                  <button type="button" role="tab" aria-selected="true" data-retention="0.90" class="num">90%</button>
+                  <button type="button" role="tab" aria-selected="false" tabindex="-1" data-retention="0.95" class="num">95%</button>
+                </div>
+              </div>
+
+              <svg
+                id="retention-curve-svg"
+                class="curve-svg"
+                viewBox="0 0 520 220"
+                role="img"
+                aria-label="Interactive recall probability curve comparing RWKV-7 and FSRS-6 over 30 days"
+              >
+                <defs>
+                  <linearGradient id="rwkvFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="currentColor" stop-opacity="0.18" />
+                    <stop offset="100%" stop-color="currentColor" stop-opacity="0.01" />
+                  </linearGradient>
+                </defs>
+                <g stroke="var(--border)" stroke-width="1">
+                  <line x1="38" y1="18" x2="504" y2="18" />
+                  <line x1="38" y1="75" x2="504" y2="75" />
+                  <line x1="38" y1="133" x2="504" y2="133" />
+                  <line x1="38" y1="190" x2="504" y2="190" />
+                </g>
+                <g fill="var(--ink-3)" font-size="11" class="num">
+                  <text x="6" y="22">100%</text>
+                  <text x="12" y="79">83%</text>
+                  <text x="12" y="137">67%</text>
+                  <text x="12" y="194">50%</text>
+                  <text x="38" y="210">0d</text>
+                  <text x="190" y="210">10d</text>
+                  <text x="344" y="210">20d</text>
+                  <text x="484" y="210">30d</text>
+                </g>
+                <path id="path-rwkv-area" class="curve-area" fill="url(#rwkvFill)" d="" />
+                <line
+                  id="line-threshold"
+                  x1="38"
+                  y1="52"
+                  x2="504"
+                  y2="52"
+                  stroke="var(--ink-3)"
+                  stroke-width="1"
+                  stroke-dasharray="4 4"
+                />
+                <text id="label-threshold" x="454" y="46" fill="var(--ink-2)" font-size="11" font-weight="600" class="num">
+                  R* 90%
+                </text>
+                <path
+                  id="path-fsrs"
+                  fill="none"
+                  stroke="var(--ochre)"
+                  stroke-width="2"
+                  stroke-dasharray="5 4"
+                  stroke-linecap="round"
+                  d=""
+                />
+                <path
+                  id="path-rwkv"
+                  fill="none"
+                  stroke="var(--accent)"
+                  stroke-width="2.6"
+                  stroke-linecap="round"
+                  d=""
+                />
+                <circle id="dot-hit" cx="246" cy="52" r="5" fill="var(--accent)" stroke="var(--bg-sheet)" stroke-width="2" />
+              </svg>
+
+              <div class="curve-legend">
+                <div class="legend-group">
+                  <span class="legend-item">
+                    <span class="legend-swatch" aria-hidden="true"></span>
+                    <span data-i18n="engine.rwkv">RWKV-7 continuous stream</span>
+                  </span>
+                  <span class="legend-item">
+                    <span class="legend-swatch is-secondary" aria-hidden="true"></span>
+                    <span data-i18n="engine.fsrs">FSRS-6 fallback</span>
+                  </span>
+                </div>
+                <span class="num" id="retention-summary">R* = 90% · RWKV interval 13.4d · FSRS-6 11.2d</span>
+              </div>
+            </div>
+
+            <div class="engine-points">
+              <div class="engine-point">
+                <h3 data-i18n="engine.p1.title">Sequence awareness and cross-card ripples</h3>
+                <p data-i18n="engine.p1.body">
+                  Instead of treating each flashcard in isolation, RWKV-7 updates coupled user, preset, deck, note, and card hidden states after every review while factoring in response-time fluency.
+                </p>
+              </div>
+              <div class="engine-point">
+                <h3 data-i18n="engine.p2.title">Automatic zero-setup FSRS-6 fallback</h3>
+                <p data-i18n="engine.p2.body">
+                  On lightweight servers or machines without local weights, Lectio automatically runs pure TypeScript FSRS-6 with zero resident Python memory, keeping reviews fast and uninterrupted.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="run">
+        <div class="container">
+          <div class="section-head">
+            <h2 data-i18n="deploy.title">Three ways to run Lectio</h2>
+            <p data-i18n="deploy.lead">
+              Start immediately on the hosted web app, download the offline macOS Apple Silicon bundle, or self-host on any Node 22 machine.
+            </p>
+          </div>
+
+          <div data-tabs>
+            <div class="segmented" role="tablist" aria-label="Deployment options">
+              <button type="button" role="tab" id="tab-run-web" aria-selected="true" aria-controls="panel-run-web" data-i18n="deploy.tab.web">
+                Web App
+              </button>
+              <button type="button" role="tab" id="tab-run-mac" aria-selected="false" tabindex="-1" aria-controls="panel-run-mac" data-i18n="deploy.tab.mac">
+                macOS Desktop
+              </button>
+              <button type="button" role="tab" id="tab-run-self" aria-selected="false" tabindex="-1" aria-controls="panel-run-self" data-i18n="deploy.tab.self">
+                Self-Host
+              </button>
+            </div>
+
+            <div class="deploy-panel" id="panel-run-web" role="tabpanel" aria-labelledby="tab-run-web">
+              <div class="deploy-grid">
+                <div class="deploy-copy">
+                  <h3 data-i18n="deploy.web.title">Sign in at app.lectio.wiki and start reading</h3>
+                  <p data-i18n="deploy.web.body">
+                    Open registration gives every account a physically isolated SQLite database and Markdown vault, backed by FSRS-6 out of the box with full one-click data export.
+                  </p>
+                  <a class="btn-primary" href="https://app.lectio.wiki" data-i18n="deploy.web.cta">Open app.lectio.wiki</a>
+                </div>
+                <ul class="deploy-meta-list">
+                  <li data-i18n="deploy.web.b1">Installable PWA for desktop and mobile browsers</li>
+                  <li data-i18n="deploy.web.b2">Physically isolated per-user SQLite storage with zero telemetry</li>
+                  <li data-i18n="deploy.web.b3">Export Vault ZIP, Anki TSV, or Revlog CSV whenever you want</li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="deploy-panel" id="panel-run-mac" role="tabpanel" aria-labelledby="tab-run-mac" hidden>
+              <div class="deploy-grid">
+                <div class="deploy-copy">
+                  <h3 data-i18n="deploy.mac.title">Native offline desktop app for Apple Silicon</h3>
+                  <p data-i18n="deploy.mac.body">
+                    Packaged with MyGo, bundling Node 22, Python 3.12, rwkv_srs, and three SHA-256 verified RWKV-7 checkpoints so the neural memory engine runs completely offline.
+                  </p>
+                  <a class="btn-primary" href="https://github.com/veritaswiki/lectio/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="deploy.mac.cta">
+                    Download v0.2.0 for macOS
+                  </a>
+                </div>
+                <ul class="deploy-meta-list">
+                  <li data-i18n="deploy.mac.b1">Includes local ad-hoc signing helper for quick first launch</li>
+                  <li data-i18n="deploy.mac.b2">Automatic daily consistent SQLite backup on startup</li>
+                  <li data-i18n="deploy.mac.b3">Data stays in ~/Library/Application Support/Lectio</li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="deploy-panel" id="panel-run-self" role="tabpanel" aria-labelledby="tab-run-self" hidden>
+              <div class="deploy-grid">
+                <div class="deploy-copy">
+                  <h3 data-i18n="deploy.self.title">Host on your own server or laptop</h3>
+                  <p data-i18n="deploy.self.body">
+                    Requires only Node 22 with built-in node:sqlite. Optionally download RWKV-7 weights, enable multi-user auth, and front it with Cloudflare Tunnel or Caddy.
+                  </p>
+                  <a class="btn-primary" href="/docs/" data-i18n="deploy.self.cta">Read Deployment Docs</a>
+                </div>
+                <div class="code-shell">
+                  <div class="code-bar">
+                    <span>Shell</span>
+                    <button type="button" class="copy-btn" data-copy-target="cmd-selfhost">Copy</button>
+                  </div>
+                  <pre id="cmd-selfhost"><code>git clone https://github.com/veritaswiki/lectio.git
+cd lectio &amp;&amp; npm ci &amp;&amp; npm run build
+LECTIO_DATA_DIR=./data npm run server</code></pre>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <div class="footer-meta">
+          <img class="brand-mark" src="/assets/favicon.svg" alt="" width="22" height="22" />
+          <span>Lectio v0.2.0</span>
+          <span data-i18n="footer.tagline">MIT Open Source · Incremental Reading &amp; Neural Spaced Repetition</span>
+        </div>
+        <div class="footer-links">
+          <a href="https://app.lectio.wiki">app.lectio.wiki</a>
+          <a href="/docs/" data-i18n="nav.docs">Docs</a>
+          <a href="/privacy/" data-i18n="nav.privacy">Privacy</a>
+          <a href="https://github.com/veritaswiki/lectio" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="https://github.com/veritaswiki/lectio/releases/latest" target="_blank" rel="noopener noreferrer">Releases</a>
+        </div>
+      </div>
+    </footer>
+
+    <script src="/assets/app.js" defer></script>
+  </body>
+</html>

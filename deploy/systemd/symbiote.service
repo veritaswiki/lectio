@@ -1,0 +1,22 @@
+[Unit]
+Description=Lectio — Local-first incremental reading & RWKV spaced repetition workbench
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/lectio
+Environment=NODE_ENV=production
+Environment=LECTIO_HOST=127.0.0.1
+Environment=LECTIO_PORT=4318
+Environment=LECTIO_DATA_DIR=%h/Documents/Lectio
+Environment=LECTIO_AUTH_MODE=open
+Environment=LECTIO_RWKV_POLICY=disabled
+ExecStart=/usr/bin/node --experimental-strip-types server/standalone.ts
+Restart=on-failure
+RestartSec=3
+StandardInput=null
+StandardOutput=append:%h/.local/state/lectio/lectio.log
+StandardError=append:%h/.local/state/lectio/lectio.log
+
+[Install]
+WantedBy=default.target

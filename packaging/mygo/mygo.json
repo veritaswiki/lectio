@@ -1,0 +1,14 @@
+{
+  "name": "Lectio",
+  "slug": "lectio",
+  "identifier": "wiki.lectio.workbench",
+  "version": "0.2.0",
+  "copyright": "© 2026 Lectio",
+  "main": ".",
+  "devTools": true,
+  "linux": {
+    "maintainer": "Lectio <hello@lectio.wiki>",
+    "comment": "Local-first incremental reading and RWKV spaced repetition workbench",
+    "categories": ["Utility", "Education"]
+  }
+}

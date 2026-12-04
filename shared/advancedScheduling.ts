@@ -1,0 +1,332 @@
+import { DAY_MS } from './constants.ts';
+import type {
+  Card,
+  CircadianHourBucket,
+  CircadianProfile,
+  DailyReadingPoint,
+  ExamPlan,
+  ExamScheduleProjection,
+  ReadingActivityPayload,
+  SleepLog,
+  SubsetRule,
+  Topic,
+} from './types.ts';
+
+/**
+ * SuperMemo 18 automatic A-Factor estimator based on article length and priority.
+ * Shorter / higher-priority topics get a tighter A-Factor (1.35..1.8); long background texts get wider intervals (2.0..3.0).
+ */
+export function estimateAutoAFactor(charCount: number, priority: number): number {
+  const lenFactor =
+    charCount < 600 ? 1.45 : charCount < 2500 ? 1.75 : charCount < 8000 ? 2.15 : 2.65;
+  const prioAdj = ((50 - Math.max(0, Math.min(100, priority))) / 100) * 0.55;
+  const raw = lenFactor + prioAdj;
+  return Number(Math.max(1.2, Math.min(4.5, raw)).toFixed(2));
+}
+
+/**
+ * SuperMemo 18 Auto-Postpone plan: keeps the top `budget` highest-priority due topics today
+ * and spreads overflow lower-priority topics across future days proportionally to their priority rank.
+ */
+export function computeAutoPostponePlan(
+  dueTopics: readonly Topic[],
+  dailyBudget: number,
+  nowMs = Date.now(),
+): Array<{ topicId: string; newDueAt: number; postponeDays: number }> {
+  const sorted = [...dueTopics]
+    .filter((t) => !t.is_folder && t.status === 'open')
+    .sort((a, b) => b.priority - a.priority || a.due_at - b.due_at);
+
+  const safeBudget = Math.max(1, Math.trunc(dailyBudget));
+  if (sorted.length <= safeBudget) return [];
+
+  const overflow = sorted.slice(safeBudget);
+  return overflow.map((topic, idx) => {
+    const priorityProtection = topic.priority >= 80 ? 1 : topic.priority >= 50 ? 2 : 4;
+    const postponeDays = Math.min(45, priorityProtection + Math.floor(idx / safeBudget) * 2 + 1);
+    return {
+      topicId: topic.id,
+      postponeDays,
+      newDueAt: nowMs + postponeDays * DAY_MS,
+    };
+  });
+}
+
+function compareRule(actual: string | number | boolean, op: SubsetRule['op'], expected: SubsetRule['value']): boolean {
+  if (op === 'contains') {
+    return String(actual).toLowerCase().includes(String(expected).toLowerCase());
+  }
+  if (typeof actual === 'number' || typeof expected === 'number') {
+    const a = Number(actual);
+    const b = Number(expected);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return false;
+    switch (op) {
+      case 'gt': return a > b;
+      case 'gte': return a >= b;
+      case 'lt': return a < b;
+      case 'lte': return a <= b;
+      case 'eq': return Math.abs(a - b) < 1e-6;
+      case 'neq': return Math.abs(a - b) >= 1e-6;
+      default: return false;
+    }
+  }
+  const sa = String(actual).toLowerCase();
+  const sb = String(expected).toLowerCase();
+  if (op === 'eq') return sa === sb;
+  if (op === 'neq') return sa !== sb;
+  return false;
+}
+
+/** SuperMemo 18 Conditional Subset Filter evaluator for Topics. */
+export function filterTopicsBySubset(
+  topics: readonly Topic[],
+  rules: readonly SubsetRule[],
+  nowMs = Date.now(),
+): Topic[] {
+  return topics.filter((t) => {
+    if (t.is_folder) return false;
+    return rules.every((rule) => {
+      switch (rule.field) {
+        case 'priority':
+          return compareRule(t.priority, rule.op, Number(rule.value));
+        case 'a_factor':
+          return compareRule(t.a_factor, rule.op, Number(rule.value));
+        case 'review_count':
+          return compareRule(t.review_count, rule.op, Number(rule.value));
+        case 'days_since_read': {
+          const days = t.read_at ? (nowMs - t.read_at) / DAY_MS : 999;
+          return compareRule(days, rule.op, Number(rule.value));
+        }
+        case 'status':
+          return compareRule(t.status, rule.op, String(rule.value));
+        case 'title_contains':
+          return compareRule(`${t.title} ${t.reference}`, rule.op, String(rule.value));
+        default:
+          return true;
+      }
+    });
+  });
+}
+
+/** SuperMemo 18 Conditional Subset Filter evaluator for Cards. */
+export function filterCardsBySubset(cards: readonly Card[], rules: readonly SubsetRule[]): Card[] {
+  return cards.filter((c) =>
+    rules.every((rule) => {
+      switch (rule.field) {
+        case 'lapses':
+          return compareRule(c.lapses, rule.op, Number(rule.value));
+        case 'reps':
+          return compareRule(c.reps, rule.op, Number(rule.value));
+        case 'retrievability': {
+          const r = c.rwkv_recall ?? c.fsrs_retrievability ?? (c.reps === 0 ? 0 : 1);
+          return compareRule(Math.round(r * 100), rule.op, Number(rule.value));
+        }
+        case 'kind':
+          return compareRule(c.kind, rule.op, String(rule.value));
+        case 'suspended':
+          return compareRule(Boolean(c.suspended), rule.op, Boolean(rule.value));
+        case 'title_contains':
+          return compareRule(`${c.front} ${c.back} ${c.deck_name}`, rule.op, String(rule.value));
+        default:
+          return true;
+      }
+    }),
+  );
+}
+
+/** RemNote Exam Countdown Scheduler projection. */
+export function computeExamSchedule(
+  plan: ExamPlan,
+  scopedCards: readonly Card[],
+  nowMs = Date.now(),
+): ExamScheduleProjection {
+  const daysRemaining = Math.max(1, Math.ceil((plan.exam_date_ms - nowMs) / DAY_MS));
+  const active = scopedCards.filter((c) => !c.suspended);
+  const unseen = active.filter((c) => c.reps === 0);
+  const seen = active.filter((c) => c.reps > 0);
+
+  const avgRecall =
+    seen.length > 0
+      ? seen.reduce((acc, c) => acc + (c.rwkv_recall ?? c.fsrs_retrievability ?? 0.5), 0) / seen.length
+      : 0;
+  const coverage = active.length > 0 ? seen.length / active.length : 1;
+  const readiness = Number(Math.max(0, Math.min(1, avgRecall * 0.65 + coverage * 0.35)).toFixed(3));
+
+  const cramFactor =
+    daysRemaining <= 3 ? 2.2 : daysRemaining <= 7 ? 1.7 : daysRemaining <= 14 ? 1.35 : 1.05;
+  const dailyNew = Math.ceil(unseen.length / Math.max(1, Math.floor(daysRemaining * 0.7)));
+  const dailyReviews = Math.max(
+    dailyNew,
+    Math.ceil(((active.length * cramFactor) / Math.max(1, Math.min(daysRemaining, 21))) * (plan.target_retention / 0.85)),
+  );
+
+  return {
+    plan,
+    days_remaining: daysRemaining,
+    scoped_cards: active.length,
+    unseen_cards: unseen.length,
+    recommended_daily_reviews: dailyReviews,
+    recommended_daily_new: dailyNew,
+    readiness_score: readiness,
+    cram_factor: cramFactor,
+  };
+}
+
+/** SuperMemo 18 SleepChart + Two-Process Circadian Alertness & Review Performance Analyzer. */
+export function computeCircadianProfile(
+  sleepLogs: readonly SleepLog[],
+  reviewEvents: ReadonlyArray<{ reviewed_at: number; rating: number; duration_ms: number }>,
+): CircadianProfile {
+  const validLogs = sleepLogs.filter((s) => s.wake_end_ms > s.sleep_start_ms);
+  const avgSleepHours =
+    validLogs.length > 0
+      ? Number(
+          (
+            validLogs.reduce((acc, s) => acc + (s.wake_end_ms - s.sleep_start_ms) / 3_600_000, 0) /
+            validLogs.length
+          ).toFixed(2),
+        )
+      : null;
+
+  const avgWakeHour =
+    validLogs.length > 0
+      ? Number(
+          (
+            validLogs.reduce((acc, s) => {
+              const d = new Date(s.wake_end_ms);
+              return acc + d.getHours() + d.getMinutes() / 60;
+            }, 0) / validLogs.length
+          ).toFixed(1),
+        )
+      : 7.5;
+
+  const hourStats = Array.from({ length: 24 }, () => ({ total: 0, passed: 0, durSum: 0 }));
+  for (const ev of reviewEvents) {
+    const h = new Date(ev.reviewed_at).getHours();
+    const bucket = hourStats[h]!;
+    bucket.total += 1;
+    if (ev.rating >= 2) bucket.passed += 1;
+    bucket.durSum += ev.duration_ms;
+  }
+
+  const hourly: CircadianHourBucket[] = hourStats.map((st, hour) => {
+    const hoursAwake = (hour - avgWakeHour + 24) % 24;
+    // Two-process Borbely-inspired alertness curve: morning peak (~2-5h awake), post-lunch dip (~7-8h), evening rebound (~10-12h), night decay (>15h)
+    let alertness = 0.25;
+    if (hoursAwake < 1) alertness = 0.55;
+    else if (hoursAwake <= 5.5) alertness = 0.88 + 0.1 * Math.sin(((hoursAwake - 1) / 4.5) * Math.PI);
+    else if (hoursAwake <= 8.5) alertness = 0.62;
+    else if (hoursAwake <= 13) alertness = 0.82;
+    else if (hoursAwake <= 16) alertness = 0.52;
+    else alertness = 0.18;
+
+    const retentionRate = st.total > 0 ? Number((st.passed / st.total).toFixed(3)) : null;
+    if (retentionRate !== null && st.total >= 3) {
+      alertness = alertness * 0.65 + retentionRate * 0.35;
+    }
+
+    return {
+      hour,
+      alertness: Number(Math.max(0.08, Math.min(1, alertness)).toFixed(3)),
+      review_count: st.total,
+      retention_rate: retentionRate,
+      avg_duration_ms: st.total > 0 ? Math.round(st.durSum / st.total) : null,
+    };
+  });
+
+  const ranked = [...hourly].sort((a, b) => b.alertness - a.alertness);
+  const peakHours = ranked
+    .slice(0, 3)
+    .map((h) => h.hour)
+    .sort((a, b) => a - b);
+  const startH = peakHours[0] ?? 9;
+  const endH = ((peakHours[peakHours.length - 1] ?? 11) + 1) % 24;
+  const fmtH = (h: number) => `${String(h).padStart(2, '0')}:00`;
+
+  return {
+    avg_sleep_hours: avgSleepHours,
+    avg_wake_hour: validLogs.length > 0 ? avgWakeHour : null,
+    peak_window_label: `${fmtH(startH)}–${fmtH(endH)}`,
+    peak_hours: peakHours,
+    hourly,
+    recommended_plan: [
+      { slot: `${fmtH(startH)}–${fmtH((startH + 1) % 24)}`, label: '高难卡片与 RWKV 临界记忆流', minutes: 45, focus: 'memory' },
+      { slot: `${fmtH((startH + 1) % 24)}–${fmtH((startH + 2) % 24)}`, label: '高优先级渐进阅读与精读摘录', minutes: 50, focus: 'reading' },
+      { slot: `${fmtH((startH + 6) % 24)}–${fmtH((startH + 7) % 24)}`, label: 'LingQ 语境精听与短语习词', minutes: 30, focus: 'language' },
+      { slot: `${fmtH((startH + 9) % 24)}–${fmtH((startH + 10) % 24)}`, label: '原子大纲整理与知识图谱蒸馏', minutes: 35, focus: 'synthesis' },
+    ],
+  };
+}
+
+const CEFR_THRESHOLDS: ReadonlyArray<{ level: ReadingActivityPayload['cefr_level']; min: number; next: number }> = [
+  { level: 'A1', min: 0, next: 500 },
+  { level: 'A2', min: 500, next: 1200 },
+  { level: 'B1', min: 1200, next: 2500 },
+  { level: 'B2', min: 2500, next: 5000 },
+  { level: 'C1', min: 5000, next: 9000 },
+  { level: 'C2', min: 9000, next: 15000 },
+];
+
+export function estimateCefrLevel(knownWords: number): {
+  level: ReadingActivityPayload['cefr_level'];
+  progress: number;
+  nextTarget: number;
+} {
+  const safe = Math.max(0, Math.trunc(knownWords));
+  let tier = CEFR_THRESHOLDS[0]!;
+  for (const t of CEFR_THRESHOLDS) {
+    if (safe >= t.min) tier = t;
+  }
+  const span = Math.max(1, tier.next - tier.min);
+  const progress = Math.max(0, Math.min(1, Number(((safe - tier.min) / span).toFixed(3))));
+  return { level: tier.level, progress, nextTarget: tier.next };
+}
+
+export function buildDailyReadingSeries(
+  readingEvents: ReadonlyArray<{ kind: string; value_ms: number; created_at: number }>,
+  reviewTimestamps: ReadonlyArray<number>,
+  daysCount = 14,
+  nowMs = Date.now(),
+): DailyReadingPoint[] {
+  const count = Math.max(7, Math.min(60, Math.trunc(daysCount)));
+  const buckets = new Map<string, DailyReadingPoint>();
+  const orderedKeys: string[] = [];
+
+  for (let i = count - 1; i >= 0; i--) {
+    const d = new Date(nowMs - i * DAY_MS);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const label = `${d.getMonth() + 1}/${d.getDate()}`;
+    orderedKeys.push(key);
+    buckets.set(key, {
+      date: key,
+      label,
+      dwell_minutes: 0,
+      topics_advanced: 0,
+      extracts_created: 0,
+      reviews_completed: 0,
+    });
+  }
+
+  const keyOf = (ts: number) => {
+    const d = new Date(ts);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+
+  for (const ev of readingEvents) {
+    const bucket = buckets.get(keyOf(ev.created_at));
+    if (!bucket) continue;
+    if (ev.value_ms > 0) bucket.dwell_minutes += ev.value_ms / 60_000;
+    if (ev.kind === 'topic_advance') bucket.topics_advanced += 1;
+    if (ev.kind === 'extract_create') bucket.extracts_created += 1;
+  }
+
+  for (const ts of reviewTimestamps) {
+    const bucket = buckets.get(keyOf(ts));
+    if (bucket) bucket.reviews_completed += 1;
+  }
+
+  return orderedKeys.map((k) => {
+    const b = buckets.get(k)!;
+    return { ...b, dwell_minutes: Number(b.dwell_minutes.toFixed(1)) };
+  });
+}

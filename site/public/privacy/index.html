@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privacy · Lectio</title>
+    <meta
+      name="description"
+      content="Local-first data ownership and privacy policy for Lectio desktop, self-hosted instances, and app.lectio.wiki."
+    />
+    <meta name="theme-color" content="#F8F6F1" />
+    <link rel="canonical" href="https://lectio.wiki/privacy/" />
+    <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
+    <script src="/assets/theme-init.js"></script>
+    <link rel="stylesheet" href="/assets/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header is-scrolled">
+      <div class="container nav-inner">
+        <a class="brand" href="/" aria-label="Lectio Home">
+          <img class="brand-mark" src="/assets/favicon.svg" alt="" width="28" height="28" />
+          <span class="brand-wordmark">Lectio</span>
+        </a>
+
+        <nav class="nav-links" aria-label="Primary">
+          <a href="/">Overview</a>
+          <a href="/docs/">Docs</a>
+          <a href="/privacy/" aria-current="page">Privacy</a>
+          <a href="https://github.com/veritaswiki/lectio" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
+
+        <div class="nav-actions">
+          <button
+            type="button"
+            class="nav-control icon-btn"
+            data-theme-toggle
+            aria-pressed="false"
+            aria-label="Switch to dark theme"
+            title="Switch to dark theme"
+          >
+            <svg class="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+            </svg>
+            <svg class="theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z" />
+            </svg>
+          </button>
+
+          <a class="nav-launch" href="https://app.lectio.wiki">Open App</a>
+
+          <button
+            type="button"
+            id="nav-toggle"
+            class="nav-control icon-btn nav-menu-btn"
+            aria-expanded="false"
+            aria-controls="mobile-drawer"
+            aria-label="Toggle navigation menu"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M4 7h16M4 12h16M4 17h16" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div id="mobile-drawer-backdrop" class="mobile-drawer-backdrop" hidden></div>
+    <div id="mobile-drawer" class="mobile-drawer" hidden>
+      <nav aria-label="Mobile navigation">
+        <a href="/">Overview</a>
+        <a href="/docs/">Docs</a>
+        <a href="/privacy/">Privacy</a>
+        <a href="https://github.com/veritaswiki/lectio" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+      <a class="btn-primary" href="https://app.lectio.wiki">Launch Web App</a>
+    </div>
+
+    <main id="main" class="doc-shell">
+      <div class="container">
+        <article class="prose">
+          <h1>Privacy &amp; Data Ownership</h1>
+          <p>
+            Lectio is built around local-first ownership. Your reading library, highlights, cards, vocabulary, and review history belong solely to you.
+          </p>
+
+          <h2>Static Website (lectio.wiki)</h2>
+          <ul>
+            <li>Zero cookies, zero third-party analytics scripts, and zero advertising trackers.</li>
+            <li>Theme and language preferences are stored strictly in your browser's local storage.</li>
+          </ul>
+
+          <h2>macOS Desktop &amp; Self-Hosted Server</h2>
+          <ul>
+            <li>All documents, flashcards, and RWKV checkpoints remain on your own hardware.</li>
+            <li>Lectio sends zero telemetry or crash reports. Outbound requests occur only when you explicitly clip a web URL or look up an unfamiliar word in a public dictionary.</li>
+          </ul>
+
+          <h2>Hosted Web App (app.lectio.wiki)</h2>
+          <ul>
+            <li>Each registered account is stored in a physically separate SQLite database and Markdown vault directory.</li>
+            <li>Passwords are salted and hashed with <code>scrypt</code>; session cookies use <code>HttpOnly</code>, <code>SameSite=Lax</code>, and <code>Secure</code> attributes over HTTPS.</li>
+            <li>No reading content or review logs are sold, shared with third parties, or used to train external models.</li>
+            <li>You can export your complete Vault ZIP, Anki TSV deck, and Revlog CSV at any time, or migrate your library to your own self-hosted server.</li>
+          </ul>
+
+          <h2>Security Contact</h2>
+          <p>
+            Report vulnerabilities privately via <a href="https://github.com/veritaswiki/lectio/security/advisories/new" target="_blank" rel="noopener noreferrer">GitHub Security Advisories</a>.
+          </p>
+        </article>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <div class="footer-meta">
+          <img class="brand-mark" src="/assets/favicon.svg" alt="" width="22" height="22" />
+          <span>Lectio v0.2.0</span>
+          <span>MIT Open Source</span>
+        </div>
+        <div class="footer-links">
+          <a href="https://app.lectio.wiki">app.lectio.wiki</a>
+          <a href="/">Home</a>
+          <a href="/docs/">Docs</a>
+          <a href="https://github.com/veritaswiki/lectio" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+      </div>
+    </footer>
+
+    <script src="/assets/app.js" defer></script>
+  </body>
+</html>

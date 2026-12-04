@@ -1,0 +1,5 @@
+resources/
+build/
+dist-packages/
+.mygo/
+seed/
