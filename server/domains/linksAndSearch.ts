@@ -125,35 +125,45 @@ export function buildTopicBreadcrumb(ctx: StoreContext, topicId: string | null):
   return titles.join(' ▸ ');
 }
 
-function makeSnippet(text: string, needle: string): string {
-  const flat = text.replace(/\s+/g, ' ');
-  const lower = flat.toLowerCase();
-  let match = needle;
-  let idx = lower.indexOf(match);
-  if (idx < 0 && needle.includes(' ')) {
+function findMatchOffsetCaseInsensitive(text: string, needle: string): { idx: number; len: number } | null {
+  if (!needle) return null;
+  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const m = new RegExp(escaped, 'i').exec(text);
+  if (m) return { idx: m.index, len: m[0].length };
+  if (needle.includes(' ')) {
     for (const term of needle.split(/\s+/)) {
       if (!term) continue;
-      const hit = lower.indexOf(term);
-      if (hit >= 0) {
-        match = term;
-        idx = hit;
-        break;
-      }
+      const escTerm = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const tm = new RegExp(escTerm, 'i').exec(text);
+      if (tm) return { idx: tm.index, len: tm[0].length };
     }
   }
-  if (idx < 0) return flat.slice(0, SNIPPET_RADIUS * 2).trim();
-  const start = Math.max(0, idx - SNIPPET_RADIUS);
-  const end = Math.min(flat.length, idx + match.length + SNIPPET_RADIUS);
-  return `${start > 0 ? '…' : ''}${flat.slice(start, end).trim()}${end < flat.length ? '…' : ''}`;
+  return null;
+}
+
+function makeSnippet(text: string, needle: string): string {
+  const hit = findMatchOffsetCaseInsensitive(text, needle);
+  if (!hit) {
+    return text.slice(0, SNIPPET_RADIUS * 3).replace(/\s+/g, ' ').trim().slice(0, SNIPPET_RADIUS * 2);
+  }
+  const winStart = Math.max(0, hit.idx - SNIPPET_RADIUS * 2);
+  const winEnd = Math.min(text.length, hit.idx + hit.len + SNIPPET_RADIUS * 2);
+  const rawWindow = text.slice(winStart, winEnd);
+  const flat = rawWindow.replace(/\s+/g, ' ');
+  const localHit = findMatchOffsetCaseInsensitive(flat, needle);
+  if (!localHit) {
+    return `${winStart > 0 ? '…' : ''}${flat.slice(0, SNIPPET_RADIUS * 2).trim()}${winEnd < text.length ? '…' : ''}`;
+  }
+  const start = Math.max(0, localHit.idx - SNIPPET_RADIUS);
+  const end = Math.min(flat.length, localHit.idx + localHit.len + SNIPPET_RADIUS);
+  const hasBefore = winStart > 0 || start > 0;
+  const hasAfter = winEnd < text.length || end < flat.length;
+  return `${hasBefore ? '…' : ''}${flat.slice(start, end).trim()}${hasAfter ? '…' : ''}`;
 }
 
 function snippetOf(title: string, body: string, needle: string): string {
-  const lowerBody = body.toLowerCase();
-  if (lowerBody.includes(needle)) return makeSnippet(body, needle);
-  if (needle.includes(' ')) {
-    for (const term of needle.split(/\s+/)) {
-      if (term && lowerBody.includes(term)) return makeSnippet(body, term);
-    }
+  if (findMatchOffsetCaseInsensitive(body, needle)) {
+    return makeSnippet(body, needle);
   }
   return makeSnippet(title, needle);
 }
@@ -178,41 +188,48 @@ function queryFtsTopics(
       matchExpr,
     );
   }
+  // Avoid ORDER BY rowid DESC over 100k+ FTS postings and defer reading large `body` blobs until top SEARCH_LIMIT rowids are chosen.
   if (hasPinnedTopics) {
     return ctx.queryAll<TopicLinkSourceRow>(
-      `SELECT t.id, t.title, t.body
-       FROM topics t
-       WHERE t.rowid IN (
-         SELECT t3.rowid
-         FROM topics t3
-         WHERE t3.rowid IN (
-           SELECT rowid FROM search_topics WHERE search_topics MATCH ? ORDER BY rowid DESC LIMIT ${FTS_CANDIDATE_LIMIT}
-           UNION
-           SELECT t2.rowid FROM topics t2
-           JOIN search_topics st2 ON st2.rowid = t2.rowid
-           WHERE t2.is_folder = 0 AND t2.pinned = 1 AND search_topics MATCH ?
-         ) AND t3.is_folder = 0
-         ORDER BY t3.pinned DESC, t3.priority DESC, t3.updated_at DESC
+      `WITH matched AS (
+         SELECT rowid FROM (
+           SELECT rowid FROM search_topics WHERE search_topics MATCH ? LIMIT ${FTS_CANDIDATE_LIMIT}
+         )
+         UNION
+         SELECT t2.rowid FROM topics t2
+         WHERE t2.is_folder = 0 AND t2.pinned = 1
+           AND t2.rowid IN (SELECT rowid FROM search_topics WHERE search_topics MATCH ? LIMIT ${FTS_CANDIDATE_LIMIT})
+       ),
+       top_ids AS (
+         SELECT t.rowid, t.pinned, t.priority, t.updated_at
+         FROM matched m
+         JOIN topics t ON t.rowid = m.rowid
+         WHERE t.is_folder = 0
+         ORDER BY t.pinned DESC, t.priority DESC, t.updated_at DESC
          LIMIT ${SEARCH_LIMIT}
        )
-       ORDER BY t.pinned DESC, t.priority DESC, t.updated_at DESC`,
+       SELECT t.id, t.title, t.body
+       FROM top_ids
+       JOIN topics t ON t.rowid = top_ids.rowid
+       ORDER BY top_ids.pinned DESC, top_ids.priority DESC, top_ids.updated_at DESC`,
       matchExpr,
       matchExpr,
     );
   }
   return ctx.queryAll<TopicLinkSourceRow>(
-    `SELECT t.id, t.title, t.body
-     FROM topics t
-     WHERE t.rowid IN (
-       SELECT t2.rowid
-       FROM topics t2
-       WHERE t2.rowid IN (
-         SELECT rowid FROM search_topics WHERE search_topics MATCH ? ORDER BY rowid DESC LIMIT ${FTS_CANDIDATE_LIMIT}
-       ) AND t2.is_folder = 0
-       ORDER BY t2.pinned DESC, t2.priority DESC, t2.updated_at DESC
+    `WITH top_ids AS (
+       SELECT t.rowid, t.pinned, t.priority, t.updated_at
+       FROM topics t
+       WHERE t.rowid IN (
+         SELECT rowid FROM search_topics WHERE search_topics MATCH ? LIMIT ${FTS_CANDIDATE_LIMIT}
+       ) AND t.is_folder = 0
+       ORDER BY t.pinned DESC, t.priority DESC, t.updated_at DESC
        LIMIT ${SEARCH_LIMIT}
      )
-     ORDER BY t.pinned DESC, t.priority DESC, t.updated_at DESC`,
+     SELECT t.id, t.title, t.body
+     FROM top_ids
+     JOIN topics t ON t.rowid = top_ids.rowid
+     ORDER BY top_ids.pinned DESC, top_ids.priority DESC, top_ids.updated_at DESC`,
     matchExpr,
   );
 }
@@ -236,7 +253,7 @@ function queryFtsNotes(
     `SELECT n.id, n.title, n.body
      FROM notes n
      WHERE n.rowid IN (
-       SELECT rowid FROM search_notes WHERE search_notes MATCH ? ORDER BY rowid DESC LIMIT ${FTS_CANDIDATE_LIMIT}
+       SELECT rowid FROM search_notes WHERE search_notes MATCH ? LIMIT ${FTS_CANDIDATE_LIMIT}
      )
      ORDER BY n.updated_at DESC
      LIMIT ${SEARCH_LIMIT}`,
@@ -263,7 +280,7 @@ function queryFtsCards(
     `SELECT c.id, c.topic_id, c.front, c.back
      FROM cards c
      WHERE c.rowid IN (
-       SELECT rowid FROM search_cards WHERE search_cards MATCH ? ORDER BY rowid DESC LIMIT ${FTS_CANDIDATE_LIMIT}
+       SELECT rowid FROM search_cards WHERE search_cards MATCH ? LIMIT ${FTS_CANDIDATE_LIMIT}
      )
      ORDER BY c.created_at DESC
      LIMIT ${SEARCH_LIMIT}`,

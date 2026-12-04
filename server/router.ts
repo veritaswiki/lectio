@@ -57,6 +57,7 @@ import {
   sendApiError,
   sendJson,
   sendNotModified,
+  sendPreEncodedJson,
 } from './http/httpUtils.ts';
 import { ROUTE_PATHS } from './http/routePaths.ts';
 import { handleSafetyAndFontRoutes } from './http/safetyAndFontRoutes.ts';
@@ -75,6 +76,7 @@ function parseStreamParams(url: URL) {
       ? url.searchParams.get('include_unseen') !== '0'
       : undefined,
     scopeTopicId: url.searchParams.get('topic_id'),
+    streamLimit: optionalQueryNumber(url, 'stream_limit', { min: 1, max: 50_000 }),
   };
 }
 
@@ -134,6 +136,13 @@ async function handleSystemAndAssetRoutes(
     const includeCards = url.searchParams.has('include_cards')
       ? url.searchParams.get('include_cards') !== '0'
       : true;
+    const includeExtracts = url.searchParams.has('include_extracts')
+      ? url.searchParams.get('include_extracts') !== '0'
+      : true;
+    const readingQueueLimit = optionalQueryNumber(url, 'reading_queue_limit', {
+      min: 1,
+      max: 50_000,
+    });
     const snapshotScope = [
       cacheScope,
       pathname,
@@ -144,10 +153,18 @@ async function handleSystemAndAssetRoutes(
       includeBodies ? 1 : 0,
       compactStream ? 1 : 0,
       includeCards ? 1 : 0,
+      includeExtracts ? 1 : 0,
+      base.streamLimit ?? '',
+      readingQueueLimit ?? '',
     ].join(':');
     const etag = buildWeakEtag(store.httpCacheTag(snapshotScope));
     if (matchesIfNoneMatch(req, etag)) {
       sendNotModified(res, etag);
+      return true;
+    }
+    const cachedBuf = store.getCachedHttpResponse(snapshotScope, etag);
+    if (cachedBuf) {
+      sendPreEncodedJson(res, 200, cachedBuf);
       return true;
     }
     const data = await store.getSnapshot({
@@ -155,14 +172,16 @@ async function handleSystemAndAssetRoutes(
       includeBodies,
       compactStream,
       includeCards,
+      includeExtracts,
+      readingQueueLimit,
     });
     const responseEtag = buildWeakEtag(store.httpCacheTag(snapshotScope));
-    sendJson(
-      res,
-      200,
-      { ok: true, data },
-      { ETag: responseEtag, 'Cache-Control': 'private, no-cache' },
-    );
+    const entry = {
+      etag: responseEtag,
+      raw: Buffer.from(JSON.stringify({ ok: true, data }), 'utf8'),
+    };
+    store.setCachedHttpResponse(snapshotScope, entry);
+    sendPreEncodedJson(res, 200, entry);
     return true;
   }
 
@@ -173,20 +192,51 @@ async function handleSystemAndAssetRoutes(
       sendNotModified(res, etag);
       return true;
     }
+    const cachedBuf = store.getCachedHttpResponse(cardsScope, etag);
+    if (cachedBuf) {
+      sendPreEncodedJson(res, 200, cachedBuf);
+      return true;
+    }
     const data = await store.listCardsWithLiveRecall();
     const responseEtag = buildWeakEtag(store.httpCacheTag(cardsScope));
-    sendJson(
-      res,
-      200,
-      { ok: true, data },
-      { ETag: responseEtag, 'Cache-Control': 'private, no-cache' },
-    );
+    const entry = {
+      etag: responseEtag,
+      raw: Buffer.from(JSON.stringify({ ok: true, data }), 'utf8'),
+    };
+    store.setCachedHttpResponse(cardsScope, entry);
+    sendPreEncodedJson(res, 200, entry);
     return true;
   }
 
   if (method === 'GET' && pathname === '/api/stream') {
-    const data = await store.getStreamPayload(parseStreamParams(url));
-    sendJson(res, 200, { ok: true, data });
+    const streamParams = parseStreamParams(url);
+    const streamScope = [
+      cacheScope,
+      pathname,
+      streamParams.horizonSec ?? 0,
+      streamParams.targetRetention ?? '',
+      streamParams.includeUnseen ?? '',
+      streamParams.scopeTopicId ?? '',
+      streamParams.streamLimit ?? '',
+    ].join(':');
+    const etag = buildWeakEtag(store.httpCacheTag(streamScope));
+    if (matchesIfNoneMatch(req, etag)) {
+      sendNotModified(res, etag);
+      return true;
+    }
+    const cachedBuf = store.getCachedHttpResponse(streamScope, etag);
+    if (cachedBuf) {
+      sendPreEncodedJson(res, 200, cachedBuf);
+      return true;
+    }
+    const data = await store.getStreamPayload(streamParams);
+    const responseEtag = buildWeakEtag(store.httpCacheTag(streamScope));
+    const entry = {
+      etag: responseEtag,
+      raw: Buffer.from(JSON.stringify({ ok: true, data }), 'utf8'),
+    };
+    store.setCachedHttpResponse(streamScope, entry);
+    sendPreEncodedJson(res, 200, entry);
     return true;
   }
 
@@ -197,12 +247,29 @@ async function handleSystemAndAssetRoutes(
     });
     const days = optionalQueryNumber(url, 'days', { min: 14, max: 365 });
     const forecastDays = optionalQueryNumber(url, 'forecast_days', { min: 7, max: 90 });
+    const analyticsScope = `${cacheScope}:${pathname}:${targetRetention ?? ''}:${days ?? ''}:${forecastDays ?? ''}`;
+    const etag = buildWeakEtag(store.httpCacheTag(analyticsScope));
+    if (matchesIfNoneMatch(req, etag)) {
+      sendNotModified(res, etag);
+      return true;
+    }
+    const cachedBuf = store.getCachedHttpResponse(analyticsScope, etag);
+    if (cachedBuf) {
+      sendPreEncodedJson(res, 200, cachedBuf);
+      return true;
+    }
     const data = await store.getMemoryAnalytics({
       targetRetention,
       days,
       forecastDays,
     });
-    sendJson(res, 200, { ok: true, data });
+    const responseEtag = buildWeakEtag(store.httpCacheTag(analyticsScope));
+    const entry = {
+      etag: responseEtag,
+      raw: Buffer.from(JSON.stringify({ ok: true, data }), 'utf8'),
+    };
+    store.setCachedHttpResponse(analyticsScope, entry);
+    sendPreEncodedJson(res, 200, entry);
     return true;
   }
 

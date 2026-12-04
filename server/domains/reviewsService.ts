@@ -19,6 +19,8 @@ import {
   effectiveRecall,
   getRollingMedianRtMs,
   listCardsWithLiveRecall,
+  patchCompactCardCacheAfterMutation,
+  patchJoinedCardCacheAfterMutation,
 } from './cardsService.ts';
 import {
   creationMsForCardRow,
@@ -27,6 +29,7 @@ import {
 } from './engineService.ts';
 import {
   buildStreamPayload,
+  buildWindowedFsrsStreamFast,
   CURVE_HORIZONS,
   getCardCurve,
   getStreamPayload,
@@ -49,6 +52,7 @@ export async function submitReview(
     duration_ms: number;
     target_retention?: number;
     include_unseen?: boolean;
+    stream_limit?: number;
   },
 ): Promise<ReviewSubmissionResult> {
   const rating = assertReviewRating(input.rating);
@@ -59,6 +63,15 @@ export async function submitReview(
   const durationMs = Math.min(120_000, Math.max(250, Math.round(input.duration_ms || 3500)));
   const targetRetention = input.target_retention ?? ctx.targetRetention;
   const effectiveMode = ctx.engine.getEffectiveMode();
+  const prevRevision = ctx.cacheRevision();
+  const prevJoinedRows =
+    ctx.joinedCardsCache && ctx.joinedCardsCache.revision === prevRevision
+      ? ctx.joinedCardsCache.rows
+      : null;
+  const prevCompactEntry =
+    ctx.compactCardsCache && ctx.compactCardsCache.revision === prevRevision
+      ? ctx.compactCardsCache
+      : null;
 
   const allBefore =
     effectiveMode === 'fsrs-6'
@@ -200,16 +213,29 @@ export async function submitReview(
     });
   });
 
-  ctx.bumpPredictionEpoch();
-  ctx.scheduleVaultSync();
+  ctx.scheduleVaultSyncForReview();
+  patchJoinedCardCacheAfterMutation(ctx, prevJoinedRows, String(row.id));
+  patchCompactCardCacheAfterMutation(ctx, prevCompactEntry, String(row.id));
 
   const streamT0 = performance.now();
-  const allAfter = await listCardsWithLiveRecall(ctx, now);
-  const reviewedAfter = allAfter.find((c) => c.id === String(row.id))!;
+  const useFastWindowedFsrs =
+    effectiveMode === 'fsrs-6' &&
+    input.stream_limit !== undefined &&
+    input.stream_limit > 0;
+
+  let reviewedAfter: Card;
+  let allAfter: Card[] | null = null;
+  if (useFastWindowedFsrs) {
+    const single = await listCardsWithLiveRecall(ctx, now, [String(row.id)]);
+    reviewedAfter = single[0]!;
+  } else {
+    allAfter = await listCardsWithLiveRecall(ctx, now);
+    reviewedAfter = allAfter.find((c) => c.id === String(row.id))!;
+  }
   reviewedAfter.rwkv_interval_days = rwkvIntervalDays;
 
   const ripples: RippleDelta[] = [];
-  if (effectiveMode !== 'fsrs-6') {
+  if (effectiveMode !== 'fsrs-6' && allAfter) {
     for (const afterCard of allAfter) {
       const beforeCard = beforeMap.get(afterCard.id);
       if (!beforeCard || beforeCard.rwkv_recall === null || afterCard.rwkv_recall === null) continue;
@@ -262,13 +288,30 @@ export async function submitReview(
   }
 
   const curve = await getCardCurve(ctx, String(row.id));
-  const stream = buildStreamPayload(
-    ctx,
-    allAfter,
-    now,
-    { targetRetention, includeUnseen: input.include_unseen ?? true },
-    streamT0,
-  );
+  const stream = useFastWindowedFsrs
+    ? (
+        await buildWindowedFsrsStreamFast(
+          ctx,
+          now,
+          {
+            targetRetention,
+            includeUnseen: input.include_unseen ?? true,
+            streamLimit: input.stream_limit!,
+          },
+          streamT0,
+        )
+      ).stream
+    : buildStreamPayload(
+        ctx,
+        allAfter!,
+        now,
+        {
+          targetRetention,
+          includeUnseen: input.include_unseen ?? true,
+          streamLimit: input.stream_limit,
+        },
+        streamT0,
+      );
 
   if (effectiveMode === 'fsrs-6') {
     const cnt = ctx.queryGet<CountRow>('SELECT COUNT(*) AS c FROM review_log');
@@ -289,6 +332,7 @@ export async function submitReview(
 
 export async function undoReview(
   ctx: StoreContext,
+  opts?: { streamLimit?: number },
 ): Promise<{ undone_card_id: string; remaining_undo_depth: number; stream: StreamQueuePayload }> {
   const lastLog = ctx.queryGet<ReviewLogRow>(
     'SELECT * FROM review_log ORDER BY id DESC LIMIT 1',
@@ -296,6 +340,15 @@ export async function undoReview(
   if (!lastLog) throw new ValidationError('当前没有可撤销的复习记录');
 
   const effectiveMode = ctx.engine.getEffectiveMode();
+  const prevRevision = ctx.cacheRevision();
+  const prevJoinedRows =
+    ctx.joinedCardsCache && ctx.joinedCardsCache.revision === prevRevision
+      ? ctx.joinedCardsCache.rows
+      : null;
+  const prevCompactEntry =
+    ctx.compactCardsCache && ctx.compactCardsCache.revision === prevRevision
+      ? ctx.compactCardsCache
+      : null;
   let remainingUndo = 0;
   let needsRebuild = false;
   if (effectiveMode !== 'fsrs-6') {
@@ -333,9 +386,10 @@ export async function undoReview(
     remainingUndo = 0;
   }
 
-  ctx.bumpPredictionEpoch();
-  ctx.scheduleVaultSync();
-  const stream = await getStreamPayload(ctx);
+  ctx.scheduleVaultSyncForReview();
+  patchJoinedCardCacheAfterMutation(ctx, prevJoinedRows, String(lastLog.card_id));
+  patchCompactCardCacheAfterMutation(ctx, prevCompactEntry, String(lastLog.card_id));
+  const stream = await getStreamPayload(ctx, { streamLimit: opts?.streamLimit });
 
   if (effectiveMode === 'fsrs-6') {
     const cnt = ctx.queryGet<CountRow>('SELECT COUNT(*) AS c FROM review_log');

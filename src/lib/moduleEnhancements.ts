@@ -320,6 +320,8 @@ export function sortNotes(notes: readonly AtomicNote[], mode: NoteSortMode): Ato
 // ---------------------------------------------------------------------------
 export type VocabSortMode = 'freq' | 'recent' | 'level_asc' | 'alpha';
 
+const EN_ALPHA_COLLATOR = new Intl.Collator('en', { sensitivity: 'base' });
+
 export function sortVocabWords(words: readonly VocabWord[], mode: VocabSortMode): VocabWord[] {
   const copy = [...words];
   if (mode === 'freq') {
@@ -329,7 +331,7 @@ export function sortVocabWords(words: readonly VocabWord[], mode: VocabSortMode)
     return copy.sort((a, b) => a.level - b.level || b.occurrence_count - a.occurrence_count);
   }
   if (mode === 'alpha') {
-    return copy.sort((a, b) => a.lemma.localeCompare(b.lemma, 'en', { sensitivity: 'base' }));
+    return copy.sort((a, b) => EN_ALPHA_COLLATOR.compare(a.lemma, b.lemma));
   }
   return copy.sort((a, b) => b.updated_at - a.updated_at);
 }

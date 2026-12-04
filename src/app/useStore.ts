@@ -3,6 +3,7 @@ import { READ_FONT_FAMILIES } from '../../shared/constants.ts';
 import type {
   Card,
   CustomFontItem,
+  Extract,
   ReadFontFamily,
   ThemeMode,
   VocabPayload,
@@ -48,6 +49,17 @@ export type {
 };
 
 const READ_FONT_FAMILY_SET: ReadonlySet<string> = new Set(READ_FONT_FAMILIES);
+const STREAM_WINDOW_LIMIT = 240;
+const READING_QUEUE_LIMIT = 200;
+
+function mergeExtractsForTopic(
+  existing: readonly Extract[],
+  topicId: string,
+  topicExtracts: readonly Extract[],
+): Extract[] {
+  const others = existing.filter((e) => e.topic_id !== topicId);
+  return others.length === 0 ? [...topicExtracts] : [...others, ...topicExtracts];
+}
 
 function isValidReadFont(value: unknown): value is ReadFontFamily {
   return typeof value === 'string' && READ_FONT_FAMILY_SET.has(value);
@@ -94,6 +106,8 @@ export function useStore(toast: ToastFn) {
   const fullStreamLoadedRef = useRef(false);
   const memoryHydratingRef = useRef(false);
   const globalVocabRequestedRef = useRef(false);
+  const extractsByTopicRef = useRef<Map<string, Extract[]>>(new Map());
+  const activeTopicIdRef = useRef<string | null>(null);
 
   const refreshCards = useCallback(async () => {
     setCardsLoading(true);
@@ -128,6 +142,29 @@ export function useStore(toast: ToastFn) {
   });
 
   const { mode, reviewScope, activeTopic, cacheTopicBody } = navPublic;
+  activeTopicIdRef.current = activeTopic?.id ?? null;
+
+  const hydrateTopicExtracts = useCallback(async (topicId: string, force = false) => {
+    if (!topicId) return;
+    if (!force && extractsByTopicRef.current.has(topicId)) {
+      const cached = extractsByTopicRef.current.get(topicId)!;
+      setSnapshot((prev) =>
+        prev
+          ? { ...prev, extracts: mergeExtractsForTopic(prev.extracts, topicId, cached) }
+          : prev,
+      );
+      return;
+    }
+    try {
+      const list = await api.listExtracts(topicId);
+      extractsByTopicRef.current.set(topicId, list);
+      setSnapshot((prev) =>
+        prev ? { ...prev, extracts: mergeExtractsForTopic(prev.extracts, topicId, list) } : prev,
+      );
+    } catch {
+      /* ignore non-critical per-topic extract fetch failure */
+    }
+  }, []);
 
   const refreshSnapshot = useCallback(
     async (opts?: {
@@ -143,7 +180,7 @@ export function useStore(toast: ToastFn) {
           : reviewScope?.id ?? null;
       const wantFull = Boolean(opts?.force_full) || mode === 'memory';
       const needFullCards =
-        opts?.include_cards !== undefined ? opts.include_cards : wantFull || cardsLoadedRef.current;
+        opts?.include_cards !== undefined ? opts.include_cards : cardsLoadedRef.current;
       const shouldFlagCardsLoading = needFullCards && !cardsLoadedRef.current;
       if (shouldFlagCardsLoading) setCardsLoading(true);
       try {
@@ -159,9 +196,24 @@ export function useStore(toast: ToastFn) {
           include_bodies: false,
           compact_stream: !wantFull,
           include_cards: needFullCards,
+          include_extracts: false,
+          stream_limit: wantFull ? STREAM_WINDOW_LIMIT : undefined,
+          reading_queue_limit: READING_QUEUE_LIMIT,
         });
         fullStreamLoadedRef.current = wantFull;
-        setSnapshot(data);
+        // Preserve active topic's cached extracts immediately, then refresh them in background
+        const currentTopicId = activeTopicIdRef.current ?? data.reading_queue[0]?.id ?? null;
+        const cachedForActive = currentTopicId
+          ? extractsByTopicRef.current.get(currentTopicId)
+          : undefined;
+        setSnapshot(
+          cachedForActive && currentTopicId
+            ? { ...data, extracts: mergeExtractsForTopic(data.extracts, currentTopicId, cachedForActive) }
+            : data,
+        );
+        if (currentTopicId) {
+          void hydrateTopicExtracts(currentTopicId, true);
+        }
         if (data.cards_loaded !== false) {
           setCards(data.cards);
           cardsLoadedRef.current = true;
@@ -181,20 +233,27 @@ export function useStore(toast: ToastFn) {
         setLoading(false);
       }
     },
-    [horizonSec, mode, retention, reviewScope?.id, reviewScope?.kind],
+    [horizonSec, hydrateTopicExtracts, mode, retention, reviewScope?.id, reviewScope?.kind],
   );
 
-  // Hydrate full stream & card list on demand in a single snapshot fetch when entering Memory mode
+  // Hydrate per-topic extracts on demand whenever the active document changes
+  useEffect(() => {
+    const id = activeTopic?.id;
+    if (!id || !snapshot) return;
+    void hydrateTopicExtracts(id);
+  }, [activeTopic?.id, hydrateTopicExtracts, Boolean(snapshot)]);
+
+  // Hydrate windowed review stream on demand when entering Memory mode (lazy-load full CardLibrary only when needed)
   useEffect(() => {
     if (mode !== 'memory' || !snapshot) return;
     if (memoryHydratingRef.current) return;
-    if (!cardsLoaded || !fullStreamLoadedRef.current) {
+    if (!fullStreamLoadedRef.current) {
       memoryHydratingRef.current = true;
-      void refreshSnapshot({ force_full: true, include_cards: true }).finally(() => {
+      void refreshSnapshot({ force_full: true, include_cards: false }).finally(() => {
         memoryHydratingRef.current = false;
       });
     }
-  }, [cardsLoaded, mode, refreshSnapshot, snapshot]);
+  }, [mode, refreshSnapshot, snapshot]);
 
   const refreshCustomFonts = useCallback(async () => {
     try {
@@ -254,6 +313,7 @@ export function useStore(toast: ToastFn) {
     cardsLoadedRef.current = false;
     fullStreamLoadedRef.current = false;
     globalVocabRequestedRef.current = false;
+    extractsByTopicRef.current.clear();
     setSnapshot(null);
     setCards([]);
     setCardsLoaded(false);
@@ -553,6 +613,7 @@ export function useStore(toast: ToastFn) {
           target_retention: retention,
           include_unseen: true,
           topic_id: streamScopeKey || null,
+          stream_limit: STREAM_WINDOW_LIMIT,
         })
         .then((nextStream) => {
           if (!alive) return;

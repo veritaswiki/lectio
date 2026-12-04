@@ -25,6 +25,7 @@ import { caretFromPoint, closestBlock, wordAtRange } from './caret.ts';
 import { parseBlock } from './markdown.ts';
 import { SlashMenu, type SlashCommandItem } from './SlashMenu.tsx';
 import { useBlockHistory } from './useBlockHistory.ts';
+import { useVirtualBlocks } from './useVirtualBlocks.ts';
 import { WikiSuggest, type WikiCandidate, type WikiOption } from './WikiSuggest.tsx';
 
 export interface BlockCanvasProps {
@@ -437,57 +438,104 @@ export function BlockCanvas({
   const hasWikiClick = Boolean(onWikiClick);
   const hasRevealMaskWord = Boolean(onRevealMaskWord);
 
+  const pinnedIndices = useMemo(
+    () => [editingIndex, speakingBlock, readerFocusBlock],
+    [editingIndex, readerFocusBlock, speakingBlock],
+  );
+  const virt = useVirtualBlocks({
+    entityId,
+    rawBlocks,
+    proseRef,
+    pinnedIndices,
+  });
+
+  const renderBlock = (i: number) => {
+    const raw = rawBlocks[i]!;
+    const uid = uidByOrd.get(i) ?? null;
+    const isEditing = editingIndex === i;
+    return (
+      <BlockRow
+        key={uid ? `blk-${uid}` : `blk-ord-${i}`}
+        index={i}
+        blockUid={uid}
+        raw={raw}
+        sectionNumber={sectionNumbers.get(i)}
+        isEditing={isEditing}
+        isCurrent={currentBlock === i && !isEditing}
+        isReadPoint={readPointOffset >= 0 && i === readPointOffset}
+        isReaderFocused={readerFocusBlock === i}
+        isSpeaking={speakingBlock === i}
+        extractHighlights={highlightsByBlock.get(i)}
+        bionicMode={bionicMode}
+        clozeMaskWords={clozeMaskWords}
+        revealedMaskWords={revealedMaskWords}
+        onRevealMaskWord={hasRevealMaskWord ? handleRevealMaskWord : undefined}
+        caretRef={caretRef}
+        caretEdgeRef={caretEdgeRef}
+        wikiCandidates={wikiCandidates}
+        slashIdx={isEditing ? slashIdx : 0}
+        wikiIdx={isEditing ? wikiIdx : 0}
+        onOverlayChange={handleOverlayChange}
+        onStepOverlay={handleStepOverlay}
+        onCommitRaw={handleCommitRaw}
+        onExitEdit={handleExitEdit}
+        onSplitAt={handleSplitAt}
+        onMergePrevious={handleMergePrevious}
+        onFocusBlock={handleFocusBlock}
+        onInsertBelow={handleInsertBelow}
+        onStartEdit={handleStartEditBlock}
+        onSetReadPoint={hasSetReadPoint ? handleSetReadPoint : undefined}
+        onSplitDocBlock={hasSplitDocBlock ? handleSplitDocBlock : undefined}
+        onMoveBlock={handleMoveBlock}
+        onUploadImage={handleUploadImage}
+        onWikiClick={hasWikiClick ? handleWikiClick : undefined}
+        onSlashPickRef={slashPickRef}
+        onWikiPickRef={wikiPickRef}
+      />
+    );
+  };
+
+  const renderedIndices: number[] = [];
+  if (virt.virtualized) {
+    for (let i = virt.startIndex; i <= virt.endIndex; i += 1) {
+      renderedIndices.push(i);
+    }
+  } else {
+    for (let i = 0; i < rawBlocks.length; i += 1) {
+      renderedIndices.push(i);
+    }
+  }
+
   return (
     <div
-      className={isLongDoc ? 'prose is-long-doc' : 'prose'}
+      className={
+        virt.virtualized
+          ? 'prose is-virtualized'
+          : isLongDoc
+            ? 'prose is-long-doc'
+            : 'prose'
+      }
       ref={proseRef}
       onMouseUp={handleMouseUp}
       onDoubleClick={handleDoubleClick}
     >
-      {rawBlocks.map((raw, i) => {
-        const uid = uidByOrd.get(i) ?? null;
-        const isEditing = editingIndex === i;
-        return (
-          <BlockRow
-            key={uid ? `blk-${uid}` : `blk-ord-${i}`}
-            index={i}
-            blockUid={uid}
-            raw={raw}
-            sectionNumber={sectionNumbers.get(i)}
-            isEditing={isEditing}
-            isCurrent={currentBlock === i && !isEditing}
-            isReadPoint={readPointOffset >= 0 && i === readPointOffset}
-            isReaderFocused={readerFocusBlock === i}
-            isSpeaking={speakingBlock === i}
-            extractHighlights={highlightsByBlock.get(i)}
-            bionicMode={bionicMode}
-            clozeMaskWords={clozeMaskWords}
-            revealedMaskWords={revealedMaskWords}
-            onRevealMaskWord={hasRevealMaskWord ? handleRevealMaskWord : undefined}
-            caretRef={caretRef}
-            caretEdgeRef={caretEdgeRef}
-            wikiCandidates={wikiCandidates}
-            slashIdx={isEditing ? slashIdx : 0}
-            wikiIdx={isEditing ? wikiIdx : 0}
-            onOverlayChange={handleOverlayChange}
-            onStepOverlay={handleStepOverlay}
-            onCommitRaw={handleCommitRaw}
-            onExitEdit={handleExitEdit}
-            onSplitAt={handleSplitAt}
-            onMergePrevious={handleMergePrevious}
-            onFocusBlock={handleFocusBlock}
-            onInsertBelow={handleInsertBelow}
-            onStartEdit={handleStartEditBlock}
-            onSetReadPoint={hasSetReadPoint ? handleSetReadPoint : undefined}
-            onSplitDocBlock={hasSplitDocBlock ? handleSplitDocBlock : undefined}
-            onMoveBlock={handleMoveBlock}
-            onUploadImage={handleUploadImage}
-            onWikiClick={hasWikiClick ? handleWikiClick : undefined}
-            onSlashPickRef={slashPickRef}
-            onWikiPickRef={wikiPickRef}
-          />
-        );
-      })}
+      {virt.virtualized && virt.extraBefore.map((idx) => renderBlock(idx))}
+      {virt.virtualized && virt.topSpacerPx > 0 && (
+        <div
+          className="blk-virt-spacer"
+          style={{ height: `${Math.round(virt.topSpacerPx)}px` }}
+          aria-hidden="true"
+        />
+      )}
+      {renderedIndices.map((idx) => renderBlock(idx))}
+      {virt.virtualized && virt.bottomSpacerPx > 0 && (
+        <div
+          className="blk-virt-spacer"
+          style={{ height: `${Math.round(virt.bottomSpacerPx)}px` }}
+          aria-hidden="true"
+        />
+      )}
+      {virt.virtualized && virt.extraAfter.map((idx) => renderBlock(idx))}
 
       <SlashMenu
         open={Boolean(overlay.slash)}

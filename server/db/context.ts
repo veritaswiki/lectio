@@ -1,39 +1,76 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import type { FSRS } from 'ts-fsrs';
 import {
-  clampRetention,
   SCHEDULER_MODES,
   TARGET_RETENTION_DEFAULT,
 } from '../../shared/constants.ts';
 import type {
-  AtomicNote,
-  ExternalFolder,
-  Extract,
-  MemoryAnalyticsPayload,
   ReadFontFamily,
   SchedulerMode,
-  Topic,
+  VocabPayload,
   WorkspaceSettings,
-  WorkspaceSnapshot,
 } from '../../shared/types.ts';
 import { getDefaultDataDir, getPredictionCacheTtlMs } from '../config.ts';
 import { logWarn } from '../logger.ts';
 import type { MirrorFileState } from '../mirror.ts';
 import { EngineManager } from '../scheduler/engineManager.ts';
 import type { RwkvSidecarAdapter } from '../scheduler/rwkvAdapter.ts';
+import {
+  clampDailyReadingBudget,
+  clampReadFontSize,
+  clampReadLeading,
+  clampTargetRetention,
+  clampUiFontScale,
+  normalizeReadFontFamily,
+  writeFileAtomic,
+  type AnalyticsCacheEntry,
+  type CompactCardMeta,
+  type CompactCardsCacheEntry,
+  type ExtractsListCacheEntry,
+  type HttpResponseCacheEntry,
+  type JoinedCardsCacheEntry,
+  type PredictionCache,
+  type SnapshotCacheEntry,
+  type SqlParam,
+  type StaticListsCache,
+  type TelemetryCacheEntry,
+  type TopicsListCacheEntry,
+  type VocabGlobalCacheEntry,
+  type VocabTopicCacheEntry,
+} from './contextHelpers.ts';
 import { runMigrations } from './migrations.ts';
 import {
-  normalizeReadFontFamily,
   type CountRow,
   type DataRevisionRow,
   type SeqRow,
   type SettingRow,
 } from './rows.ts';
 
-export type SqlParam = null | number | bigint | string | Uint8Array;
+export {
+  clampDailyReadingBudget,
+  clampReadFontSize,
+  clampReadLeading,
+  clampTargetRetention,
+  clampUiFontScale,
+  normalizeReadFontFamily,
+  writeFileAtomic,
+  type AnalyticsCacheEntry,
+  type CompactCardMeta,
+  type CompactCardsCacheEntry,
+  type ExtractsListCacheEntry,
+  type HttpResponseCacheEntry,
+  type JoinedCardsCacheEntry,
+  type PredictionCache,
+  type SnapshotCacheEntry,
+  type SqlParam,
+  type StaticListsCache,
+  type TelemetryCacheEntry,
+  type TopicsListCacheEntry,
+  type VocabGlobalCacheEntry,
+  type VocabTopicCacheEntry,
+};
 
 /** 静态列表缓存的兜底有效期：文件系统侧的改动（外部目录扫描结果）指纹看不见 */
 export const STATIC_CACHE_TTL_MS = 2000;
@@ -53,51 +90,6 @@ interface ExtendedDataRevisionRow extends DataRevisionRow {
   topic_count: number;
   extract_count: number;
   note_count: number;
-}
-
-/**
- * 原子落盘写入：先写入同目录唯一临时文件并 fsync，再通过 renameSync 原子替换目标文件；
- * 任一步骤异常均会关闭句柄并清理临时文件，避免进程崩溃留下半写损坏文件。
- */
-export function writeFileAtomic(
-  filePath: string,
-  data: string | Uint8Array,
-  options?: { mode?: number },
-): void {
-  const dir = path.dirname(filePath);
-  fs.mkdirSync(dir, { recursive: true });
-  const tmpPath = `${filePath}.tmp.${process.pid}.${crypto.randomBytes(6).toString('hex')}`;
-  let fd: number | null = null;
-  try {
-    fd = fs.openSync(tmpPath, 'wx', options?.mode ?? 0o666);
-    if (typeof data === 'string') {
-      fs.writeFileSync(fd, data, 'utf8');
-    } else {
-      fs.writeFileSync(fd, data);
-    }
-    try {
-      fs.fsyncSync(fd);
-    } catch {
-      // 忽略部分文件系统不支持 fsync 的场景
-    }
-    fs.closeSync(fd);
-    fd = null;
-    fs.renameSync(tmpPath, filePath);
-  } catch (err) {
-    if (fd !== null) {
-      try {
-        fs.closeSync(fd);
-      } catch {
-        // ignore close error during cleanup
-      }
-    }
-    try {
-      fs.unlinkSync(tmpPath);
-    } catch {
-      // ignore unlink error during cleanup
-    }
-    throw err;
-  }
 }
 
 /**
@@ -135,65 +127,8 @@ export function getCachedStatement(
   return prepared;
 }
 
-export interface StaticListsCache {
-  revision: string;
-  at: number;
-  topics: Topic[];
-  notes: AtomicNote[];
-  extracts: Extract[];
-  externalFolders: ExternalFolder[];
-}
-
-export interface PredictionCache {
-  epoch: number;
-  mode: SchedulerMode;
-  timestampMs: number;
-  predictions: Record<string, number>;
-}
-
-export interface AnalyticsCacheEntry {
-  key: string;
-  at: number;
-  payload: MemoryAnalyticsPayload;
-}
-
-export interface TopicsListCacheEntry {
-  revision: string;
-  topics: Topic[];
-}
-
-export interface ExtractsListCacheEntry {
-  revision: string;
-  extracts: Extract[];
-}
-
-export interface SnapshotCacheEntry {
-  key: string;
-  at: number;
-  snapshot: WorkspaceSnapshot;
-}
-
-export function clampTargetRetention(value: number): number {
-  return clampRetention(value);
-}
-
-export function clampDailyReadingBudget(value: number): number {
-  return Number.isFinite(value) && value >= 1 ? Math.max(1, Math.round(value)) : 8;
-}
-
-export function clampReadFontSize(value: number): number {
-  return Number.isFinite(value) ? Math.min(26, Math.max(14, value)) : 18;
-}
-
-export function clampReadLeading(value: number): number {
-  return Number.isFinite(value) ? Math.min(2.2, Math.max(1.4, value)) : 1.72;
-}
-
-export function clampUiFontScale(value: number): number {
-  return Number.isFinite(value) ? Math.min(1.4, Math.max(0.85, value)) : 1;
-}
-
-export { normalizeReadFontFamily };
+const HTTP_RESPONSE_CACHE_MAX = 16;
+const VOCAB_TOPIC_CACHE_MAX = 16;
 
 /**
  * 数据库连接、预编译语句池、可重入事务、引擎管理器、全局配置与内存缓存上下文。
@@ -216,6 +151,12 @@ export class StoreContext {
   summaryTopicsCache: TopicsListCacheEntry | null = null;
   extractsCache: ExtractsListCacheEntry | null = null;
   snapshotCache: SnapshotCacheEntry | null = null;
+  joinedCardsCache: JoinedCardsCacheEntry | null = null;
+  compactCardsCache: CompactCardsCacheEntry | null = null;
+  telemetryCache: TelemetryCacheEntry | null = null;
+  vocabGlobalCache: VocabGlobalCacheEntry | null = null;
+  readonly vocabTopicCache = new Map<string, VocabTopicCacheEntry>();
+  readonly httpResponseCache = new Map<string, HttpResponseCacheEntry>();
   mutationVersion = 0;
   predictionEpoch = 0;
   predictionCache: PredictionCache | null = null;
@@ -555,8 +496,55 @@ export class StoreContext {
     this.summaryTopicsCache = null;
     this.extractsCache = null;
     this.snapshotCache = null;
+    this.joinedCardsCache = null;
+    this.compactCardsCache = null;
+    this.telemetryCache = null;
+    this.vocabGlobalCache = null;
+    this.vocabTopicCache.clear();
     this.analyticsCache = null;
+    this.httpResponseCache.clear();
     this.settingsCache.clear();
+  }
+
+  getCachedVocabTopic(topicId: string, revision: string): VocabPayload | null {
+    const hit = this.vocabTopicCache.get(topicId);
+    if (!hit || hit.revision !== revision) return null;
+    this.vocabTopicCache.delete(topicId);
+    this.vocabTopicCache.set(topicId, hit);
+    return hit.payload;
+  }
+
+  setCachedVocabTopic(topicId: string, revision: string, payload: VocabPayload): void {
+    if (this.vocabTopicCache.has(topicId)) {
+      this.vocabTopicCache.delete(topicId);
+    } else if (this.vocabTopicCache.size >= VOCAB_TOPIC_CACHE_MAX) {
+      const oldest = this.vocabTopicCache.keys().next().value;
+      if (oldest !== undefined) this.vocabTopicCache.delete(oldest);
+    }
+    this.vocabTopicCache.set(topicId, { revision, payload });
+  }
+
+  /**
+   * Granular invalidation for review/undo mutations: bumps prediction/mutation versions
+   * and clears card/snapshot/analytics/HTTP caches WITHOUT wiping immutable topic, extract,
+   * note, or vocab caches (so reviewing a card never forces reloading 10k topics or 20k vocab).
+   */
+  invalidateReviewCaches(): void {
+    this.predictionEpoch += 1;
+    this.mutationVersion += 1;
+    this.predictionCache = null;
+    this.snapshotCache = null;
+    this.joinedCardsCache = null;
+    this.compactCardsCache = null;
+    this.telemetryCache = null;
+    this.analyticsCache = null;
+    this.httpResponseCache.clear();
+  }
+
+  scheduleVaultSyncForReview(delayMs = VAULT_SYNC_DEBOUNCE_MS): void {
+    if (this.closed) return;
+    this.invalidateReviewCaches();
+    this.armVaultSyncTimer(delayMs);
   }
 
   bumpPredictionEpoch(): void {
@@ -564,7 +552,27 @@ export class StoreContext {
     this.mutationVersion += 1;
     this.predictionCache = null;
     this.snapshotCache = null;
+    this.telemetryCache = null;
     this.analyticsCache = null;
+    this.httpResponseCache.clear();
+  }
+
+  getCachedHttpResponse(key: string, etag: string): HttpResponseCacheEntry | null {
+    const hit = this.httpResponseCache.get(key);
+    if (!hit || hit.etag !== etag) return null;
+    this.httpResponseCache.delete(key);
+    this.httpResponseCache.set(key, hit);
+    return hit;
+  }
+
+  setCachedHttpResponse(key: string, entry: HttpResponseCacheEntry): void {
+    if (this.httpResponseCache.has(key)) {
+      this.httpResponseCache.delete(key);
+    } else if (this.httpResponseCache.size >= HTTP_RESPONSE_CACHE_MAX) {
+      const oldest = this.httpResponseCache.keys().next().value;
+      if (oldest !== undefined) this.httpResponseCache.delete(oldest);
+    }
+    this.httpResponseCache.set(key, entry);
   }
 
   hasFts(): boolean {
@@ -611,13 +619,22 @@ export class StoreContext {
   }
 
   /**
-   * 合并高频写操作后的异步 Vault / Mirror 落盘（约 150ms 防抖窗口）。
-   * 未挂 `onVaultSync` 时回退到 `onMirrorRefresh`。
+   * 合并高频写操作后的异步 Vault / Mirror 落盘。
+   * 对 <= 500 篇常规知识库自动防抖落盘；对超大知识库（> 500 篇）标记 dirty，
+   * 避免单次评分/编辑阻塞主事件循环重写数万 Markdown 文件（仍支持手动 syncVaultNow / syncMirrorNow 全量落盘）。
    */
   scheduleVaultSync(delayMs = VAULT_SYNC_DEBOUNCE_MS): void {
     if (this.closed) return;
     this.invalidateCache();
+    this.armVaultSyncTimer(delayMs);
+  }
+
+  private armVaultSyncTimer(delayMs: number): void {
     this.vaultSyncDirty = true;
+    const topicCountRow = this.queryGet<CountRow>('SELECT COUNT(*) AS c FROM topics');
+    if (Number(topicCountRow?.c ?? 0) > 500) {
+      return;
+    }
     if (this.vaultSyncTimer) {
       clearTimeout(this.vaultSyncTimer);
     }
@@ -626,6 +643,15 @@ export class StoreContext {
       this.flushVaultSync();
     }, Math.max(0, delayMs));
     this.vaultSyncTimer.unref();
+  }
+
+  /** 取消挂起的异步 Vault 落盘（用于大库优雅关机，不阻塞退出）。 */
+  cancelPendingVaultSync(): void {
+    if (this.vaultSyncTimer) {
+      clearTimeout(this.vaultSyncTimer);
+      this.vaultSyncTimer = null;
+    }
+    this.vaultSyncDirty = false;
   }
 
   /** 立即执行挂起的 Vault / Mirror 同步（若无待同步任务则安全空操作）。 */

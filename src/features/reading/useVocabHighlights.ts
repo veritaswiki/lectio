@@ -139,7 +139,7 @@ function buildTermRegex(list: string[]): RegExp | null {
   }
   const parts: string[] = [];
   if (euro.length > 0) {
-    parts.push(`(?<![\\p{L}\\p{N}])(?:${euro.join('|')})(?![\\p{L}\\p{N}])`);
+    parts.push(`(?<![\\p{L}\\p{N}\\-])(?:${euro.join('|')})(?![\\p{L}\\p{N}\\-])`);
   }
   if (cjk.length > 0) {
     parts.push(`(?:${cjk.join('|')})`);
@@ -361,9 +361,17 @@ export function useVocabHighlights({
         const { text, segments } = collectContainerTextMap(container);
         if (!text.trim() || segments.length === 0) return;
         const cjkContainer = isPredominantlyCjk(text);
+        // Editorial typography hygiene: never draw vocabulary underlines over display headings,
+        // code blocks, or display equations; keep blockquotes free of noisy unseen-word underlines.
+        const isHeadingOrCode = Boolean(
+          container.querySelector('h1, h2, h3, h4, pre, .katex-display'),
+        );
+        const suppressUnseen = isHeadingOrCode || Boolean(container.querySelector('blockquote'));
         for (const bucket of buckets) {
           if (!bucket.re || bucket.ranges.length >= 1500) continue;
           const isUnseenBucket = bucket.key === HIGHLIGHT_NEW;
+          if (isHeadingOrCode && bucket.key !== HIGHLIGHT_ACTIVE) continue;
+          if (isUnseenBucket && suppressUnseen) continue;
           bucket.re.lastIndex = 0;
           let m: RegExpExecArray | null;
           while ((m = bucket.re.exec(text)) !== null && bucket.ranges.length < 1500) {
@@ -409,12 +417,20 @@ export function useVocabHighlights({
 
     let rafId = 0;
     let scrollThrottleTimer = 0;
+    let mutationDebounceTimer = 0;
     const schedulePaint = () => {
       if (rafId) return;
       rafId = window.requestAnimationFrame(() => {
         rafId = 0;
         paint();
       });
+    };
+    const scheduleDeferredPaint = () => {
+      if (mutationDebounceTimer) window.clearTimeout(mutationDebounceTimer);
+      mutationDebounceTimer = window.setTimeout(() => {
+        mutationDebounceTimer = 0;
+        schedulePaint();
+      }, 120);
     };
 
     const intersectionObserver =
@@ -510,7 +526,14 @@ export function useVocabHighlights({
               }
             }
             if (needsResync) syncObservedBlocks();
-            if (needsPaint) schedulePaint();
+            if (needsPaint) {
+              // Debounce virtualized childList window swaps so continuous 120fps scrolling never blocks on RegExp/Range work
+              if (needsResync && prose.classList.contains('is-virtualized')) {
+                scheduleDeferredPaint();
+              } else {
+                schedulePaint();
+              }
+            }
           })
         : null;
     observer?.observe(prose, {
@@ -527,6 +550,7 @@ export function useVocabHighlights({
       intersectionObserver?.disconnect();
       scrollTarget.removeEventListener('scroll', onPassiveScroll);
       if (scrollThrottleTimer) window.clearTimeout(scrollThrottleTimer);
+      if (mutationDebounceTimer) window.clearTimeout(mutationDebounceTimer);
       if (rafId) window.cancelAnimationFrame(rafId);
       clearAll();
     };

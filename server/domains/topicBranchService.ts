@@ -14,14 +14,21 @@ import type { StoreContext } from '../db/context.ts';
 import {
   mapTopicRow,
   type TopicMercyRow,
+  type TopicRow,
   type TopicWithCountsRow,
 } from '../db/rows.ts';
+import { deleteWikiLinksForSource } from '../db/wikiLinks.ts';
 import { NotFoundError, ValidationError } from '../errors.ts';
 import {
   captureRowsByColumn,
   captureSingleTableSnapshot,
+  captureWikiLinks,
+  recordRevision,
   recordUndoAction,
+  type TableSnapshot,
 } from './safetyService.ts';
+import { syncBlocks } from './topicsBlocks.ts';
+import { getReadingQueue, getTopic } from './topicsQueryService.ts';
 
 function readBranchHeaderTopics(ctx: StoreContext, rootId: string): Topic[] {
   const rows = ctx.queryAll<TopicWithCountsRow>(
@@ -368,4 +375,139 @@ export function runReadingMercy(ctx: StoreContext): { postponed_count: number } 
 
   ctx.scheduleVaultSync();
   return { postponed_count: overflow.length };
+}
+
+/**
+ * SuperMemo 官方 `Done!` (`Ctrl+Shift+Enter`)：
+ * 精读与摘录提取完毕后，将主题移出复习队列并清空已消化正文（避免死文本污染全文搜索），
+ * 同时完整保留下级所有子主题、摘录与挖空/问答卡片。
+ */
+export function completeTopicDone(
+  ctx: StoreContext,
+  id: string,
+): { topic: Topic; preserved_children: number; preserved_cards: number } {
+  const existing = ctx.queryGet<TopicRow>('SELECT * FROM topics WHERE id = ?', id);
+  if (!existing) throw new NotFoundError(`Topic not found: ${id}`);
+  const now = Date.now();
+  const childCountRow = ctx.queryGet<{ c: number }>('SELECT COUNT(*) AS c FROM topics WHERE parent_id = ?', id);
+  const cardCountRow = ctx.queryGet<{ c: number }>('SELECT COUNT(*) AS c FROM cards WHERE topic_id = ?', id);
+
+  ctx.inTransaction(() => {
+    const beforeSnap: TableSnapshot = {
+      tables: {
+        topics: captureRowsByColumn(ctx, 'topics', 'id', [id]),
+        topic_blocks: captureRowsByColumn(ctx, 'topic_blocks', 'topic_id', [id]),
+        wiki_links: captureWikiLinks(ctx, 'topic', [id]),
+      },
+    };
+
+    ctx.execRun(
+      `UPDATE topics SET status = 'done', body = '', read_offset = 0, read_point_text = NULL, updated_at = ?, last_edited_at = ? WHERE id = ?`,
+      now,
+      now,
+      id,
+    );
+    syncBlocks(ctx, id, '');
+    deleteWikiLinksForSource(ctx, 'topic', id);
+    ctx.logEvent('topic_done', id, 0);
+
+    recordRevision(ctx, {
+      entity_type: 'topic',
+      entity_id: id,
+      title_before: String(existing.title),
+      title_after: String(existing.title),
+      body_before: String(existing.body),
+      body_after: '',
+      extra_before: {
+        status: existing.status,
+        reference: existing.reference ?? '',
+        read_offset: Number(existing.read_offset ?? 0),
+        read_point_text: existing.read_point_text ?? null,
+      },
+      extra_after: {
+        status: 'done',
+        reference: existing.reference ?? '',
+        read_offset: 0,
+        read_point_text: null,
+      },
+      reason: 'done',
+      created_at: now,
+    });
+
+    const afterSnap: TableSnapshot = {
+      tables: {
+        topics: captureRowsByColumn(ctx, 'topics', 'id', [id]),
+        topic_blocks: captureRowsByColumn(ctx, 'topic_blocks', 'topic_id', [id]),
+        wiki_links: captureWikiLinks(ctx, 'topic', [id]),
+      },
+    };
+
+    recordUndoAction(ctx, {
+      action_type: 'topic_done',
+      label: `完成归档「${existing.title}」`,
+      entity_type: 'topic',
+      entity_id: id,
+      before: beforeSnap,
+      after: afterSnap,
+    });
+  });
+
+  ctx.scheduleVaultSync();
+  return {
+    topic: getTopic(ctx, id)!,
+    preserved_children: Number(childCountRow?.c ?? 0),
+    preserved_cards: Number(cardCountRow?.c ?? 0),
+  };
+}
+
+export function advanceTopic(
+  ctx: StoreContext,
+  id: string,
+  input: { dwell_ms: number; read_offset: number; read_point_text?: string | null },
+): { topic: Topic; next_topic_id: string | null } {
+  const existing = ctx.queryGet<TopicRow>('SELECT * FROM topics WHERE id = ?', id);
+  if (!existing) throw new NotFoundError(`Topic not found: ${id}`);
+  const now = Date.now();
+  const dwell = Math.max(0, Math.round(input.dwell_ms || 0));
+  const nextInterval = Math.min(
+    365,
+    Math.max(1, Number((Number(existing.interval_days) * Number(existing.a_factor)).toFixed(2))),
+  );
+  const nextDue = Math.round(now + nextInterval * DAY_MS);
+
+  ctx.inTransaction(() => {
+    const beforeSnap = captureSingleTableSnapshot(ctx, 'topics', [id]);
+    ctx.execRun(
+      `UPDATE topics SET
+        interval_days = ?, due_at = ?, read_at = ?, read_offset = ?,
+        read_point_text = COALESCE(?, read_point_text),
+        review_count = review_count + 1, dwell_ms = dwell_ms + ?, updated_at = ?
+       WHERE id = ?`,
+      nextInterval,
+      nextDue,
+      now,
+      Math.max(0, input.read_offset),
+      input.read_point_text ?? null,
+      dwell,
+      now,
+      id,
+    );
+    if (dwell > 0) ctx.logEvent('dwell', id, dwell);
+    ctx.logEvent('topic_advance', id, dwell);
+    const afterSnap = captureSingleTableSnapshot(ctx, 'topics', [id]);
+    recordUndoAction(ctx, {
+      action_type: 'topic_advance',
+      label: `推后阅读「${existing.title}」`,
+      entity_type: 'topic',
+      entity_id: id,
+      before: beforeSnap,
+      after: afterSnap,
+    });
+  });
+
+  const queue = getReadingQueue(ctx);
+  const nextCandidate =
+    queue.find((t) => t.id !== id && t.due_at <= now) ?? queue.find((t) => t.id !== id) ?? null;
+  ctx.scheduleVaultSync();
+  return { topic: getTopic(ctx, id)!, next_topic_id: nextCandidate?.id ?? null };
 }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildProgressiveHint, evaluateSessionFlow } from '../../../shared/cognitiveScheduler.ts';
 import {
   activeHistoryCard, buildUnifiedOutstandingQueue, computeDualTrackProgress,
-  createReviewHistoryStack, extractCardSpeechText, orderReviewQueue, pushReviewHistory,
+  createReviewHistoryStack, orderReviewQueue, pushReviewHistory,
   type MiniGradeMode, type QueueFormationStrategy, type ReviewHistoryStack, type UnifiedStreamMode,
 } from '../../../shared/miniSystem.ts';
 import { plainText } from '../../../shared/parser.ts';
@@ -11,15 +11,12 @@ import {
   recordSessionReviewForFinalDrill, type FinalDrillEntry,
 } from '../../../shared/supermemo18.ts';
 import type {
-  Card, CardRatingPreview, CurveComparison, ReviewRating,
-  ReviewSubmissionResult, StreamQueuePayload, Topic,
+  Card, ReviewRating, ReviewSubmissionResult, StreamQueuePayload, Topic,
 } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
-import type { MoveElementTarget } from '../../app/MoveElementDialog.tsx';
 import { useReviewPrefs } from '../../app/useReviewPrefs.ts';
 import { diffRecallAnswer } from '../../lib/moduleEnhancements.ts';
 import { enqueueOfflineReview } from '../../lib/offlineReviewQueue.ts';
-import { isSpeechSupported, speakText, stopSpeech } from '../../lib/speech.ts';
 import { errorMessage } from '../../ui/Formatters.ts';
 import {
   buildInsightCards, buildResetCardSnapshot, buildSessionTelemetry, buildTopicLookups,
@@ -28,6 +25,7 @@ import {
   moveSkippedCardsToBack, moveSkippedTopicsToBack, RATING_LABELS,
   type DrillMode, type ReviewStageProps,
 } from './reviewUtils.ts';
+import { useReviewAuxEffects, useReviewTopicActions } from './useReviewAuxEffects.ts';
 
 function filterStreamPendingIds(
   source: StreamQueuePayload,
@@ -63,8 +61,6 @@ export function useReviewSession({
   const [submitting, setSubmitting] = useState(false);
   const [snoozing, setSnoozing] = useState(false);
   const [lastOutcome, setLastOutcome] = useState<ReviewSubmissionResult | null>(null);
-  const [activeCurve, setActiveCurve] = useState<CurveComparison | null>(null);
-  const [ratingPreview, setRatingPreview] = useState<CardRatingPreview | null>(null);
   const [localUndoDepth, setLocalUndoDepth] = useState(undoDepth);
   const [sessionReviewed, setSessionReviewed] = useState(0);
   const [sessionPassed, setSessionPassed] = useState(0);
@@ -87,15 +83,8 @@ export function useReviewSession({
     createReviewHistoryStack(),
   );
   const [formationStrategy, setFormationStrategy] = useState<QueueFormationStrategy>('default');
-  const [autoSpeak, setAutoSpeak] = useState(false);
-  const [isSpeaking, setIsSpeaking] = useState(false);
-  const [timerMinutes, setTimerMinutes] = useState<number>(25);
-  const [timerRemainingSec, setTimerRemainingSec] = useState<number | null>(null);
-  const [timerDone, setTimerDone] = useState(false);
   const [pressedRating, setPressedRating] = useState<ReviewRating | null>(null);
   const [skippedTopicIds, setSkippedTopicIds] = useState<string[]>([]);
-  const [topicBodyCache, setTopicBodyCache] = useState<Record<string, string>>({});
-  const [topicActionBusy, setTopicActionBusy] = useState(false);
   const [hintLevel, setHintLevel] = useState<0 | 1 | 2>(0);
   const [recentReviews, setRecentReviews] = useState<Array<{ rating: number; durationMs: number }>>([]);
   const [flowNudgeDismissed, setFlowNudgeDismissed] = useState(false);
@@ -134,6 +123,7 @@ export function useReviewSession({
         target_retention: retention,
         include_unseen: true,
         topic_id: topicId,
+        stream_limit: 240,
       }),
     [horizonSec, retention],
   );
@@ -244,23 +234,28 @@ export function useReviewSession({
         : (baseQueue[0] ?? null));
   const viewingHistory = historyCard !== null;
 
-  useEffect(() => {
-    if (!activeTopicItem) return;
-    if (activeTopicItem.body_loaded !== false && activeTopicItem.body) return;
-    if (topicBodyCache[activeTopicItem.id] !== undefined) return;
-    let alive = true;
-    api
-      .getTopic(activeTopicItem.id)
-      .then((full) => {
-        if (alive) setTopicBodyCache((prev) => ({ ...prev, [activeTopicItem.id]: full.body }));
-      })
-      .catch(() => {
-        /* ignore lazy preview fetch failure */
-      });
-    return () => {
-      alive = false;
-    };
-  }, [activeTopicItem, topicBodyCache]);
+  const {
+    activeCurve,
+    ratingPreview,
+    autoSpeak,
+    setAutoSpeak,
+    isSpeaking,
+    speakCurrentCard,
+    stopCardSpeech,
+    timerMinutes,
+    timerRemainingSec,
+    timerDone,
+    startFocusTimer,
+    stopFocusTimer,
+    topicBodyCache,
+  } = useReviewAuxEffects({
+    activeCard,
+    activeTopicItem,
+    revealed,
+    lastOutcome,
+    retention,
+    toast,
+  });
 
   useEffect(() => {
     const id = activeCard?.id ?? null;
@@ -292,44 +287,6 @@ export function useReviewSession({
 
   const sessionFlow = useMemo(() => evaluateSessionFlow(recentReviews), [recentReviews]);
 
-  // Focus timer countdown
-  useEffect(() => {
-    if (timerRemainingSec === null) return;
-    if (timerRemainingSec <= 0) {
-      setTimerRemainingSec(null);
-      setTimerDone(true);
-      toast(`本轮 ${timerMinutes} 分钟专注计时完成，辛苦了！`);
-      return;
-    }
-    const id = window.setTimeout(() => {
-      setTimerRemainingSec((s) => (s === null ? null : Math.max(0, s - 1)));
-    }, 1000);
-    return () => window.clearTimeout(id);
-  }, [timerMinutes, timerRemainingSec, toast]);
-
-  const startFocusTimer = useCallback(
-    (minutes: number) => {
-      setTimerDone(false);
-      if (timerRemainingSec !== null && timerMinutes === minutes) {
-        setTimerRemainingSec(null);
-        toast('已停止专注计时');
-        return;
-      }
-      setTimerMinutes(minutes);
-      setTimerRemainingSec(minutes * 60);
-      toast(`已开启 ${minutes} 分钟专注倒计时`);
-    },
-    [timerMinutes, timerRemainingSec, toast],
-  );
-
-  const stopFocusTimer = useCallback(() => {
-    setTimerDone(false);
-    if (timerRemainingSec !== null) {
-      setTimerRemainingSec(null);
-      toast('已停止专注计时');
-    }
-  }, [timerRemainingSec, toast]);
-
   useEffect(() => {
     return () => {
       if (pressedRatingTimerRef.current !== null) {
@@ -338,41 +295,6 @@ export function useReviewSession({
       }
     };
   }, []);
-
-  // Speech playback
-  const stopCardSpeech = useCallback(() => {
-    stopSpeech();
-    setIsSpeaking(false);
-  }, []);
-
-  const speakCurrentCard = useCallback(
-    (card: Card | null, isRevealed: boolean) => {
-      if (!card) return;
-      if (!isSpeechSupported()) {
-        toast('当前浏览器环境不支持语音朗读', true);
-        return;
-      }
-      const text = extractCardSpeechText(card, isRevealed);
-      if (!text) return;
-      setIsSpeaking(true);
-      const started = speakText(text, {
-        rate: 1.08,
-        onStart: () => setIsSpeaking(true),
-        onEnd: () => setIsSpeaking(false),
-        onCancel: () => setIsSpeaking(false),
-        onError: () => setIsSpeaking(false),
-      });
-      if (!started) setIsSpeaking(false);
-    },
-    [toast],
-  );
-
-  useEffect(() => () => stopCardSpeech(), [stopCardSpeech]);
-
-  useEffect(() => {
-    if (!autoSpeak || !activeCard) return;
-    speakCurrentCard(activeCard, revealed);
-  }, [activeCard, autoSpeak, revealed, speakCurrentCard]);
 
   const handleSelectGradeMode = useCallback(
     (next: MiniGradeMode) => {
@@ -411,45 +333,10 @@ export function useReviewSession({
     return diffRecallAnswer(activeCard.back, typedAnswer);
   }, [activeCard, revealed, typeCheckEnabled, typedAnswer]);
 
-  // Parallelized forgetting curve + rating preview fetch
-  useEffect(() => {
-    const curveTargetId = lastOutcome?.reviewed_card.id ?? activeCard?.id ?? null;
-    const previewTargetId = activeCard?.id ?? null;
-    if (!curveTargetId && !previewTargetId) {
-      setActiveCurve(null);
-      setRatingPreview(null);
-      return;
-    }
-    const reuseOutcomeCurve = Boolean(
-      lastOutcome && lastOutcome.reviewed_card.id === curveTargetId && lastOutcome.curve,
-    );
-    if (reuseOutcomeCurve && lastOutcome?.curve) setActiveCurve(lastOutcome.curve);
-
-    let alive = true;
-    const curveP =
-      !curveTargetId || reuseOutcomeCurve
-        ? Promise.resolve<CurveComparison | null>(
-            reuseOutcomeCurve ? (lastOutcome?.curve ?? null) : null,
-          )
-        : api.getCardCurve(curveTargetId).catch(() => null);
-    const previewP = !previewTargetId
-      ? Promise.resolve<CardRatingPreview | null>(null)
-      : api.getCardRatingPreview(previewTargetId, retention).catch(() => null);
-
-    void Promise.all([curveP, previewP]).then(([curve, preview]) => {
-      if (!alive) return;
-      if (!reuseOutcomeCurve) setActiveCurve(curve);
-      setRatingPreview(preview);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [activeCard?.id, activeCard?.reps, lastOutcome, retention]);
-
   const notifyCardsMutated = useCallback(
     (awaitSnapshot = false) => {
       onMutatedCards();
-      const promise = onRefreshSnapshot({ include_cards: true });
+      const promise = onRefreshSnapshot({ include_cards: false });
       return awaitSnapshot ? promise : undefined;
     },
     [onMutatedCards, onRefreshSnapshot],
@@ -460,7 +347,7 @@ export function useReviewSession({
     setSubmitting(true);
     try {
       await pendingMutationRef.current;
-      const res = await api.undoReview();
+      const res = await api.undoReview({ stream_limit: 240 });
       setLocalUndoDepth(res.remaining_undo_depth);
       setLastOutcome(null);
       setRevealed(false);
@@ -582,6 +469,7 @@ export function useReviewSession({
           duration_ms: durationMs,
           target_retention: retention,
           include_unseen: true,
+          stream_limit: 240,
         });
         optimisticIdsRef.current.delete(card.id);
         setLastOutcome(outcome);
@@ -771,99 +659,24 @@ export function useReviewSession({
     [setCardsPerTopic, toast],
   );
 
-  const runTopicStreamAction = useCallback(
-    async (action: () => Promise<void>, fallbackErr: string) => {
-      if (topicActionBusy) return;
-      setTopicActionBusy(true);
-      try {
-        await action();
-      } catch (err: unknown) {
-        toast(errorMessage(err, fallbackErr), true);
-      } finally {
-        setTopicActionBusy(false);
-      }
-    },
-    [toast, topicActionBusy],
-  );
-
-  const handleAdvanceStreamTopic = useCallback(
-    (topic: Topic) =>
-      runTopicStreamAction(async () => {
-        await api.advanceTopic(topic.id, {
-          dwell_ms: Math.max(0, Date.now() - cardShownAtRef.current),
-          read_offset: topic.read_offset,
-          read_point_text: topic.read_point_text,
-        });
-        setSessionReviewed((n) => n + 1);
-        setSessionPassed((n) => n + 1);
-        cardShownAtRef.current = Date.now();
-        await onRefreshSnapshot();
-        toast(`已完成「${topic.title}」本轮渐进阅读并推进下次间隔`);
-      }, '推进主题失败'),
-    [onRefreshSnapshot, runTopicStreamAction, toast],
-  );
-
-  const handleDoneStreamTopic = useCallback(
-    (topic: Topic) =>
-      runTopicStreamAction(async () => {
-        const res = await api.completeTopicDone(topic.id);
-        setSessionReviewed((n) => n + 1);
-        setSessionPassed((n) => n + 1);
-        cardShownAtRef.current = Date.now();
-        await onRefreshSnapshot();
-        toast(
-          `已消化清空并移出队列（保留 ${res.preserved_children} 子主题 · ${res.preserved_cards} 子卡）`,
-          { action: { label: '撤销', onClick: () => void runUndoRef.current() } },
-        );
-      }, '执行消化清空失败'),
-    [onRefreshSnapshot, runTopicStreamAction, toast],
-  );
-
-  const handleDismissStreamTopic = useCallback(
-    (topic: Topic) =>
-      runTopicStreamAction(async () => {
-        await api.updateTopic(topic.id, { status: 'done' });
-        cardShownAtRef.current = Date.now();
-        await onRefreshSnapshot();
-        toast(`已将「${topic.title}」移出阅读队列`, {
-          action: { label: '撤销', onClick: () => void runUndoRef.current() },
-        });
-      }, '移出队列失败'),
-    [onRefreshSnapshot, runTopicStreamAction, toast],
-  );
-
-  const handleSkipStreamTopic = useCallback(
-    (topic: Topic) => {
-      const topicId = topic.id;
-      setSkippedTopicIds((prev) => [...prev.filter((id) => id !== topicId), topicId]);
-      cardShownAtRef.current = Date.now();
-      onPushLocalUndo?.({
-        label: `跳过主题「${topic.title}」`,
-        undo: () => setSkippedTopicIds((prev) => prev.filter((id) => id !== topicId)),
-        redo: () => setSkippedTopicIds((prev) => [...prev.filter((id) => id !== topicId), topicId]),
-      });
-      toast('已跳过本篇主题（移至本轮队尾）', {
-        action: { label: '撤销', onClick: () => void runUndoRef.current() },
-      });
-    },
-    [onPushLocalUndo, toast],
-  );
-
-  const handleMoveElementFromStage = useCallback(
-    async (target: MoveElementTarget, destinationParentId: string | null) => {
-      if (target.kind === 'card') {
-        await api.updateCard(target.id, { topic_id: destinationParentId });
-        onMutatedCards();
-        await onRefreshSnapshot({ include_cards: true });
-        toast(destinationParentId ? '已重挂卡片至目标节点' : '已解除卡片父主题挂接');
-      } else {
-        await api.moveTopic(target.id, { parent_id: destinationParentId });
-        await onRefreshSnapshot();
-        toast('已移动主题至目标层级');
-      }
-    },
-    [onMutatedCards, onRefreshSnapshot, toast],
-  );
+  const {
+    topicActionBusy,
+    handleAdvanceStreamTopic,
+    handleDoneStreamTopic,
+    handleDismissStreamTopic,
+    handleSkipStreamTopic,
+    handleMoveElementFromStage,
+  } = useReviewTopicActions({
+    cardShownAtRef,
+    runUndoRef,
+    onRefreshSnapshot,
+    onMutatedCards,
+    onPushLocalUndo,
+    onSetSessionReviewed: setSessionReviewed,
+    onSetSessionPassed: setSessionPassed,
+    onSetSkippedTopicIds: setSkippedTopicIds,
+    toast,
+  });
 
   const handleCardEdited = useCallback(
     (updated: Card) => {

@@ -135,7 +135,10 @@ export async function bootAndHydrateEngine(
   }
   ctx.engine.setTargetRetention(ctx.targetRetention);
   ensureEngineHydrationProvider(ctx);
-  const { cards, events } = getRwkvCatalogAndEvents(ctx);
+  // FSRS-6 模式下无需预加载全部卡片目录与 50 万级 review_log（engine.boot 直接切本地 FSRS-6，
+  // 若后续切换到 RWKV 仍会通过 hydrationProvider / switchEngine 完整恢复状态）
+  const { cards, events } =
+    mode === 'fsrs-6' ? { cards: [], events: [] } : getRwkvCatalogAndEvents(ctx);
   const result = await ctx.engine.boot(ctx.db, cards, events, {
     requestedMode: mode,
     targetRetention: ctx.targetRetention,
@@ -151,7 +154,8 @@ export async function switchEngine(
 ): Promise<WorkspaceSnapshot> {
   const targetMode = assertSchedulerMode(mode);
   ensureEngineHydrationProvider(ctx);
-  const { cards, events } = getRwkvCatalogAndEvents(ctx);
+  const { cards, events } =
+    targetMode === 'fsrs-6' ? { cards: [], events: [] } : getRwkvCatalogAndEvents(ctx);
   const result = await ctx.engine.switchMode(ctx.db, targetMode, cards, events);
   ctx.setSetting('scheduler_mode', result.requested_mode);
   ctx.bumpPredictionEpoch();

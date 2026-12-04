@@ -1,4 +1,3 @@
-import { Library, Pin, Trash2, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RevisionEntityType } from '../../shared/types.ts';
 import { api } from '../api/client.ts';
@@ -6,7 +5,6 @@ import { ReadingAtelier } from '../features/reading/ReadingAtelier.tsx';
 import { CLIENT_EVENTS, subscribeClientEvent } from '../lib/clientEvents.ts';
 import { flushOfflineReviewQueue, readOfflineReviewQueue } from '../lib/offlineReviewQueue.ts';
 import { ErrorBoundary } from '../ui/ErrorBoundary.tsx';
-import { fmtCompactCount } from '../ui/Formatters.ts';
 import { DURATION_MS, usePresence } from '../ui/motion.ts';
 import { BootSkeleton, CardLibrarySkeleton, FlashcardSkeleton } from '../ui/Skeleton.tsx';
 import type { ToastFn, ToastOptions } from '../ui/Toast.tsx';
@@ -14,21 +12,16 @@ import {
   AppModals,
   prefetchCommandPalette,
   prefetchQuickCaptureModal,
-  prefetchTrashDialog,
   type RevisionHistoryTarget,
 } from './AppModals.tsx';
 import { AppTopbar } from './AppTopbar.tsx';
 import type { PaletteTab } from './CommandPalette.tsx';
 import { FloatingLearningDock } from './FloatingLearningDock.tsx';
+import { KnowledgeDrawer, prefetchLibraryPanel } from './KnowledgeDrawer.tsx';
 import type { UseAppCommandsOptions } from './useAppCommands.ts';
 import { useAppShortcuts } from './useAppShortcuts.ts';
 import { useAppViewport } from './useAppViewport.ts';
-import {
-  SIDEBAR_WIDTH_DEFAULT,
-  SIDEBAR_WIDTH_MAX,
-  SIDEBAR_WIDTH_MIN,
-  useLayoutConfig,
-} from './useLayoutConfig.ts';
+import { useLayoutConfig } from './useLayoutConfig.ts';
 import { useReadingPrefs } from './useReadingPrefs.ts';
 import { useStore, type WorkspaceMode } from './useStore.ts';
 
@@ -72,14 +65,9 @@ const LazyToastHost = lazy(() =>
 const OfflineIndicator = lazy(() =>
   import('../ui/PWAControls.tsx').then((m) => ({ default: m.OfflineIndicator })),
 );
-const ResizeHandle = lazy(() =>
-  import('../ui/ResizeHandle.tsx').then((m) => ({ default: m.ResizeHandle })),
-);
 
 const loadAuthModal = () =>
   import('../features/auth/AuthModal.tsx').then((m) => ({ default: m.AuthModal }));
-const loadLibraryPanel = () =>
-  import('../features/library/LibraryPanel.tsx').then((m) => ({ default: m.LibraryPanel }));
 const loadMemoryView = () =>
   import('../features/memory/MemoryView.tsx').then((m) => ({ default: m.MemoryView }));
 const loadLexiconStudio = () =>
@@ -88,7 +76,6 @@ const loadSystemView = () =>
   import('../features/system/SystemView.tsx').then((m) => ({ default: m.SystemView }));
 
 const AuthModal = lazy(loadAuthModal);
-const LibraryPanel = lazy(loadLibraryPanel);
 const MemoryView = lazy(loadMemoryView);
 const LexiconStudio = lazy(loadLexiconStudio);
 const SystemView = lazy(loadSystemView);
@@ -112,10 +99,6 @@ function prefetchOnce(key: string, loader: () => Promise<unknown>): void {
 function prefetchWorkspace(mode: WorkspaceMode): void {
   const loader = WORKSPACE_PREFETCHERS[mode];
   if (loader) prefetchOnce(`mode:${mode}`, loader);
-}
-
-function prefetchLibraryPanel(): void {
-  prefetchOnce('panel:library', loadLibraryPanel);
 }
 
 function canIdlePrefetch(): boolean {
@@ -417,148 +400,42 @@ export function App() {
     (snap.stream.urgent_count ?? snap.stream.urgent_cards.length) +
     (snap.stream.unseen_count ?? snap.stream.unseen_cards.length);
 
-  const knowledgeDrawerNode = supportsLibraryDrawer && drawerPresence.mounted && (
-    <>
-      {!effectiveDrawerPinned && (
-        <div
-          className="knowledge-drawer-scrim"
-          data-state={drawerPresence.state}
-          aria-hidden="true"
-          onClick={() => setDrawerOpen(false)}
-        />
-      )}
-      <aside
-        className={`knowledge-drawer${effectiveDrawerPinned ? ' is-pinned' : ''}`}
-        data-state={drawerPresence.state}
-        aria-label="资料库"
-      >
-        <div className="knowledge-drawer-head">
-          <div className="knowledge-drawer-title">
-            <Library size={14} strokeWidth={1.75} />
-            <strong>资料库</strong>
-            <span className="num">
-              {fmtCompactCount(snap.topics.filter((t) => !t.is_folder).length)} 篇
-            </span>
-          </div>
-          <div className="knowledge-drawer-actions">
-            <button
-              type="button"
-              className={`icon-btn${effectiveDrawerPinned ? ' is-on' : ''}`}
-              title={
-                effectiveDrawerPinned
-                  ? '取消固定侧栏（打开文章后自动收起）'
-                  : '固定侧栏（分栏停靠并支持拖拽调宽）'
-              }
-              aria-label={effectiveDrawerPinned ? '取消固定侧栏' : '固定侧栏'}
-              aria-pressed={effectiveDrawerPinned}
-              onClick={toggleDrawerPin}
-            >
-              <Pin size={14} strokeWidth={1.75} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              title="收起资料库侧栏 (⌘\ / Esc)"
-              aria-label="收起资料库侧栏"
-              onClick={() => setDrawerOpen(false)}
-            >
-              <X size={15} strokeWidth={1.75} />
-            </button>
-          </div>
-        </div>
-
-        <div className="knowledge-drawer-body">
-          <ErrorBoundary label="资料库">
-            <Suspense fallback={<CardLibrarySkeleton />}>
-              <LibraryPanel
-                topics={snap.topics}
-                extracts={snap.extracts}
-                cards={store.cards}
-                queue={snap.reading_queue}
-                activeTopicId={store.mode === 'read' ? store.activeTopic?.id ?? null : null}
-                activeCardId={store.mode === 'read' ? store.activeCard?.id ?? null : null}
-                activeHookTopicId={store.activeHookTopicId}
-                onOpenTopic={(id) => {
-                  store.openTopic(id);
-                  if (!effectiveDrawerPinned) setDrawerOpen(false);
-                }}
-                onSelectCard={(cardId, initialMode) => {
-                  store.openCard(cardId, initialMode);
-                  if (!effectiveDrawerPinned) setDrawerOpen(false);
-                }}
-                onPracticeCard={(card) => {
-                  store.practiceCard(card);
-                  if (!effectiveDrawerPinned) setDrawerOpen(false);
-                }}
-                onOpenHistory={openHistory}
-                onUndo={store.triggerUndo}
-                onRefreshSnapshot={store.refreshSnapshot}
-                onRefreshCards={store.refreshCards}
-                onCreateTopic={store.createTopic}
-                onMoveTopic={store.moveTopic}
-                onRenameTopic={async (id, title) => {
-                  await store.patchTopicOptimistic(id, { title });
-                  toast('已重命名');
-                }}
-                onPatchTopic={async (id, patch) => {
-                  await store.patchTopicOptimistic(id, patch);
-                }}
-                onDuplicateTopic={store.duplicateTopic}
-                onSetHookTopic={store.setActiveHookTopicId}
-                onDeleteTopic={store.deleteTopic}
-                onReviewBranch={(id, title) => {
-                  store.setReviewScope({ id, title, kind: 'branch' });
-                  store.setMode('memory');
-                  if (!effectiveDrawerPinned) setDrawerOpen(false);
-                  toast(`已锁定复习分支：${title}`);
-                }}
-                onRandomTestBranch={(id, title) => {
-                  store.setReviewScope({ id, title, kind: 'random_branch' });
-                  store.setMode('memory');
-                  if (!effectiveDrawerPinned) setDrawerOpen(false);
-                  toast(`已启动分支随机抽测 (F11)：${title}`);
-                }}
-                toast={toast}
-              />
-            </Suspense>
-          </ErrorBoundary>
-        </div>
-
-        {store.trashCount > 0 && (
-          <footer className="knowledge-drawer-foot" aria-label="垃圾箱">
-            <button
-              type="button"
-              className={`drawer-foot-btn${trashOpen ? ' is-on' : ''}`}
-              title={`打开垃圾箱（${fmtCompactCount(store.trashCount)} 项可恢复）`}
-              aria-label="打开垃圾箱"
-              onMouseEnter={prefetchTrashDialog}
-              onClick={() => {
-                setTrashOpen(true);
-                if (!effectiveDrawerPinned) setDrawerOpen(false);
-              }}
-            >
-              <Trash2 size={14} strokeWidth={1.75} />
-              <span>垃圾箱</span>
-              <span className="drawer-foot-count num">{fmtCompactCount(store.trashCount)}</span>
-            </button>
-          </footer>
-        )}
-
-        {effectiveDrawerPinned && (
-          <Suspense fallback={null}>
-            <ResizeHandle
-              edge="right"
-              label="拖拽调整资料库侧栏宽度（双击恢复默认）"
-              value={layout.sidebarWidth}
-              min={SIDEBAR_WIDTH_MIN}
-              max={SIDEBAR_WIDTH_MAX}
-              onChange={(sidebarWidth) => updateLayout({ sidebarWidth })}
-              onDoubleClick={() => updateLayout({ sidebarWidth: SIDEBAR_WIDTH_DEFAULT })}
-            />
-          </Suspense>
-        )}
-      </aside>
-    </>
+  const knowledgeDrawerNode = supportsLibraryDrawer && (
+    <KnowledgeDrawer
+      mounted={drawerPresence.mounted}
+      state={drawerPresence.state}
+      pinned={effectiveDrawerPinned}
+      sidebarWidth={layout.sidebarWidth}
+      topics={snap.topics}
+      extracts={snap.extracts}
+      cards={store.cards}
+      queue={snap.reading_queue}
+      activeTopicId={store.mode === 'read' ? store.activeTopic?.id ?? null : null}
+      activeCardId={store.mode === 'read' ? store.activeCard?.id ?? null : null}
+      activeHookTopicId={store.activeHookTopicId}
+      trashCount={store.trashCount}
+      trashOpen={trashOpen}
+      onClose={() => setDrawerOpen(false)}
+      onTogglePin={toggleDrawerPin}
+      onOpenTrash={() => setTrashOpen(true)}
+      onSidebarWidthChange={(sidebarWidth) => updateLayout({ sidebarWidth })}
+      onOpenTopic={store.openTopic}
+      onSelectCard={store.openCard}
+      onPracticeCard={store.practiceCard}
+      onOpenHistory={openHistory}
+      onUndo={store.triggerUndo}
+      onRefreshSnapshot={store.refreshSnapshot}
+      onRefreshCards={store.refreshCards}
+      onCreateTopic={store.createTopic}
+      onMoveTopic={store.moveTopic}
+      onPatchTopic={store.patchTopicOptimistic}
+      onDuplicateTopic={store.duplicateTopic}
+      onSetHookTopic={store.setActiveHookTopicId}
+      onDeleteTopic={store.deleteTopic}
+      onSetReviewScope={store.setReviewScope}
+      onSetMode={store.setMode}
+      toast={toast}
+    />
   );
 
   return (

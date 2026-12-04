@@ -121,6 +121,18 @@ export function LexiconStudio({
 
   const deferredQuery = useDeferredValue(query);
 
+  const searchHaystackById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (let i = 0; i < words.length; i += 1) {
+      const w = words[i]!;
+      map.set(
+        w.id,
+        `${w.lemma}\n${w.normalized}\n${w.meaning}\n${w.note}\n${w.last_sentence ?? ''}`.toLowerCase(),
+      );
+    }
+    return map;
+  }, [words]);
+
   const filteredWords = useMemo(() => {
     const q = deferredQuery.trim().toLowerCase();
     const matched = words.filter((w) => {
@@ -140,16 +152,27 @@ export function LexiconStudio({
         }
       }
       if (!q) return true;
-      return (
-        w.lemma.toLowerCase().includes(q) ||
-        w.normalized.includes(q) ||
-        w.meaning.toLowerCase().includes(q) ||
-        w.note.toLowerCase().includes(q) ||
-        (w.last_sentence ?? '').toLowerCase().includes(q)
-      );
+      return (searchHaystackById.get(w.id) ?? '').includes(q);
     });
     return sortVocabWords(matched, sortMode);
-  }, [deferredQuery, langFilter, levelFilter, phrasesOnly, sortMode, statusFilter, words]);
+  }, [
+    deferredQuery,
+    langFilter,
+    levelFilter,
+    phrasesOnly,
+    searchHaystackById,
+    sortMode,
+    statusFilter,
+    words,
+  ]);
+
+  const filteredIdSet = useMemo(() => {
+    const set = new Set<string>();
+    for (let i = 0; i < filteredWords.length; i += 1) {
+      set.add(filteredWords[i]!.id);
+    }
+    return set;
+  }, [filteredWords]);
 
   const wordById = useMemo(() => {
     const map = new Map<string, VocabWord>();
@@ -179,10 +202,10 @@ export function LexiconStudio({
       if (selectedId !== null) selectWord(null);
       return;
     }
-    if (!selectedId || !filteredWords.some((w) => w.id === selectedId)) {
+    if (!selectedId || !filteredIdSet.has(selectedId)) {
       selectWord(filteredWords[0]!.id);
     }
-  }, [filteredWords, selectWord, selectedId]);
+  }, [filteredIdSet, filteredWords, selectWord, selectedId]);
 
   const handleQuickAdd = useCallback(
     async (e: React.FormEvent) => {

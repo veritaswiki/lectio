@@ -72,16 +72,20 @@ export function BootSkeleton() {
 
 export function FlashcardSkeleton() {
   return (
-    <div className="mem-flashcard ui-skeleton-card" role="status" aria-label="正在推演记忆保留队列">
-      <div className="ui-skeleton-row">
-        <Skeleton height={14} width="38%" />
-        <Skeleton height={14} width={96} />
+    <div className="mem-card-stage ui-skeleton-stage">
+      <div className="mem-flashcard ui-skeleton-card" role="status" aria-label="正在推演记忆保留队列">
+        <div className="ui-skeleton-row">
+          <Skeleton height={13} width="34%" />
+          <Skeleton height={13} width={76} />
+        </div>
+        <div className="ui-skeleton-stack">
+          <Skeleton height={22} width="82%" />
+          <Skeleton height={22} width="60%" />
+        </div>
+        <div className="ui-skeleton-cta">
+          <Skeleton height={44} width={280} rounded="lg" />
+        </div>
       </div>
-      <div className="ui-skeleton-stack">
-        <Skeleton height={22} width="84%" />
-        <Skeleton height={22} width="66%" />
-      </div>
-      <Skeleton height={42} width="100%" rounded="md" />
     </div>
   );
 }

@@ -53,11 +53,11 @@ test('Enforceable architecture invariants hold across shared/, src/, and server/
     [],
     `Zero-PII hygiene violations detected:\n${result.violations.privacyNoPii.join('\n')}`,
   );
-  assert.ok(result.summary.maxNonAllowlistedFileLoc <= 1000);
+  assert.ok(result.summary.maxNonAllowlistedFileLoc <= 800);
   assert.equal(result.ok, true);
 });
 
-test('Architecture audit catches synthetic orphan, raw .db.prepare(), stray console.*, and >1000L violations', () => {
+test('Architecture audit catches synthetic orphan, raw .db.prepare(), stray console.*, and >800L violations', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lectio-arch-gate-'));
   try {
     fs.mkdirSync(path.join(tmpDir, 'server/domains'), { recursive: true });
@@ -74,7 +74,7 @@ test('Architecture audit catches synthetic orphan, raw .db.prepare(), stray cons
     );
     fs.writeFileSync(
       path.join(tmpDir, 'src/features/orphan.ts'),
-      `export const x = () => { console.debug('hi'); };\n` + '\n'.repeat(1005),
+      `export const x = () => { console.debug('hi'); };\n` + '\n'.repeat(805),
     );
     fs.writeFileSync(
       path.join(tmpDir, 'leak.md'),
@@ -101,7 +101,7 @@ test('Architecture audit catches synthetic orphan, raw .db.prepare(), stray cons
     );
     assert.ok(
       result.violations.fileSizeRatchet.some((msg) => msg.includes('src/features/orphan.ts')),
-      'should detect >1000L file LOC ratchet violation',
+      'should detect >800L file LOC ratchet violation',
     );
     assert.ok(
       result.violations.privacyNoPii.some((msg) => msg.includes('blocked personal email')),

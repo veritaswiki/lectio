@@ -24,7 +24,7 @@ export interface ReadingPrefs {
 
 export const DEFAULT_READING_PREFS: ReadingPrefs = {
   interactionMode: 'unified',
-  showUnseenVocab: true,
+  showUnseenVocab: false,
   showScrollProgressPct: false,
   defaultTtsRate: 1,
   posHighlightEnabled: false,

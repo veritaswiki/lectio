@@ -212,10 +212,10 @@ export function MemoryView({
   const handleRefreshAll = useCallback(async () => {
     analyticsDirtyRef.current = true;
     await Promise.all([
-      onRefreshSnapshot({ force_full: true, include_cards: true }),
+      onRefreshSnapshot({ force_full: true, include_cards: cardsLoaded }),
       loadAnalytics(),
     ]);
-  }, [loadAnalytics, onRefreshSnapshot]);
+  }, [cardsLoaded, loadAnalytics, onRefreshSnapshot]);
 
   const activeFocusCard = focusReviewCard ?? pendingReviewCard;
   const effectiveEngineMode = snapshot.engine.effective_mode ?? snapshot.engine.active_mode;

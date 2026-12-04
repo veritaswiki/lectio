@@ -62,27 +62,40 @@ export function blockOrdOf(ctx: StoreContext, extractId: string): number | null 
 }
 
 export function listExtracts(ctx: StoreContext, topicId?: string): Extract[] {
-  const rows = topicId
-    ? ctx.queryAll<ExtractWithCountRow>(
-        `SELECT e.*, (SELECT COUNT(*) FROM cards c WHERE c.extract_id = e.id) AS card_count
-         FROM extracts e
-         WHERE e.topic_id = ? AND e.status != 'dropped'
-         ORDER BY e.block_index ASC, e.ord ASC, e.created_at ASC`,
-        topicId,
-      )
-    : ctx.queryAll<ExtractWithCountRow>(
-        `SELECT e.*, COALESCE(cc.card_count, 0) AS card_count
-         FROM extracts e
-         LEFT JOIN (
-           SELECT extract_id, COUNT(*) AS card_count
-           FROM cards
-           WHERE extract_id IS NOT NULL
-           GROUP BY extract_id
-         ) cc ON cc.extract_id = e.id
-         WHERE e.status != 'dropped'
-         ORDER BY e.created_at DESC`,
-      );
-  return rows.map(mapExtractRow);
+  if (topicId) {
+    const rows = ctx.queryAll<ExtractWithCountRow>(
+      `SELECT e.*, (SELECT COUNT(*) FROM cards c WHERE c.extract_id = e.id) AS card_count
+       FROM extracts e
+       WHERE e.topic_id = ? AND e.status != 'dropped'
+       ORDER BY e.block_index ASC, e.ord ASC, e.created_at ASC`,
+      topicId,
+    );
+    return rows.map(mapExtractRow);
+  }
+
+  const revision = ctx.cacheRevision();
+  if (ctx.extractsCache && ctx.extractsCache.revision === revision) {
+    return ctx.extractsCache.extracts.slice();
+  }
+
+  const cardCounts = new Map<string, number>();
+  for (const r of ctx.queryAll<{ extract_id: string; c: number }>(
+    'SELECT extract_id, COUNT(*) AS c FROM cards WHERE extract_id IS NOT NULL GROUP BY extract_id',
+  )) {
+    cardCounts.set(String(r.extract_id), Number(r.c));
+  }
+
+  const rows = ctx.queryAll<ExtractRow>(
+    `SELECT * FROM extracts WHERE status != 'dropped' ORDER BY created_at DESC`,
+  );
+  const extracts = rows.map((row) =>
+    mapExtractRow({
+      ...row,
+      card_count: cardCounts.get(String(row.id)) ?? 0,
+    }),
+  );
+  ctx.extractsCache = { revision, extracts };
+  return extracts.slice();
 }
 
 function getExtractById(ctx: StoreContext, id: string): Extract | null {

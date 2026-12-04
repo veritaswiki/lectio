@@ -28,11 +28,12 @@ function compareTopicsForOverview(a: Topic, b: Topic): number {
 
 function renderExtractsSection(
   extracts: Extract[],
+  totalCount: number,
   topicTitleById: Map<string, string>,
   emptyHint: string,
 ): string[] {
   const lines = ['## 本分支重点摘录与批注', ''];
-  if (extracts.length === 0) {
+  if (totalCount === 0 || extracts.length === 0) {
     lines.push(`- _(${emptyHint})_`, '');
     return lines;
   }
@@ -41,24 +42,24 @@ function renderExtractsSection(
     const notePart = ex.note_annotation ? ` _(批注：${cleanInline(ex.note_annotation, 120)})_` : '';
     lines.push(`- **${srcTitle}**：${cleanInline(ex.text, 220)}${notePart}`);
   }
-  if (extracts.length > 25) {
-    lines.push(`- _…另有 ${extracts.length - 25} 条摘录见各篇 L2 正文_`);
+  if (totalCount > 25) {
+    lines.push(`- _…另有 ${totalCount - 25} 条摘录见各篇 L2 正文_`);
   }
   lines.push('');
   return lines;
 }
 
-function renderCardsSection(cards: JoinedCardRow[]): string[] {
+function renderCardsSection(cards: JoinedCardRow[], totalCount: number): string[] {
   const lines = ['## 本分支核心记忆卡提要', ''];
-  if (cards.length === 0) {
+  if (totalCount === 0 || cards.length === 0) {
     lines.push('- _(本分支暂无记忆卡)_', '');
     return lines;
   }
   for (const c of cards.slice(0, 20)) {
     lines.push(`- [${c.kind}] ${cleanInline(String(c.front), 120)} -> ${cleanInline(String(c.back), 160)}`);
   }
-  if (cards.length > 20) {
-    lines.push(`- _…另有 ${cards.length - 20} 张卡片见对应文档_`);
+  if (totalCount > 20) {
+    lines.push(`- _…另有 ${totalCount - 20} 张卡片见对应文档_`);
   }
   lines.push('');
   return lines;
@@ -70,6 +71,8 @@ function renderTopicBranchOverview(opts: {
   subfolders: Array<{ seg: string; title: string; docCount: number; extractCount: number; cardCount: number }>;
   directDocs: Array<{ fileName: string; topic: Topic }>;
   subtreeDocCount: number;
+  subtreeExtractCount: number;
+  subtreeCardCount: number;
   subtreeExtracts: Extract[];
   subtreeCards: JoinedCardRow[];
   topicTitleById: Map<string, string>;
@@ -79,7 +82,7 @@ function renderTopicBranchOverview(opts: {
   const navParts = [
     ...(parentDir !== '.' ? [`上级导读：[../_overview.md](../_overview.md)`] : []),
     `全局索引：[index.md](${toIndexRel})`,
-    `本分支文档 **${opts.subtreeDocCount}** 篇 · 摘录 **${opts.subtreeExtracts.length}** 条 · 卡片 **${opts.subtreeCards.length}** 张`,
+    `本分支文档 **${opts.subtreeDocCount}** 篇 · 摘录 **${opts.subtreeExtractCount}** 条 · 卡片 **${opts.subtreeCardCount}** 张`,
   ];
 
   const lines = [
@@ -88,8 +91,8 @@ function renderTopicBranchOverview(opts: {
     'tier: "L1"',
     `folder: ${JSON.stringify(opts.folderRel)}`,
     `doc_count: ${opts.subtreeDocCount}`,
-    `extract_count: ${opts.subtreeExtracts.length}`,
-    `card_count: ${opts.subtreeCards.length}`,
+    `extract_count: ${opts.subtreeExtractCount}`,
+    `card_count: ${opts.subtreeCardCount}`,
     '---',
     '',
     `# ${opts.title} · 目录导读 (L1 Overview)`,
@@ -124,8 +127,8 @@ function renderTopicBranchOverview(opts: {
   }
 
   lines.push(
-    ...renderExtractsSection(opts.subtreeExtracts, opts.topicTitleById, '本分支暂无渐进摘录'),
-    ...renderCardsSection(opts.subtreeCards),
+    ...renderExtractsSection(opts.subtreeExtracts, opts.subtreeExtractCount, opts.topicTitleById, '本分支暂无渐进摘录'),
+    ...renderCardsSection(opts.subtreeCards, opts.subtreeCardCount),
   );
   return lines.join('\n');
 }
@@ -160,8 +163,8 @@ function renderNotesOverview(
       return `- [${n.title}](./${fileName}) · P75${tagPart} · 卡片 ${n.generated_card_count} 张 — ${summarizeOneLine(n.body, 180)}`;
     }),
     '',
-    ...renderExtractsSection([], topicTitleById, '原子笔记已直接编译为下方记忆卡'),
-    ...renderCardsSection(noteCards),
+    ...renderExtractsSection([], 0, topicTitleById, '原子笔记已直接编译为下方记忆卡'),
+    ...renderCardsSection(noteCards, noteCards.length),
   ];
   return lines.join('\n');
 }
@@ -245,25 +248,117 @@ export function writeVaultOverviews(
     node.directDocs.sort(compareTopicsForOverview);
   }
 
-  const subtreeDocsCache = new Map<string, Topic[]>();
-  const getSubtreeDocs = (node: FolderOverviewNode): Topic[] => {
-    const cached = subtreeDocsCache.get(node.folderRel);
-    if (cached) return cached;
-    const docs = [...node.directDocs, ...node.subfolders.flatMap((sub) => getSubtreeDocs(sub))];
-    subtreeDocsCache.set(node.folderRel, docs);
-    return docs;
+  // Single-pass O(E + C) bucket indexing + bounded O(Nodes) bottom-up memoized rollups
+  const extractsByTopic = new Map<string, Extract[]>();
+  const extractTopicById = new Map<string, string>();
+  for (const ex of activeExtracts) {
+    extractTopicById.set(ex.id, ex.topic_id);
+    const list = extractsByTopic.get(ex.topic_id);
+    if (list) list.push(ex);
+    else extractsByTopic.set(ex.topic_id, [ex]);
+  }
+
+  const cardsByTopic = new Map<string, JoinedCardRow[]>();
+  for (const card of payload.cards) {
+    const ownerTopicId =
+      card.topic_id !== null
+        ? String(card.topic_id)
+        : card.extract_id !== null
+          ? (extractTopicById.get(String(card.extract_id)) ?? null)
+          : null;
+    if (!ownerTopicId) continue;
+    const list = cardsByTopic.get(ownerTopicId);
+    if (list) list.push(card);
+    else cardsByTopic.set(ownerTopicId, [card]);
+  }
+
+  const MAX_OVERVIEW_EXTRACTS = 25;
+  const MAX_OVERVIEW_CARDS = 20;
+
+  interface BranchRollup {
+    docCount: number;
+    extractCount: number;
+    cardCount: number;
+    topExtracts: Extract[];
+    topCards: JoinedCardRow[];
+  }
+
+  const mergeTopExtracts = (a: Extract[], b: readonly Extract[]): Extract[] => {
+    if (a.length === 0) return b.slice(0, MAX_OVERVIEW_EXTRACTS);
+    if (b.length === 0) return a;
+    const merged: Extract[] = [];
+    let i = 0;
+    let j = 0;
+    while (merged.length < MAX_OVERVIEW_EXTRACTS && (i < a.length || j < b.length)) {
+      if (i >= a.length) {
+        merged.push(b[j++]!);
+      } else if (j >= b.length) {
+        merged.push(a[i++]!);
+      } else {
+        const ea = a[i]!;
+        const eb = b[j]!;
+        const cmp = ea.created_at - eb.created_at || ea.id.localeCompare(eb.id);
+        merged.push(cmp <= 0 ? a[i++]! : b[j++]!);
+      }
+    }
+    return merged;
   };
 
-  const branchStats = (docs: Topic[]) => {
-    const topicIds = new Set(docs.map((d) => d.id));
-    const exs = activeExtracts.filter((e) => topicIds.has(e.topic_id));
-    const exIds = new Set(exs.map((e) => e.id));
-    const cds = payload.cards.filter(
-      (c) =>
-        (c.topic_id !== null && topicIds.has(String(c.topic_id))) ||
-        (c.extract_id !== null && exIds.has(String(c.extract_id))),
-    );
-    return { exs, cds };
+  const mergeTopCards = (a: JoinedCardRow[], b: readonly JoinedCardRow[]): JoinedCardRow[] => {
+    if (a.length === 0) return b.slice(0, MAX_OVERVIEW_CARDS);
+    if (b.length === 0) return a;
+    const merged: JoinedCardRow[] = [];
+    let i = 0;
+    let j = 0;
+    while (merged.length < MAX_OVERVIEW_CARDS && (i < a.length || j < b.length)) {
+      if (i >= a.length) {
+        merged.push(b[j++]!);
+      } else if (j >= b.length) {
+        merged.push(a[i++]!);
+      } else {
+        const cmp = Number(a[i]!.numeric_id) - Number(b[j]!.numeric_id);
+        merged.push(cmp <= 0 ? a[i++]! : b[j++]!);
+      }
+    }
+    return merged;
+  };
+
+  const rollupCache = new Map<string, BranchRollup>();
+  const getBranchRollup = (node: FolderOverviewNode): BranchRollup => {
+    const cached = rollupCache.get(node.folderRel);
+    if (cached) return cached;
+
+    let docCount = node.directDocs.length;
+    let extractCount = 0;
+    let cardCount = 0;
+    let topExtracts: Extract[] = [];
+    let topCards: JoinedCardRow[] = [];
+
+    for (const doc of node.directDocs) {
+      const docExs = extractsByTopic.get(doc.id);
+      if (docExs && docExs.length > 0) {
+        extractCount += docExs.length;
+        topExtracts = mergeTopExtracts(topExtracts, docExs);
+      }
+      const docCards = cardsByTopic.get(doc.id);
+      if (docCards && docCards.length > 0) {
+        cardCount += docCards.length;
+        topCards = mergeTopCards(topCards, docCards);
+      }
+    }
+
+    for (const sub of node.subfolders) {
+      const subRollup = getBranchRollup(sub);
+      docCount += subRollup.docCount;
+      extractCount += subRollup.extractCount;
+      cardCount += subRollup.cardCount;
+      topExtracts = mergeTopExtracts(topExtracts, subRollup.topExtracts);
+      topCards = mergeTopCards(topCards, subRollup.topCards);
+    }
+
+    const res: BranchRollup = { docCount, extractCount, cardCount, topExtracts, topCards };
+    rollupCache.set(node.folderRel, res);
+    return res;
   };
 
   const expectedFiles = new Map<string, string>();
@@ -271,17 +366,15 @@ export function writeVaultOverviews(
 
   for (const node of nodes.values()) {
     activeReadingFolders.add(node.folderRel);
-    const allDocs = getSubtreeDocs(node);
-    const { exs, cds } = branchStats(allDocs);
+    const rollup = getBranchRollup(node);
     const subfolders = node.subfolders.map((sub) => {
-      const subDocs = getSubtreeDocs(sub);
-      const subSt = branchStats(subDocs);
+      const subRollup = getBranchRollup(sub);
       return {
         seg: path.posix.basename(sub.folderRel),
         title: sub.title,
-        docCount: subDocs.length,
-        extractCount: subSt.exs.length,
-        cardCount: subSt.cds.length,
+        docCount: subRollup.docCount,
+        extractCount: subRollup.extractCount,
+        cardCount: subRollup.cardCount,
       };
     });
     const directDocs = node.directDocs.map((topic) => ({
@@ -295,9 +388,11 @@ export function writeVaultOverviews(
         title: node.title,
         subfolders,
         directDocs,
-        subtreeDocCount: allDocs.length,
-        subtreeExtracts: exs,
-        subtreeCards: cds,
+        subtreeDocCount: rollup.docCount,
+        subtreeExtractCount: rollup.extractCount,
+        subtreeCardCount: rollup.cardCount,
+        subtreeExtracts: rollup.topExtracts,
+        subtreeCards: rollup.topCards,
         topicTitleById,
       }),
     );
@@ -307,7 +402,22 @@ export function writeVaultOverviews(
     .filter((t) => !t.is_folder && (payload.topicPaths.get(t.id) ?? '').startsWith('inbox/'))
     .sort(compareTopicsForOverview);
   if (inboxDocs.length >= 1) {
-    const { exs, cds } = branchStats(inboxDocs);
+    let inboxExCount = 0;
+    let inboxCardCount = 0;
+    let inboxTopExs: Extract[] = [];
+    let inboxTopCards: JoinedCardRow[] = [];
+    for (const doc of inboxDocs) {
+      const docExs = extractsByTopic.get(doc.id);
+      if (docExs && docExs.length > 0) {
+        inboxExCount += docExs.length;
+        inboxTopExs = mergeTopExtracts(inboxTopExs, docExs);
+      }
+      const docCards = cardsByTopic.get(doc.id);
+      if (docCards && docCards.length > 0) {
+        inboxCardCount += docCards.length;
+        inboxTopCards = mergeTopCards(inboxTopCards, docCards);
+      }
+    }
     expectedFiles.set(
       'inbox/_overview.md',
       renderTopicBranchOverview({
@@ -319,8 +429,10 @@ export function writeVaultOverviews(
           topic,
         })),
         subtreeDocCount: inboxDocs.length,
-        subtreeExtracts: exs,
-        subtreeCards: cds,
+        subtreeExtractCount: inboxExCount,
+        subtreeCardCount: inboxCardCount,
+        subtreeExtracts: inboxTopExs,
+        subtreeCards: inboxTopCards,
         topicTitleById,
       }),
     );

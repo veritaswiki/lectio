@@ -10,7 +10,11 @@ import type {
   VaultTextCaptureInput, VaultTextCaptureResult, VaultUrlClipInput, VaultUrlClipResult,
   VocabLookup, VocabPayload, VocabWord, WorkspaceSettings, WorkspaceSnapshot,
 } from '../shared/types.ts';
-import { PREDICTION_CACHE_TTL_MS, StoreContext } from './db/context.ts';
+import {
+  PREDICTION_CACHE_TTL_MS,
+  StoreContext,
+  type HttpResponseCacheEntry,
+} from './db/context.ts';
 import { ForbiddenError } from './errors.ts';
 import {
   createCard, deleteCard, forgetCard, listCardsWithLiveRecall, scheduleCardInterval, snoozeCards, updateCard,
@@ -210,10 +214,14 @@ export class SymbioteStore {
         }
         const bootMode: SchedulerMode = this.allowRwkv ? this.activeMode : 'fsrs-6';
         await bootAndHydrateEngine(this.ctx, bootMode, { persistSetting: this.allowRwkv });
-        try {
-          syncVaultPush(this.ctx);
-        } catch {
-          // 启动时 Vault 同步失败不阻塞服务初始化
+        const topicCountRow = this.ctx.queryGet<{ c: number }>('SELECT COUNT(*) AS c FROM topics');
+        const topicCount = Number(topicCountRow?.c ?? 0);
+        if (topicCount <= 200) {
+          try {
+            syncVaultPush(this.ctx);
+          } catch {
+            // 启动时 Vault 同步失败不阻塞服务初始化
+          }
         }
       })();
     }
@@ -221,7 +229,12 @@ export class SymbioteStore {
   }
 
   async close(): Promise<void> {
-    this.ctx.flushVaultSync();
+    const topicCountRow = this.ctx.queryGet<{ c: number }>('SELECT COUNT(*) AS c FROM topics');
+    if (Number(topicCountRow?.c ?? 0) <= 200) {
+      this.ctx.flushVaultSync();
+    } else {
+      this.ctx.cancelPendingVaultSync();
+    }
     if (this.ctx.engine.getEffectiveMode() !== 'fsrs-6') {
       try {
         await saveEngineCheckpoint(this.ctx);
@@ -409,8 +422,10 @@ export class SymbioteStore {
     return submitReview(this.ctx, input);
   }
 
-  async undoReview(): Promise<{ undone_card_id: string; remaining_undo_depth: number; stream: StreamQueuePayload }> {
-    return undoReview(this.ctx);
+  async undoReview(
+    opts?: Parameters<typeof undoReview>[1],
+  ): Promise<{ undone_card_id: string; remaining_undo_depth: number; stream: StreamQueuePayload }> {
+    return undoReview(this.ctx, opts);
   }
 
   listNotes(linkIndex?: LinkIndex): AtomicNote[] { return listNotes(this.ctx, linkIndex); }
@@ -500,7 +515,7 @@ export class SymbioteStore {
 
   async getSnapshot(opts?: Parameters<typeof getSnapshot>[1]): Promise<WorkspaceSnapshot> {
     const revision = this.ctx.cacheRevision();
-    const key = `${revision}|${opts?.horizonSec ?? 0}|${opts?.targetRetention ?? ''}|${opts?.includeUnseen ?? true}|${opts?.scopeTopicId ?? ''}|${opts?.includeBodies ?? true}|${opts?.compactStream ?? false}|${opts?.includeCards ?? true}`;
+    const key = `${revision}|${opts?.horizonSec ?? 0}|${opts?.targetRetention ?? ''}|${opts?.includeUnseen ?? true}|${opts?.scopeTopicId ?? ''}|${opts?.includeBodies ?? true}|${opts?.compactStream ?? false}|${opts?.includeCards ?? true}|${opts?.includeExtracts ?? true}|${opts?.streamLimit ?? ''}`;
     const now = Date.now();
     const cached = this.ctx.snapshotCache;
     if (cached && cached.key === key && now - cached.at < PREDICTION_CACHE_TTL_MS) {
@@ -511,6 +526,14 @@ export class SymbioteStore {
       this.ctx.snapshotCache = { key, at: Date.now(), snapshot };
     }
     return snapshot;
+  }
+
+  getCachedHttpResponse(key: string, etag: string): HttpResponseCacheEntry | null {
+    return this.ctx.getCachedHttpResponse(key, etag);
+  }
+
+  setCachedHttpResponse(key: string, entry: HttpResponseCacheEntry): void {
+    this.ctx.setCachedHttpResponse(key, entry);
   }
 
   getCardRatingPreview(cardId: string, targetRetention?: number): CardRatingPreview {
