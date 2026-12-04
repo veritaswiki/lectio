@@ -2,7 +2,7 @@
 
 **Local-first incremental reading, distillation, and RWKV-7 / FSRS-6 spaced repetition workbench.**
 
-[Website](https://lectio.wiki) · [Launch Web App](https://app.lectio.wiki) · [macOS Download](https://github.com/veritaswiki/lectio/releases/latest) · [Documentation](https://lectio.wiki/docs/) · [简体中文](README.zh-CN.md)
+[Website](https://lectio.wiki) · [Launch Web App](https://app.lectio.wiki) · [Desktop & Android Downloads](https://github.com/veritaswiki/lectio/releases/latest) · [Documentation](https://lectio.wiki/docs/) · [简体中文](README.zh-CN.md)
 
 ![Lectio Reading Atelier (Stone-Paper Light)](docs/assets/reading-light.png)
 
@@ -32,7 +32,7 @@
 ![Lectio Memory Stream (Deep-Sea Observatory Dark)](docs/assets/memory-dark.png)
 
 ### 3. Local-First Open Data & Multi-User Self-Hosting
-- **SQLite WAL + FTS5 + ETag 304**: Single-file SQLite truth source (schema v19) with covering indexes, atomic writes, and immutable Brotli static serving.
+- **SQLite WAL + FTS5 + ETag 304**: Single-file SQLite truth source (schema v21, zero full-table scans & zero Temp B-Trees) with covering indexes, atomic writes, and immutable Brotli static serving.
 - **AI-Readable Markdown Vault**: Asynchronous projection to an OpenViking-compatible L0/L1/L2 Markdown vault (`index.md`, `_overview.md`, `cards-overview.md`, `vocabulary.md`, `reading/`, `notes/`), plus Vault ZIP, Anki TSV, and Revlog CSV exports.
 - **Optional Multi-User Cloud Mode**: Set `LECTIO_AUTH_MODE=open` (or `invite` / `single`) to host a multi-user instance (like [app.lectio.wiki](https://app.lectio.wiki)) with physically isolated per-user SQLite directories, quotas, license codes, and an Owner Admin Console.
 
@@ -43,8 +43,12 @@
 ### Option A: Use the Hosted Web App
 Open **[https://app.lectio.wiki](https://app.lectio.wiki)** to sign up and start immediately (isolated per-user SQLite storage, FSRS-6 enabled out of the box).
 
-### Option B: Download macOS Apple Silicon Desktop App
-Download `Lectio-0.2.0-macOS-arm64.zip` from **[GitHub Releases](https://github.com/veritaswiki/lectio/releases/latest)** (bundles Node 22, Python 3.12, `rwkv_srs`, and RWKV-7 weights for fully offline use).
+### Option B: Download Desktop & Android Apps (`v0.3.0`)
+Download prebuilt releases from **[GitHub Releases](https://github.com/veritaswiki/lectio/releases/latest)**:
+- **macOS**: `Lectio-0.3.0-macOS-arm64.zip` (Apple Silicon) & `Lectio-0.3.0-macOS-x64.zip` (Intel) — offline bundles with Node 22, CPython 3.12, `rwkv_srs`, and RWKV-7 weights.
+- **Windows**: `Lectio-0.3.0-windows-amd64.zip` — portable WebView2 desktop app with bundled offline Node 22 / Python 3.12 / RWKV-7.
+- **Linux**: `Lectio-0.3.0-linux-amd64.deb`, `.rpm`, and `.tar.gz` — native WebKitGTK desktop app with bundled offline runtimes.
+- **Android (8.0+)**: `Lectio-0.3.0-android-universal.apk` — native Kotlin shell connecting to `app.lectio.wiki` or any self-hosted server (long-press the launcher icon to switch servers).
 
 ### Option C: Self-Host from Source (Node 22+)
 
@@ -92,7 +96,8 @@ shared/            Isomorphic types, parser, vocabulary, stream math (0 external
 src/               React 19 + TypeScript + Vanilla CSS (3 stylesheets, 0 !important)
 server/            Node 22 built-in node:sqlite (WAL, FTS5, ETag 304, multi-user auth)
 engine/            Python RWKV-7 sidecar worker (NDJSON-over-stdio + checkpointing)
-packaging/mygo/    MyGo native desktop wrapper (macOS arm64 / Linux)
+packaging/mygo/    MyGo native desktop wrapper (macOS arm64/x64, Windows x64, Linux x64)
+packaging/android/ Native Kotlin Android APK shell (app.lectio.wiki & self-hosted servers)
 site/              Static marketing & documentation site for https://lectio.wiki
 ```
 

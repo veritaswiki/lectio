@@ -1,5 +1,5 @@
-Lectio 0.2.0 · macOS Apple Silicon (https://lectio.wiki)
-========================================================
+Lectio 0.3.0 · macOS Desktop (https://lectio.wiki)
+==================================================
 
 安装
 ----
@@ -29,6 +29,6 @@ Lectio 0.2.0 · macOS Apple Silicon (https://lectio.wiki)
 
 注意
 ----
-- 这是 Apple Silicon（arm64）包，要求 macOS 12+。
+- 本安装包提供 Apple Silicon（arm64）与 Intel（x64）独立架构版本，要求 macOS 12+。
 - 桌面版完全本地离线运行，数据仅保存在你的 Mac 本机；在线版请访问 https://app.lectio.wiki 。
 - 未使用 Apple Developer ID 公证；ad-hoc 签名只解决本机启动，不改变分发信任级别。

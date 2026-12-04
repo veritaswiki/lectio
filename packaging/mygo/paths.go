@@ -56,6 +56,7 @@ func resolveResourcesDir(frameworkResourcesDir string) (string, error) {
 		return "", err
 	}
 	candidates := []string{
+		filepath.Dir(exe),
 		filepath.Join(filepath.Dir(exe), "resources"),
 		filepath.Join(filepath.Dir(exe), "..", "resources"),
 	}

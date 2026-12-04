@@ -40,5 +40,30 @@ jobs:
       - name: Python Memory Engine Tests
         run: npm run test:engine
 
-      - name: Go Desktop Shell Tests
-        run: (cd packaging/mygo && go test -v ./...)
+      - name: Go Desktop Shell Tests & Multi-Platform Compile Check
+        run: |
+          cd packaging/mygo
+          go test -v ./...
+          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o /tmp/lectio-darwin-arm64 .
+          CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go build -o /tmp/lectio-darwin-amd64 .
+          CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o /tmp/lectio-linux-amd64 .
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o /tmp/lectio-windows-amd64.exe .
+          rm -f /tmp/lectio-*
+
+  android-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Android Unit Tests & Release APK Build Check
+        working-directory: packaging/android
+        run: gradle testReleaseUnitTest assembleRelease --no-daemon

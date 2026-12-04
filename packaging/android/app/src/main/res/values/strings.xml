@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Lectio</string>
+    <string name="shortcut_server_short">切换服务器</string>
+    <string name="shortcut_server_long">切换 Lectio 服务器地址</string>
+    <string name="exit_confirm">再按一次退出 Lectio</string>
+    <string name="server_dialog_title">Lectio 服务器地址</string>
+    <string name="server_dialog_hint">https://app.lectio.wiki 或自托管地址</string>
+    <string name="server_dialog_save">保存并连接</string>
+    <string name="server_dialog_reset">恢复官方在线版</string>
+    <string name="server_dialog_cancel">取消</string>
+    <string name="server_invalid_url">请输入有效的 http:// 或 https:// 地址</string>
+    <string name="offline_title">暂时无法连接到 Lectio</string>
+    <string name="offline_retry">重试连接</string>
+    <string name="offline_switch_server">切换服务器</string>
+    <string name="download_started">已开始下载：%1$s</string>
+    <string name="download_saved">已保存到下载目录：%1$s</string>
+    <string name="download_failed">导出文件失败</string>
+</resources>
