@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from array import array
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 import json
 import math
@@ -11,7 +12,7 @@ from pathlib import Path
 import struct
 import sys
 import tempfile
-from typing import Any, Final, Mapping
+from typing import Any, Final
 
 from engine.rows import (
     CardMeta,
@@ -26,6 +27,7 @@ CURVE_FLOATS: Final[int] = 128
 CURVE_PART_BYTES: Final[int] = CURVE_FLOATS * 4  # 512 bytes
 CURVE_RECORD_BYTES: Final[int] = 8 + 2 * CURVE_PART_BYTES  # 1,032 bytes (<q + 2 * 512B)
 CURVE_HEADER_BYTES: Final[int] = 4  # <I uint32 count
+SIDECAR_SCHEMA_VERSION: Final[int] = 1
 
 
 @dataclass
@@ -55,12 +57,26 @@ class EngineSidecarState:
     def from_json_dict(cls, meta: Mapping[str, Any]) -> EngineSidecarState:
         if not isinstance(meta, Mapping):
             raise ValueError("Sidecar metadata must be a JSON object")
+
+        for version_key in ("schema_version", "version"):
+            if version_key in meta:
+                try:
+                    ver = strict_int(meta[version_key], version_key)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(f"Invalid sidecar {version_key}: {exc}") from exc
+                if ver != SIDECAR_SCHEMA_VERSION:
+                    raise ValueError(
+                        f"Unsupported sidecar {version_key}: expected {SIDECAR_SCHEMA_VERSION}, got {ver}"
+                    )
+
         try:
             raw_cards = meta["cards"]
             raw_last_ms = meta["last_review_ms"]
             raw_card_state = meta["card_state"]
             raw_seen = meta["seen_cards"]
             epoch_ms = strict_int(meta["epoch_ms"], "epoch_ms")
+            if epoch_ms < 0:
+                raise ValueError(f"epoch_ms must be >= 0, got {epoch_ms}")
             rollover_phase_ms = validate_rollover_phase_ms(meta["rollover_phase_ms"])
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError(f"Malformed sidecar metadata: {exc}") from exc
@@ -144,13 +160,24 @@ def atomic_write_bytes(target: Path, payload: bytes) -> None:
         suffix=".tmp",
     )
     tmp_path = Path(tmp_name)
+    fd_handed_off = False
     try:
         with os.fdopen(fd, "wb") as fh:
+            fd_handed_off = True
             fh.write(payload)
             fh.flush()
+            os.fsync(fh.fileno())
         os.replace(tmp_path, target)
     except BaseException:
-        tmp_path.unlink(missing_ok=True)
+        if not fd_handed_off:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
         raise
 
 
@@ -247,7 +274,11 @@ def save_sidecar_state(path: Path, state: EngineSidecarState) -> int:
 def load_sidecar_state(path: Path) -> EngineSidecarState:
     """Load and validate EngineSidecarState from `.bin.sidecar.json`."""
     try:
-        parsed = json.loads(path.read_text(encoding="utf-8"))
+        raw_text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"Corrupt sidecar UTF-8 in {path}: {exc}") from exc
+    try:
+        parsed = json.loads(raw_text)
     except json.JSONDecodeError as exc:
         raise ValueError(f"Corrupt sidecar JSON in {path}: {exc}") from exc
     return EngineSidecarState.from_json_dict(parsed)

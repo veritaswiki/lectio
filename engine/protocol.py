@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import sys
-from typing import Any, Final, Mapping, TextIO
+from typing import Any, Final, TextIO
 
 from engine.model import RwkvSrsEngine
 from engine.runtime import GpuError, UndoUnavailableError
 
 MAX_HTTP_RPC_BODY_BYTES: Final[int] = 16 * 1024 * 1024
+MAX_STDIO_RPC_LINE_BYTES: Final[int] = MAX_HTTP_RPC_BODY_BYTES
+_DRAIN_CHUNK_BYTES: Final[int] = 65_536
 
 
 def _strict_optional_bool(value: Any, field_name: str, *, default: bool) -> bool:
@@ -25,6 +28,85 @@ def _write_ndjson_line(stream: TextIO, payload: Mapping[str, Any]) -> None:
     """Serialize a single JSON object on one line and flush stdout immediately."""
     line = json.dumps(payload, separators=(",", ":"), allow_nan=False)
     print(line, file=stream, flush=True)
+
+
+def _line_too_long_error(max_line_bytes: int) -> dict[str, Any]:
+    return {
+        "id": None,
+        "ok": False,
+        "error": {
+            "type": "ValueError",
+            "message": f"NDJSON request line exceeds limit of {max_line_bytes} bytes",
+        },
+    }
+
+
+def _read_bounded_stdio_line(
+    in_stream: TextIO,
+    max_line_bytes: int,
+) -> tuple[str | None, dict[str, Any] | None]:
+    """Read a single bounded line from `in_stream`, draining oversized lines cleanly.
+
+    Returns:
+      - `(line, None)` on a valid line within `max_line_bytes`.
+      - `(None, None)` on EOF.
+      - `(None, error_envelope)` on oversized line or `UnicodeDecodeError`.
+    """
+    raw_buffer: Any = getattr(in_stream, "buffer", None)
+    if raw_buffer is not None and hasattr(raw_buffer, "readline"):
+        raw_chunk: bytes = raw_buffer.readline(max_line_bytes + 1)
+        if not raw_chunk:
+            return None, None
+
+        if len(raw_chunk) > max_line_bytes:
+            if not raw_chunk.endswith(b"\n"):
+                while True:
+                    discarded: bytes = raw_buffer.readline(_DRAIN_CHUNK_BYTES)
+                    if not discarded or discarded.endswith(b"\n"):
+                        break
+                return None, _line_too_long_error(max_line_bytes)
+            if len(raw_chunk.rstrip(b"\r\n")) > max_line_bytes:
+                return None, _line_too_long_error(max_line_bytes)
+
+        try:
+            return raw_chunk.decode("utf-8"), None
+        except UnicodeDecodeError as exc:
+            return None, {
+                "id": None,
+                "ok": False,
+                "error": {"type": "UnicodeDecodeError", "message": str(exc)},
+            }
+
+    try:
+        text_chunk = in_stream.readline(max_line_bytes + 1)
+    except UnicodeDecodeError as exc:
+        return None, {
+            "id": None,
+            "ok": False,
+            "error": {"type": "UnicodeDecodeError", "message": str(exc)},
+        }
+
+    if not text_chunk:
+        return None, None
+
+    oversized = False
+    if len(text_chunk) > max_line_bytes and not text_chunk.endswith("\n"):
+        oversized = True
+    elif len(text_chunk.rstrip("\r\n").encode("utf-8")) > max_line_bytes:
+        oversized = True
+
+    if oversized:
+        if not text_chunk.endswith("\n"):
+            while True:
+                try:
+                    discarded_text = in_stream.readline(_DRAIN_CHUNK_BYTES)
+                except UnicodeDecodeError:
+                    break
+                if not discarded_text or discarded_text.endswith("\n"):
+                    break
+        return None, _line_too_long_error(max_line_bytes)
+
+    return text_chunk, None
 
 
 def dispatch_rpc(engine: RwkvSrsEngine, req: Any) -> dict[str, Any]:
@@ -123,12 +205,23 @@ def serve_stdio(
     *,
     stdin: TextIO | None = None,
     stdout: TextIO | None = None,
+    max_line_bytes: int = MAX_STDIO_RPC_LINE_BYTES,
 ) -> None:
     """Serve strict single-line NDJSON RPC over `stdin`/`stdout` until EOF or `shutdown`."""
+    if isinstance(max_line_bytes, bool) or not isinstance(max_line_bytes, int) or max_line_bytes <= 0:
+        raise ValueError(f"max_line_bytes must be a positive int, got {max_line_bytes!r}")
+
     in_stream = sys.stdin if stdin is None else stdin
     out_stream = sys.stdout if stdout is None else stdout
 
-    for raw_line in in_stream:
+    while True:
+        raw_line, read_error = _read_bounded_stdio_line(in_stream, max_line_bytes)
+        if read_error is not None:
+            _write_ndjson_line(out_stream, read_error)
+            continue
+        if raw_line is None:
+            break
+
         line = raw_line.strip()
         if not line:
             continue

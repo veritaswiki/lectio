@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import math
-from typing import Any, Final, Mapping, TypedDict
+from typing import Any, Final, TypedDict
 
 from engine.runtime import DEFAULT_EPOCH_MS, DEFAULT_ROLLOVER_PHASE_MS
 
