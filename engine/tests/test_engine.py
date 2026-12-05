@@ -1233,5 +1233,344 @@ class TestLiveSubprocessWorkerIntegration(unittest.TestCase):
                 proc.stderr.close()
 
 
+
+class TestDoctrineInvariantsAndProperties(unittest.TestCase):
+    """Deterministic property-based and boundary invariant tests (seed=20261205)."""
+
+    def test_strict_int_ssot_and_row_boundaries(self) -> None:
+        from engine.rows import _strict_int, strict_int
+
+        self.assertIs(_strict_int, strict_int)
+        self.assertEqual(strict_int(42, "x"), 42)
+        self.assertEqual(strict_int("42", "x"), 42)
+        self.assertEqual(strict_int(42.0, "x"), 42)
+
+        for bad_type in (True, False, 1.5, float("nan"), float("inf"), float("-inf")):
+            with self.assertRaises(TypeError):
+                strict_int(bad_type, "x")
+        for bad_val in ("", "abc", "1.5", "nan"):
+            with self.assertRaises(ValueError):
+                strict_int(bad_val, "x")
+
+        base_v1 = {
+            "card_id": 10,
+            "timestamp_ms": DEFAULT_EPOCH_MS + 10_000,
+            "duration_ms": 1500,
+            "rating": 3,
+        }
+        with self.assertRaises(ValueError):
+            to_v1_process_row({**base_v1, "duration_ms": -1}, prev_ms=None, prev_state=None)
+        for bad_state in (-1, 4, 99):
+            with self.assertRaises(ValueError):
+                to_v1_process_row({**base_v1, "state": bad_state}, prev_ms=None, prev_state=None)
+        with self.assertRaises(TypeError):
+            to_v1_process_row({**base_v1, "state": True}, prev_ms=None, prev_state=None)
+        # Valid explicit boundary states 0..3 succeed
+        for valid_state in (0, 1, 2, 3):
+            row = to_v1_process_row({**base_v1, "state": valid_state}, prev_ms=None, prev_state=None)
+            self.assertEqual(row["state"], valid_state)
+
+        base_v5 = {
+            "card_id": 20,
+            "timestamp_ms": 1_700_000_010_000,
+            "duration_ms": 2000,
+            "rating": 3,
+        }
+        with self.assertRaises(ValueError):
+            to_v5o_answer_row({**base_v5, "duration_ms": -5}, is_first=True, ordinal=0)
+        with self.assertRaises(ValueError):
+            to_v5o_answer_row(
+                {**base_v5, "review_start_ms": 1_700_000_010_001},
+                is_first=True,
+                ordinal=0,
+            )
+        with self.assertRaises(ValueError):
+            to_v5o_answer_row({**base_v5, "source_ordinal": -1}, is_first=True, ordinal=0)
+        with self.assertRaises(ValueError):
+            to_v5o_answer_row(base_v5, is_first=True, ordinal=-1)
+        for bad_flag in ("false", "true", 0, 1):
+            with self.assertRaises(TypeError):
+                to_v5o_answer_row(
+                    {**base_v5, "is_original_first_review": bad_flag},
+                    is_first=True,
+                    ordinal=0,
+                )
+        row_v5 = to_v5o_answer_row(
+            {**base_v5, "is_original_first_review": False, "duration_ms": 0},
+            is_first=True,
+            ordinal=0,
+        )
+        self.assertIs(row_v5["is_original_first_review"], False)
+        self.assertEqual(row_v5["review_start_ms"], row_v5["review_finish_ms"])
+
+    def test_property_process_review_undo_full_state_identity(self) -> None:
+        import random
+
+        rng = random.Random(20261205)
+
+        def snapshot(eng: RwkvSrsEngine) -> dict[str, Any]:
+            return {
+                "cards": {k: dict(v) for k, v in eng.cards.items()},
+                "sorted_ids": list(eng._sorted_card_ids_snapshot()),
+                "last_review_ms": dict(eng.last_review_ms),
+                "card_state": dict(eng.card_state),
+                "seen_cards": set(eng.seen_cards),
+                "curves": {k: (list(v[0]), list(v[1])) for k, v in eng.curves.items()},
+                "history_events": [dict(ev) for ev in eng.history_events],
+            }
+
+        for version in ("v1", "v5o"):
+            fake_rt = FakeRwkvRuntime(version=version)
+            eng = RwkvSrsEngine(
+                model_path=f"/fake/{version}.safetensors",
+                undo_limit=64,
+                runtime=fake_rt,
+            )
+            initial_cids = sorted(rng.sample(range(1, 30), 6))
+            eng.register_cards([{"card_id": cid, "note_id": cid * 10} for cid in initial_cids])
+            # Prime sorted card cache before reviews
+            self.assertEqual(eng._sorted_card_ids_snapshot(), initial_cids)
+
+            ts = 1_700_000_000_000
+            # Single-step process_review -> undo identity across registered & unregistered cards
+            for step in range(25):
+                before = snapshot(eng)
+                cid = rng.choice(initial_cids + list(range(100, 120)))
+                ts += rng.randint(1_000, 100_000)
+                ev = {
+                    "card_id": cid,
+                    "timestamp_ms": ts,
+                    "duration_ms": rng.randint(0, 8_000),
+                    "rating": rng.randint(1, 4),
+                    "note_id": cid * 100,
+                }
+                eng.process_review(ev, undoable=True)
+                self.assertIn(cid, eng.cards)
+                self.assertEqual(eng._sorted_card_ids_snapshot(), sorted(eng.cards))
+                eng.undo()
+                self.assertEqual(snapshot(eng), before)
+
+            # Multi-step sequence followed by full unwind
+            checkpoints: list[dict[str, Any]] = []
+            for _ in range(15):
+                checkpoints.append(snapshot(eng))
+                cid = rng.choice(initial_cids + list(range(200, 215)))
+                ts += rng.randint(1_000, 50_000)
+                eng.process_review(
+                    {
+                        "card_id": cid,
+                        "timestamp_ms": ts,
+                        "duration_ms": rng.randint(0, 5_000),
+                        "rating": rng.randint(1, 4),
+                    },
+                    undoable=True,
+                )
+            while checkpoints:
+                expected = checkpoints.pop()
+                eng.undo()
+                self.assertEqual(snapshot(eng), expected)
+            eng.close()
+
+    def test_model_curve_param_and_timestamp_invariants(self) -> None:
+        fake_rt = FakeRwkvRuntime(version="v1")
+        eng = RwkvSrsEngine(model_path="/fake/v1.safetensors", runtime=fake_rt)
+        eng.register_cards([{"card_id": 1}])
+
+        # predict_cards rejects non-integer floats and bools
+        for bad_ts in (123.7, float("nan"), float("inf"), True):
+            with self.assertRaises(TypeError):
+                eng.predict_cards(timestamp_ms=bad_ts)  # type: ignore[arg-type]
+
+        ev = {"card_id": 1, "timestamp_ms": 1_700_000_010_000, "duration_ms": 1500, "rating": 3}
+
+        # Invalid target_retention in process_review
+        for bad_ret in (0.0, 1.0, -0.5, 1.2, float("nan"), float("inf"), float("-inf")):
+            with self.assertRaises(ValueError):
+                eng.process_review(ev, target_retention=bad_ret)
+        for bad_ret_type in (True, False, "0.9"):
+            with self.assertRaises(TypeError):
+                eng.process_review(ev, target_retention=bad_ret_type)  # type: ignore[arg-type]
+
+        # Invalid return_curve_points in process_review
+        for bad_pts in ([-1.0], [60.0, -0.01], [float("nan")], [float("inf")]):
+            with self.assertRaises(ValueError):
+                eng.process_review(ev, return_curve_points=bad_pts)
+        for bad_pts_type in ([True], ["60"], "60"):
+            with self.assertRaises(TypeError):
+                eng.process_review(ev, return_curve_points=bad_pts_type)  # type: ignore[arg-type]
+
+        # Ensure failed validations did not mutate engine state
+        self.assertEqual(eng.runtime.processed_review_count, 0)
+
+        # Valid review with horizon 0.0 succeeds
+        ok_res = eng.process_review(ev, return_curve_points=[0.0, 60.0], target_retention=0.9)
+        self.assertEqual(ok_res["curve"]["horizons_sec"], [0.0, 60.0])
+
+        # Invalid params in query_curve
+        for bad_ret in (0.0, 1.0, -0.1, float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                eng.query_curve(card_id=1, target_retentions=[0.9, bad_ret])
+        for bad_ret_type in ([True], ["0.9"], "0.9"):
+            with self.assertRaises(TypeError):
+                eng.query_curve(card_id=1, target_retentions=bad_ret_type)  # type: ignore[arg-type]
+        for bad_h in ([-1.0], [float("nan")], [float("-inf")]):
+            with self.assertRaises(ValueError):
+                eng.query_curve(card_id=1, horizons_sec=bad_h)
+        for bad_h_type in ([False], ["60"], "60"):
+            with self.assertRaises(TypeError):
+                eng.query_curve(card_id=1, horizons_sec=bad_h_type)  # type: ignore[arg-type]
+
+        q_ok = eng.query_curve(card_id=1, horizons_sec=[0.0, 3600.0], target_retentions=[0.85])
+        self.assertEqual(q_ok["horizons_sec"], [0.0, 3600.0])
+        eng.close()
+
+    def test_property_curves_binary_roundtrip_and_corruption_rejection(self) -> None:
+        import random
+        import struct
+
+        rng = random.Random(20261205)
+        for _ in range(10):
+            n_cards = rng.randint(0, 8)
+            cids = rng.sample(range(-1000, 10000), n_cards)
+            curves: dict[int, ReviewCurve] = {}
+            for cid in cids:
+                c0 = array("f", [rng.uniform(-50.0, 50.0) for _ in range(CURVE_FLOATS)])
+                c1 = array("f", [rng.uniform(-50.0, 50.0) for _ in range(CURVE_FLOATS)])
+                curves[cid] = (c0, c1)
+            encoded = encode_curves_binary(curves)
+            decoded = decode_curves_binary(encoded)
+            self.assertEqual(set(decoded.keys()), set(curves.keys()))
+            for cid, (c0, c1) in curves.items():
+                self.assertEqual(list(decoded[cid][0]), list(c0))
+                self.assertEqual(list(decoded[cid][1]), list(c1))
+
+        # Non-finite values rejected by encode_curves_binary
+        for bad_val in (float("nan"), float("inf"), float("-inf")):
+            bad_c0 = array("f", [0.0] * CURVE_FLOATS)
+            bad_c0[7] = bad_val
+            good = array("f", [0.5] * CURVE_FLOATS)
+            with self.assertRaises(ValueError):
+                encode_curves_binary({1: (bad_c0, good)})
+            with self.assertRaises(ValueError):
+                encode_curves_binary({1: (good, bad_c0)})
+
+            # Non-finite values rejected by decode_curves_binary
+            raw_bad_c0 = struct.pack("<Iq", 1, 1) + bad_c0.tobytes() + good.tobytes()
+            raw_bad_c1 = struct.pack("<Iq", 1, 1) + good.tobytes() + bad_c0.tobytes()
+            with self.assertRaises(ValueError):
+                decode_curves_binary(raw_bad_c0)
+            with self.assertRaises(ValueError):
+                decode_curves_binary(raw_bad_c1)
+
+        # Duplicate card_id rejected by decode_curves_binary
+        good = array("f", [0.25] * CURVE_FLOATS)
+        rec = struct.pack("<q", 42) + good.tobytes() + good.tobytes()
+        dup_raw = struct.pack("<I", 2) + rec + rec
+        with self.assertRaises(ValueError):
+            decode_curves_binary(dup_raw)
+
+    def test_sidecar_malformed_payloads_raise_value_error(self) -> None:
+        def valid_sidecar() -> dict[str, Any]:
+            return {
+                "epoch_ms": DEFAULT_EPOCH_MS,
+                "rollover_phase_ms": DEFAULT_ROLLOVER_PHASE_MS,
+                "cards": [{"card_id": 1, "note_id": 10}],
+                "last_review_ms": {"1": 1_700_000_000_000},
+                "card_state": {"1": 2},
+                "seen_cards": [1],
+                "history_events": [{"card_id": 1, "rating": 3}],
+            }
+
+        # Sanity check valid payload
+        ok = EngineSidecarState.from_json_dict(valid_sidecar())
+        self.assertEqual(ok.card_state, {1: 2})
+
+        bad_cases: list[dict[str, Any]] = [
+            {**valid_sidecar(), "epoch_ms": True},
+            {**valid_sidecar(), "epoch_ms": 1.5},
+            {**valid_sidecar(), "rollover_phase_ms": False},
+            {**valid_sidecar(), "rollover_phase_ms": 12.5},
+            {**valid_sidecar(), "rollover_phase_ms": -1},
+            {**valid_sidecar(), "rollover_phase_ms": 86_400_000},
+            {**valid_sidecar(), "cards": [{"card_id": 1}, {"card_id": 1}]},
+            {**valid_sidecar(), "cards": [{"card_id": True}]},
+            {**valid_sidecar(), "last_review_ms": {"1": True}},
+            {**valid_sidecar(), "last_review_ms": {"1": 123.4}},
+            {**valid_sidecar(), "card_state": {"1": True}},
+            {**valid_sidecar(), "card_state": {"1": 1.5}},
+            {**valid_sidecar(), "card_state": {"1": -1}},
+            {**valid_sidecar(), "card_state": {"1": 4}},
+            {**valid_sidecar(), "seen_cards": [True]},
+            {**valid_sidecar(), "seen_cards": [1.5]},
+            {**valid_sidecar(), "history_events": ["not-a-dict"]},
+            {**valid_sidecar(), "history_events": [123]},
+        ]
+        for payload in bad_cases:
+            with self.assertRaises(ValueError, msg=f"Expected ValueError for {payload!r}"):
+                EngineSidecarState.from_json_dict(payload)
+
+    def test_protocol_strict_booleans_no_nan_and_http_413_limit(self) -> None:
+        import http.client
+        from engine.protocol import MAX_HTTP_RPC_BODY_BYTES, _write_ndjson_line
+
+        fake_rt = FakeRwkvRuntime(version="v1")
+        eng = RwkvSrsEngine(model_path="/fake/v1.safetensors", runtime=fake_rt)
+        ev = {"card_id": 1, "timestamp_ms": 1_700_000_010_000, "duration_ms": 1500, "rating": 3}
+
+        # Non-bool undoable / return_curves rejected as TypeError
+        for bad_bool in ("false", "true", 1, 0):
+            r1 = dispatch_rpc(
+                eng,
+                {"id": 1, "method": "process_review", "params": {"event": ev, "undoable": bad_bool}},
+            )
+            self.assertFalse(r1["ok"])
+            self.assertEqual(r1["error"]["type"], "TypeError")
+
+            r2 = dispatch_rpc(
+                eng,
+                {"id": 2, "method": "process_many", "params": {"events": [ev], "return_curves": bad_bool}},
+            )
+            self.assertFalse(r2["ok"])
+            self.assertEqual(r2["error"]["type"], "TypeError")
+
+        # None falls back to default True
+        r_none = dispatch_rpc(
+            eng,
+            {"id": 3, "method": "process_review", "params": {"event": ev, "undoable": None}},
+        )
+        self.assertTrue(r_none["ok"])
+        self.assertEqual(r_none["result"]["undo_depth"], 1)
+
+        # allow_nan=False in NDJSON writer
+        buf = io.StringIO()
+        with self.assertRaises(ValueError):
+            _write_ndjson_line(buf, {"id": 1, "ok": True, "result": float("nan")})
+        with self.assertRaises(ValueError):
+            _write_ndjson_line(buf, {"id": 1, "ok": True, "result": float("inf")})
+
+        # HTTP 413 when Content-Length > MAX_HTTP_RPC_BODY_BYTES (without sending/reading body)
+        server = create_http_server(eng, "127.0.0.1", 0)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.putrequest("POST", "/rpc")
+            conn.putheader("Content-Type", "application/json")
+            conn.putheader("Content-Length", str(MAX_HTTP_RPC_BODY_BYTES + 1))
+            conn.endheaders()
+            resp = conn.getresponse()
+            self.assertEqual(resp.status, 413)
+            body = json.loads(resp.read().decode("utf-8"))
+            conn.close()
+            self.assertEqual(body["id"], None)
+            self.assertFalse(body["ok"])
+            self.assertEqual(body["error"]["type"], "ValueError")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+            eng.close()
+
 if __name__ == "__main__":
     unittest.main()

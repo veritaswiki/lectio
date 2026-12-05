@@ -21,6 +21,7 @@ from engine.rows import (
     CardMeta,
     next_card_state,
     normalize_card_meta,
+    strict_int,
     to_v1_process_row,
     to_v1_query_row,
     to_v5o_answer_row,
@@ -124,14 +125,45 @@ def apply_rt_fluency_calibration(
     return round(max(0.01, base * multiplier), 8)
 
 
-def _coerce_card_id(value: Any) -> int:
-    if isinstance(value, bool):
-        raise TypeError("card_id must be int, not bool")
-    if isinstance(value, float):
-        if not value.is_integer():
-            raise TypeError(f"card_id must be an integer value, got {value!r}")
-        return int(value)
-    return int(value)
+def _validate_target_retention(value: Any, field_name: str = "target_retention") -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(
+            f"{field_name} must be a numeric value in (0, 1), got {type(value).__name__}"
+        )
+    fval = float(value)
+    if not math.isfinite(fval) or not (0.0 < fval < 1.0):
+        raise ValueError(
+            f"{field_name} must be finite and strictly in (0, 1), got {value!r}"
+        )
+    return fval
+
+
+def _validate_target_retentions(
+    values: Sequence[float],
+    field_name: str = "target_retentions",
+) -> list[float]:
+    if isinstance(values, (str, bytes)):
+        raise TypeError(f"{field_name} must be a sequence of finite numeric values in (0, 1)")
+    return [_validate_target_retention(r, field_name) for r in values]
+
+
+def _validate_horizons_sec(
+    values: Sequence[float],
+    field_name: str = "horizons_sec",
+) -> list[float]:
+    if isinstance(values, (str, bytes)):
+        raise TypeError(f"{field_name} must be a sequence of finite numeric values >= 0")
+    validated: list[float] = []
+    for item in values:
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            raise TypeError(
+                f"{field_name} items must be numeric values >= 0, got {type(item).__name__}"
+            )
+        fval = float(item)
+        if not math.isfinite(fval) or fval < 0.0:
+            raise ValueError(f"{field_name} items must be finite and >= 0, got {item!r}")
+        validated.append(fval)
+    return validated
 
 
 class RwkvSrsEngine:
@@ -246,7 +278,18 @@ class RwkvSrsEngine:
     ) -> dict[str, Any]:
         with self._lock:
             t0 = time.perf_counter()
-            cid = _coerce_card_id(event["card_id"])
+            validated_horizons = (
+                _validate_horizons_sec(return_curve_points, "return_curve_points")
+                if return_curve_points is not None
+                else None
+            )
+            validated_retention = (
+                _validate_target_retention(target_retention, "target_retention")
+                if target_retention is not None
+                else None
+            )
+
+            cid = strict_int(event["card_id"], "card_id")
             card_meta = self.cards.get(cid)
             auto_registered = card_meta is None
             if card_meta is None:
@@ -265,7 +308,7 @@ class RwkvSrsEngine:
                     prev_state=prev_state,
                     epoch_ms=self.epoch_ms,
                 )
-                finish_ms = int(event["timestamp_ms"])
+                finish_ms = strict_int(event["timestamp_ms"], "timestamp_ms")
                 rating = v1_row["rating"]
                 post_state = next_card_state(prev_state, rating)
                 if undoable and self.undo_limit > 0:
@@ -275,17 +318,15 @@ class RwkvSrsEngine:
 
                 self.curves[cid] = curve
                 curve_summary: dict[str, Any] | None = {}
-                if return_curve_points:
-                    horizons = [float(h) for h in return_curve_points]
+                if validated_horizons:
                     probs = self.backend.get_probability_many(
-                        [curve] * len(horizons), horizons
+                        [curve] * len(validated_horizons), validated_horizons
                     )
-                    curve_summary["horizons_sec"] = horizons
+                    curve_summary["horizons_sec"] = validated_horizons
                     curve_summary["probabilities"] = probs
-                if target_retention is not None:
-                    ret = float(target_retention)
-                    ivl = self.backend.get_interval(curve, ret)
-                    curve_summary["target_retention"] = ret
+                if validated_retention is not None:
+                    ivl = self.backend.get_interval(curve, validated_retention)
+                    curve_summary["target_retention"] = validated_retention
                     curve_summary["recommended_interval_sec"] = ivl
                     curve_summary["recommended_interval_days"] = (
                         ivl / SECONDS_PER_DAY if ivl is not None else None
@@ -315,6 +356,7 @@ class RwkvSrsEngine:
                 self._meta_undo_stack.append(
                     {
                         "card_id": cid,
+                        "auto_registered": auto_registered,
                         "prev_ms": prev_ms,
                         "prev_state": prev_state,
                         "was_seen": was_seen,
@@ -361,7 +403,7 @@ class RwkvSrsEngine:
                 v1_rows: list[dict[str, Any]] = []
                 row_card_ids: list[int] = []
                 for ev in events:
-                    cid = _coerce_card_id(ev["card_id"])
+                    cid = strict_int(ev["card_id"], "card_id")
                     if cid not in staged_cards:
                         staged_cards[cid] = normalize_card_meta(ev)
                         cards_added = True
@@ -376,7 +418,7 @@ class RwkvSrsEngine:
                     )
                     v1_rows.append(dict(row))
                     row_card_ids.append(cid)
-                    staged_last_ms[cid] = int(ev["timestamp_ms"])
+                    staged_last_ms[cid] = strict_int(ev["timestamp_ms"], "timestamp_ms")
                     staged_state[cid] = next_card_state(prev_st, row["rating"])
                     staged_seen.add(cid)
                     staged_events.append(dict(ev))
@@ -399,7 +441,7 @@ class RwkvSrsEngine:
             else:
                 v5_rows: list[dict[str, Any]] = []
                 for offset, ev in enumerate(events):
-                    cid = _coerce_card_id(ev["card_id"])
+                    cid = strict_int(ev["card_id"], "card_id")
                     if cid not in staged_cards:
                         staged_cards[cid] = normalize_card_meta(ev)
                         cards_added = True
@@ -446,11 +488,9 @@ class RwkvSrsEngine:
     ) -> dict[str, Any]:
         with self._lock:
             t0 = time.perf_counter()
-            if isinstance(timestamp_ms, bool):
-                raise TypeError("timestamp_ms must be int, not bool")
-            target_ms = int(timestamp_ms)
+            target_ms = strict_int(timestamp_ms, "timestamp_ms")
             cids = (
-                [_coerce_card_id(c) for c in card_ids]
+                [strict_int(c, "card_id") for c in card_ids]
                 if card_ids is not None
                 else self._sorted_card_ids_snapshot()
             )
@@ -537,23 +577,25 @@ class RwkvSrsEngine:
                 raise ValueError(
                     f"Model version {self.runtime.model_version!r} does not support RWKV-Curve."
                 )
-            cid = _coerce_card_id(card_id)
+            cid = strict_int(card_id, "card_id")
             curve = self.curves.get(cid)
             if curve is None:
                 raise KeyError(f"No processed RWKV-Curve cached for card_id={cid}.")
 
-            horizons = (
-                [float(h) for h in horizons_sec]
-                if horizons_sec
-                else list(DEFAULT_CURVE_HORIZONS_SEC)
+            validated_horizons = (
+                _validate_horizons_sec(horizons_sec, "horizons_sec")
+                if horizons_sec is not None
+                else []
             )
+            horizons = validated_horizons if validated_horizons else list(DEFAULT_CURVE_HORIZONS_SEC)
             probs = self.backend.get_probability_many([curve] * len(horizons), horizons)
 
-            targets = (
-                [float(r) for r in target_retentions]
-                if target_retentions
-                else list(DEFAULT_TARGET_RETENTIONS)
+            validated_targets = (
+                _validate_target_retentions(target_retentions, "target_retentions")
+                if target_retentions is not None
+                else []
             )
+            targets = validated_targets if validated_targets else list(DEFAULT_TARGET_RETENTIONS)
             intervals: dict[str, dict[str, float | None]] = {}
             for r in targets:
                 ivl = self.backend.get_interval(curve, r)
@@ -578,6 +620,9 @@ class RwkvSrsEngine:
             if self._meta_undo_stack:
                 snap = self._meta_undo_stack.pop()
                 cid = snap["card_id"]
+                if snap.get("auto_registered"):
+                    self.cards.pop(cid, None)
+                    self._sorted_card_ids = None
                 if snap["prev_ms"] is None:
                     self.last_review_ms.pop(cid, None)
                 else:
@@ -690,7 +735,7 @@ class RwkvSrsEngine:
                 new_cards[meta["card_id"]] = meta
 
             retained_events = [
-                dict(ev) for ev in events if _coerce_card_id(ev["card_id"]) in new_cards
+                dict(ev) for ev in events if strict_int(ev["card_id"], "card_id") in new_cards
             ]
             new_last_ms: dict[int, int] = {}
             new_card_state: dict[int, int] = {}
@@ -700,7 +745,7 @@ class RwkvSrsEngine:
             if self.runtime.model_version == "v5o":
                 v5_rows: list[dict[str, Any]] = []
                 for idx, ev in enumerate(retained_events):
-                    cid = _coerce_card_id(ev["card_id"])
+                    cid = strict_int(ev["card_id"], "card_id")
                     prev_st = new_card_state.get(cid)
                     row_v5 = to_v5o_answer_row(
                         ev,
@@ -733,7 +778,7 @@ class RwkvSrsEngine:
                     v1_rows: list[dict[str, Any]] = []
                     row_cids: list[int] = []
                     for ev in retained_events:
-                        cid = _coerce_card_id(ev["card_id"])
+                        cid = strict_int(ev["card_id"], "card_id")
                         prev_ms = new_last_ms.get(cid)
                         prev_st = new_card_state.get(cid)
                         row_v1 = to_v1_process_row(
@@ -745,7 +790,7 @@ class RwkvSrsEngine:
                         )
                         v1_rows.append(dict(row_v1))
                         row_cids.append(cid)
-                        new_last_ms[cid] = int(ev["timestamp_ms"])
+                        new_last_ms[cid] = strict_int(ev["timestamp_ms"], "timestamp_ms")
                         new_card_state[cid] = next_card_state(prev_st, row_v1["rating"])
                         new_seen.add(cid)
 

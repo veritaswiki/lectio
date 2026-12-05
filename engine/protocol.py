@@ -5,15 +5,25 @@ from __future__ import annotations
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import sys
-from typing import Any, Mapping, TextIO
+from typing import Any, Final, Mapping, TextIO
 
 from engine.model import RwkvSrsEngine
 from engine.runtime import GpuError, UndoUnavailableError
 
+MAX_HTTP_RPC_BODY_BYTES: Final[int] = 16 * 1024 * 1024
+
+
+def _strict_optional_bool(value: Any, field_name: str, *, default: bool) -> bool:
+    if value is None:
+        return default
+    if not isinstance(value, bool):
+        raise TypeError(f"{field_name} must be bool, got {type(value).__name__}")
+    return value
+
 
 def _write_ndjson_line(stream: TextIO, payload: Mapping[str, Any]) -> None:
     """Serialize a single JSON object on one line and flush stdout immediately."""
-    line = json.dumps(payload, separators=(",", ":"))
+    line = json.dumps(payload, separators=(",", ":"), allow_nan=False)
     print(line, file=stream, flush=True)
 
 
@@ -58,14 +68,18 @@ def dispatch_rpc(engine: RwkvSrsEngine, req: Any) -> dict[str, Any]:
         elif method == "process_review":
             result = engine.process_review(
                 params["event"],
-                undoable=bool(params.get("undoable", True)),
+                undoable=_strict_optional_bool(
+                    params.get("undoable"), "undoable", default=True
+                ),
                 return_curve_points=params.get("return_curve_points"),
                 target_retention=params.get("target_retention", 0.90),
             )
         elif method == "process_many":
             result = engine.process_many(
                 params["events"],
-                return_curves=bool(params.get("return_curves", True)),
+                return_curves=_strict_optional_bool(
+                    params.get("return_curves"), "return_curves", default=True
+                ),
                 mode=params.get("mode", "fast"),
             )
         elif method in ("predict_all", "predict_cards"):
@@ -147,7 +161,7 @@ def create_http_server(engine: RwkvSrsEngine, host: str, port: int) -> Threading
 
     class RpcHttpHandler(BaseHTTPRequestHandler):
         def _send_json(self, status_code: int, payload: Mapping[str, Any]) -> None:
-            body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+            body = json.dumps(payload, separators=(",", ":"), allow_nan=False).encode("utf-8")
             self.send_response(status_code)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -168,6 +182,35 @@ def create_http_server(engine: RwkvSrsEngine, host: str, port: int) -> Threading
                 length = int(self.headers.get("Content-Length", "0"))
                 if length < 0:
                     raise ValueError("Negative Content-Length")
+            except ValueError as exc:
+                self._send_json(
+                    400,
+                    {
+                        "id": None,
+                        "ok": False,
+                        "error": {"type": type(exc).__name__, "message": str(exc)},
+                    },
+                )
+                return
+
+            if length > MAX_HTTP_RPC_BODY_BYTES:
+                self._send_json(
+                    413,
+                    {
+                        "id": None,
+                        "ok": False,
+                        "error": {
+                            "type": "ValueError",
+                            "message": (
+                                f"Request body too large: {length} bytes exceeds "
+                                f"limit of {MAX_HTTP_RPC_BODY_BYTES} bytes"
+                            ),
+                        },
+                    },
+                )
+                return
+
+            try:
                 raw = self.rfile.read(length)
                 req = json.loads(raw.decode("utf-8"))
             except (ValueError, UnicodeDecodeError) as exc:

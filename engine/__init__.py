@@ -17,7 +17,13 @@ from engine.checkpoint import (
     save_sidecar_state,
 )
 from engine.model import RwkvSrsEngine
-from engine.protocol import create_http_server, dispatch_rpc, serve_http, serve_stdio
+from engine.protocol import (
+    MAX_HTTP_RPC_BODY_BYTES,
+    create_http_server,
+    dispatch_rpc,
+    serve_http,
+    serve_stdio,
+)
 from engine.rows import (
     COLD_ELAPSED_SENTINEL,
     CardMeta,
@@ -28,6 +34,7 @@ from engine.rows import (
     compute_day_offset,
     next_card_state,
     normalize_card_meta,
+    strict_int,
     to_v1_process_row,
     to_v1_query_row,
     to_v5o_answer_row,
@@ -66,6 +73,7 @@ __all__ = [
     "ENGINE_DIR",
     "EngineSidecarState",
     "GpuError",
+    "MAX_HTTP_RPC_BODY_BYTES",
     "ModelCapabilitiesSnapshot",
     "ModelInfoSnapshot",
     "NativeRwkvRuntime",
@@ -97,6 +105,7 @@ __all__ = [
     "save_sidecar_state",
     "serve_http",
     "serve_stdio",
+    "strict_int",
     "to_v1_process_row",
     "to_v1_query_row",
     "to_v5o_answer_row",
