@@ -7,7 +7,12 @@ import { describe, it } from 'node:test';
 import { saveAsset } from '../server/assets.ts';
 import { createApiHandler } from '../server/router.ts';
 import { cleanImportedTitle } from '../server/vault/clipperAndConverters.ts';
-import { migrateLegacyVaultLayout } from '../server/vault/vaultFormat.ts';
+import {
+  extractFrontmatterId,
+  isValidDeterministicVaultId,
+  migrateLegacyVaultLayout,
+  sanitizeDeterministicVaultId,
+} from '../server/vault/vaultFormat.ts';
 import { createZipArchive, extractZipArchive } from '../server/vault/zipArchive.ts';
 import type {
   ChapterImportResult,
@@ -426,6 +431,289 @@ describe('OpenViking + LLM Wiki + GBrain 本地 Markdown Vault 与统一 I/O 管
           assert.equal(fontJson.data.read_font_family, 'sans');
         },
       );
+    });
+  });
+
+  it('活体教科书：固定 frontmatter id 首次导入绑定确定性 ID，且不误匹配正文 id 行', async () => {
+    await withTempStore(async (store) => {
+      await store.resetWorkspace(false);
+
+      const textbookDir = path.join(store.vaultDir, 'reading', '系统架构教材');
+      fs.mkdirSync(textbookDir, { recursive: true });
+      const textbookMd = [
+        '---',
+        'id: "canon-tb-001"',
+        'title: "复杂度控制与架构删减"',
+        'version: "1.0.0"',
+        'updated_at: "2026-12-05T08:00:00Z"',
+        'tags:',
+        '  - architecture',
+        '  - systems',
+        '---',
+        '',
+        '# 复杂度控制与架构删减',
+        '',
+        '## 第一节 删除检验',
+        '',
+        '- 检验任何封装或平行架构是否该留下的终极标尺是 {{删除检验 (Deletion Test)::若删除这一层后复杂度直接消失而非扩散到调用方，就立刻删掉}}，绝不被空壳欺骗。',
+        '',
+        '```yaml',
+        'id: "code-block-fake-id"',
+        'example: "{{不应在代码块中生卡::提示}}"',
+        '```',
+        '',
+      ].join('\r\n');
+      fs.writeFileSync(path.join(textbookDir, 'canon-tb-001.md'), textbookMd, 'utf8');
+
+      // 无 frontmatter 但正文含 `id:` 行的普通文档不应误绑定正文中的 id
+      const bodyIdOnlyMd = [
+        '# 正文含 id 字段示例',
+        '',
+        'id: "body-fake-id"',
+        '',
+        '这是一段不含挖空语法的普通说明文本。',
+      ].join('\n');
+      fs.writeFileSync(path.join(store.vaultDir, 'inbox', 'body-id-only.md'), bodyIdOnlyMd, 'utf8');
+
+      assert.equal(extractFrontmatterId(textbookMd), 'canon-tb-001');
+      assert.equal(extractFrontmatterId(bodyIdOnlyMd), null);
+
+      const syncRes = await store.syncVaultNow({ pullExternal: true });
+      assert.equal(syncRes.pulled_created, 2);
+
+      const canonTopic = store.getTopic('canon-tb-001');
+      assert.ok(canonTopic, '应直接绑定确定性 ID canon-tb-001');
+      assert.equal(canonTopic.id, 'canon-tb-001');
+      assert.equal(canonTopic.title, '复杂度控制与架构删减');
+
+      assert.equal(store.getTopic('body-fake-id'), null, '绝不可误匹配正文中的 id: 行');
+      const bodyOnlyTopic = store.listTopics().find((t) => t.title === '正文含 id 字段示例')!;
+      assert.match(bodyOnlyTopic.id, /^top_[0-9a-f]{12}$/);
+    });
+  });
+
+  it('活体教科书：同 id 修改正文二次同步原地无损更新（保留阅读进度、摘录、卡片调度状态并生成版本快照）', async () => {
+    await withTempStore(async (store) => {
+      await store.resetWorkspace(false);
+
+      const textbookDir = path.join(store.vaultDir, 'reading', '活体教材');
+      fs.mkdirSync(textbookDir, { recursive: true });
+      const initialMd = [
+        '---',
+        "id: 'canon-tb-002'",
+        'title: "演化式系统设计"',
+        'version: "1.0"',
+        '---',
+        '',
+        '# 演化式系统设计',
+        '',
+        '第一段：系统边界应围绕真实变更轴划分。',
+        '',
+        '- 核心原则：{{删除检验 (Deletion Test)::若删除这一层后复杂度直接消失而非扩散到调用方，就立刻删掉}}。',
+        '',
+      ].join('\n');
+      fs.writeFileSync(path.join(textbookDir, '演化式系统设计.md'), initialMd, 'utf8');
+
+      await store.syncVaultNow({ pullExternal: true });
+      const topicBefore = store.getTopic('canon-tb-002')!;
+      assert.equal(topicBefore.id, 'canon-tb-002');
+      const topicCountBefore = store.listTopics().length;
+
+      // 模拟用户阅读进度、停留时长、高亮摘录与卡片复习
+      store.updateTopic(topicBefore.id, {
+        read_offset: 420,
+        read_point_text: '系统边界应围绕真实变更轴划分',
+        add_dwell_ms: 15000,
+      });
+      const extRes = await store.createExtract({
+        topic_id: topicBefore.id,
+        text: '系统边界应围绕真实变更轴划分',
+        note_annotation: '架构评审重点',
+        block_index: 0,
+      });
+      const cardsBefore = (await store.listCardsWithLiveRecall()).filter((c) => c.topic_id === topicBefore.id);
+      assert.equal(cardsBefore.length, 1);
+      const targetCard = cardsBefore[0]!;
+      await store.submitReview({ card_id: targetCard.id, rating: 3, duration_ms: 2400 });
+
+      const reviewedCard = (await store.listCardsWithLiveRecall()).find((c) => c.id === targetCard.id)!;
+      assert.equal(reviewedCard.reps, 1);
+      assert.ok(reviewedCard.stability !== null && reviewedCard.stability > 0);
+      assert.ok(reviewedCard.last_review_at !== null);
+
+      // 修改磁盘上的同 ID Markdown 正文并再次同步
+      const canonicalDiskPath = path.join(store.vaultDir, 'reading', '活体教材', '演化式系统设计.md');
+      const updatedMd = fs
+        .readFileSync(canonicalDiskPath, 'utf8')
+        .replace('第一段：系统边界应围绕真实变更轴划分。', '第一段（v1.1 修订）：系统边界应围绕真实变更轴与数据所有权划分。\n\n新增补充段落：保持核心路径简洁。');
+      fs.writeFileSync(canonicalDiskPath, updatedMd, 'utf8');
+
+      const sync2 = await store.syncVaultNow({ pullExternal: true });
+      assert.equal(sync2.pulled_updates, 1);
+      assert.equal(sync2.pulled_created, 0);
+      assert.equal(store.listTopics().length, topicCountBefore, 'Topic 数量不应增加');
+
+      const topicAfter = store.getTopic('canon-tb-002')!;
+      assert.equal(topicAfter.id, 'canon-tb-002');
+      assert.match(topicAfter.body, /v1\.1 修订/);
+      assert.match(topicAfter.body, /新增补充段落/);
+      assert.equal(topicAfter.read_offset, 420, 'read_offset 必须保留');
+      assert.equal(topicAfter.read_point_text, '系统边界应围绕真实变更轴划分', 'read_point_text 必须保留');
+      assert.equal(topicAfter.dwell_ms, 15000, 'dwell_ms 必须保留');
+
+      const extractsAfter = store.listExtracts(topicAfter.id);
+      assert.equal(extractsAfter.length, 1);
+      assert.equal(extractsAfter[0]!.id, extRes.extract.id);
+      assert.equal(extractsAfter[0]!.note_annotation, '架构评审重点');
+
+      const cardsAfter = (await store.listCardsWithLiveRecall()).filter((c) => c.topic_id === topicAfter.id);
+      assert.equal(cardsAfter.length, 1, '不应重复创建卡片');
+      assert.equal(cardsAfter[0]!.id, reviewedCard.id);
+      assert.equal(cardsAfter[0]!.reps, reviewedCard.reps);
+      assert.equal(cardsAfter[0]!.state, reviewedCard.state);
+      assert.equal(cardsAfter[0]!.stability, reviewedCard.stability);
+      assert.equal(cardsAfter[0]!.difficulty, reviewedCard.difficulty);
+      assert.equal(cardsAfter[0]!.due_at, reviewedCard.due_at);
+      assert.equal(cardsAfter[0]!.last_review_at, reviewedCard.last_review_at);
+      assert.equal(cardsAfter[0]!.lapses, reviewedCard.lapses);
+
+      const { revisions } = store.listRevisions('topic', topicAfter.id);
+      assert.ok(revisions.length >= 1, '二次同步更新正文应生成版本快照');
+      assert.match(revisions[0]!.body_after, /v1\.1 修订/);
+    });
+  });
+
+  it('活体教科书：恶意/畸形 frontmatter id 安全拒绝并回退为随机 top_* ID', async () => {
+    assert.equal(isValidDeterministicVaultId('canon-tb-001'), true);
+    assert.equal(isValidDeterministicVaultId('../escape'), false);
+    assert.equal(isValidDeterministicVaultId('a/b'), false);
+    assert.equal(isValidDeterministicVaultId('a\\b'), false);
+    assert.equal(isValidDeterministicVaultId('has space'), false);
+    assert.equal(isValidDeterministicVaultId('a..b'), false);
+    assert.equal(isValidDeterministicVaultId('x'.repeat(129)), false);
+    assert.equal(sanitizeDeterministicVaultId('  canon_tb.01  '), 'canon_tb.01');
+    assert.equal(sanitizeDeterministicVaultId('../escape'), null);
+
+    await withTempStore(async (store) => {
+      await store.resetWorkspace(false);
+      const badCases = [
+        { file: 'bad-traversal.md', id: '../escape', title: '恶意路径穿越测试' },
+        { file: 'bad-slash.md', id: 'a/b', title: '恶意斜杠测试' },
+        { file: 'bad-space.md', id: 'has space', title: '恶意空格测试' },
+        { file: 'bad-long.md', id: 'k'.repeat(200), title: '超长 ID 测试' },
+      ];
+      for (const item of badCases) {
+        fs.writeFileSync(
+          path.join(store.vaultDir, 'inbox', item.file),
+          `---\nid: "${item.id}"\ntitle: "${item.title}"\n---\n\n# ${item.title}\n\n安全测试正文。\n`,
+          'utf8',
+        );
+      }
+
+      const syncRes = await store.syncVaultNow({ pullExternal: true });
+      assert.equal(syncRes.pulled_created, badCases.length);
+
+      const topics = store.listTopics();
+      for (const item of badCases) {
+        assert.equal(store.getTopic(item.id), null, `非法 ID ${item.id.slice(0, 16)} 不得入库`);
+        const found = topics.find((t) => t.title === item.title);
+        assert.ok(found, `应回退创建主题 ${item.title}`);
+        assert.match(found.id, /^top_[0-9a-f]{12}$/, '非法 ID 必须安全回退为随机 top_*');
+      }
+      assert.ok(!fs.existsSync(path.join(store.dataDir, 'escape.md')), '不得发生目录穿越写文件');
+    });
+  });
+
+  it('活体教科书：增量 {{关键词::直觉提示}} 卡片注册、多次同步严格幂等与普通文档零回归', async () => {
+    await withTempStore(async (store) => {
+      await store.resetWorkspace(false);
+
+      const clozeDocPath = path.join(store.vaultDir, 'reading', '增量挖空教科书.md');
+      fs.writeFileSync(
+        clozeDocPath,
+        [
+          '---',
+          'id: canon-tb-cloze-01',
+          'title: "增量挖空教科书"',
+          '---',
+          '',
+          '# 增量挖空教科书',
+          '',
+          '## 架构标尺',
+          '',
+          '- 检验任何封装或平行架构是否该留下的终极标尺是 {{删除检验 (Deletion Test)::若删除这一层后复杂度直接消失而非扩散到调用方，就立刻删掉}}，绝不被空壳欺骗。',
+          '- 避免在 `{{行内代码示例::不应生卡}}` 中误触发，但普通 {{间隔效应}} 应正常生卡。',
+          '',
+          '```ts',
+          'const ignored = "{{代码块挖空::不应生卡}}";',
+          '```',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+
+      // 不含挖空语法的普通 Markdown 文档
+      fs.writeFileSync(
+        path.join(store.vaultDir, 'reading', '普通参考文档.md'),
+        '---\nid: canon-tb-plain-01\ntitle: "普通参考文档"\n---\n\n# 普通参考文档\n\n纯正文说明，不包含任何双大括号语法。\n',
+        'utf8',
+      );
+
+      await store.syncVaultNow({ pullExternal: true });
+
+      const allCards1 = await store.listCardsWithLiveRecall();
+      const plainCards = allCards1.filter((c) => c.topic_id === 'canon-tb-plain-01');
+      assert.equal(plainCards.length, 0, '不含挖空语法的普通 Markdown 应保持 0 卡片');
+
+      const clozeCards1 = allCards1.filter((c) => c.topic_id === 'canon-tb-cloze-01');
+      assert.equal(clozeCards1.length, 2, '应准确注册 2 张挖空卡片并跳过代码块与行内代码');
+
+      const deletionCard = clozeCards1.find((c) => c.back === '删除检验 (Deletion Test)');
+      assert.ok(deletionCard, '应提取出删除检验卡片');
+      assert.equal(deletionCard.kind, 'cloze');
+      assert.equal(deletionCard.cloze_index, 1);
+      assert.equal(deletionCard.extract_id, null);
+      assert.equal(deletionCard.note_id, null);
+      assert.match(deletionCard.sync_key ?? '', /^vault-cloze:canon-tb-cloze-01:/);
+      assert.match(
+        deletionCard.front,
+        /\{\{c1::删除检验 \(Deletion Test\)::若删除这一层后复杂度直接消失而非扩散到调用方，就立刻删掉\}\}/,
+      );
+      assert.match(deletionCard.context_breadcrumb ?? '', /增量挖空教科书/);
+
+      const spacingCard = clozeCards1.find((c) => c.back === '间隔效应');
+      assert.ok(spacingCard, '应提取出简写挖空 {{间隔效应}}');
+      assert.match(spacingCard.front, /\{\{c1::间隔效应\}\}/);
+      assert.ok(spacingCard.front.includes('`{{行内代码示例::不应生卡}}`'), '行内代码文本应保留且不生卡');
+
+      // 复习第一张卡片，随后修改其他段落并执行二次与三次同步
+      await store.submitReview({ card_id: deletionCard.id, rating: 4, duration_ms: 1800 });
+      const reviewedDeletion = (await store.listCardsWithLiveRecall()).find((c) => c.id === deletionCard.id)!;
+
+      const diskText2 = fs
+        .readFileSync(clozeDocPath, 'utf8')
+        .replace('## 架构标尺', '前导新段落：增删其他段落不应破坏已有 sync_key。\n\n## 架构标尺')
+        .replace(
+          '若删除这一层后复杂度直接消失而非扩散到调用方，就立刻删掉',
+          '删掉这一层后复杂度直接消失而非转移给调用方，就立刻删掉',
+        );
+      fs.writeFileSync(clozeDocPath, diskText2, 'utf8');
+
+      await store.syncVaultNow({ pullExternal: true });
+      await store.syncVaultNow({ pullExternal: true });
+
+      const clozeCardsAfter = (await store.listCardsWithLiveRecall()).filter((c) => c.topic_id === 'canon-tb-cloze-01');
+      assert.equal(clozeCardsAfter.length, 2, '二次/三次同步绝不产生重复卡片');
+
+      const deletionAfter = clozeCardsAfter.find((c) => c.id === deletionCard.id)!;
+      assert.equal(deletionAfter.sync_key, deletionCard.sync_key, 'sync_key 必须保持稳定不变');
+      assert.match(deletionAfter.front, /删掉这一层后复杂度直接消失而非转移给调用方，就立刻删掉/, 'front 提示语更新应原地生效');
+      assert.equal(deletionAfter.reps, reviewedDeletion.reps);
+      assert.equal(deletionAfter.state, reviewedDeletion.state);
+      assert.equal(deletionAfter.stability, reviewedDeletion.stability);
+      assert.equal(deletionAfter.difficulty, reviewedDeletion.difficulty);
+      assert.equal(deletionAfter.due_at, reviewedDeletion.due_at);
+      assert.equal(deletionAfter.last_review_at, reviewedDeletion.last_review_at);
     });
   });
 });
