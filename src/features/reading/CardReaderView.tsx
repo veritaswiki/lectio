@@ -351,7 +351,7 @@ export function CardReaderView({
                 <span>遗忘 {card.lapses} 次</span>
               </>
             )}
-            {card.last_review_at && (
+            {card.last_review_at != null && card.last_review_at > 0 && (
               <>
                 <span>·</span>
                 <span>上次 {fmtAgo(card.last_review_at)}</span>

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { runArchitectureAudit } from '../scripts/arch-discipline.mjs';
+import { runPack3L1Audit } from '../scripts/check-pack3-l1.mjs';
 
 test('Enforceable architecture invariants hold across shared/, src/, and server/', () => {
   const result = runArchitectureAudit(process.cwd());
@@ -115,6 +116,81 @@ test('Architecture audit catches synthetic orphan, raw .db.prepare(), stray cons
       result.violations.privacyNoPii.some((msg) => msg.includes('Cloudflare account_id')),
       'should detect hardcoded Cloudflare account_id',
     );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Pack 3 L1 deterministic gate passes across src/ and engine/', () => {
+  const result = runPack3L1Audit(process.cwd());
+  assert.deepEqual(result.violations.jsxLeakedRender, []);
+  assert.deepEqual(result.violations.deprecatedForwardRef, []);
+  assert.deepEqual(result.violations.bareStartViewTransition, []);
+  assert.deepEqual(result.violations.awaitInLoop, []);
+  assert.deepEqual(result.violations.unsafeDangerousHtml, []);
+  assert.deepEqual(result.violations.pythonEngineAst, []);
+  assert.ok(result.summary.tsxFilesScanned > 0);
+  assert.ok(result.summary.pyFilesScanned > 0);
+  assert.equal(result.ok, true);
+});
+
+test('Pack 3 L1 gate catches synthetic React 19 and Python anti-patterns while honoring explicit loop exemptions', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lectio-pack3-l1-'));
+  try {
+    fs.mkdirSync(path.join(tmpDir, 'src/features'), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, 'engine'), { recursive: true });
+
+    fs.writeFileSync(
+      path.join(tmpDir, 'src/features/BadComponent.tsx'),
+      [
+        "import React, { forwardRef } from 'react';",
+        'export const Bad = forwardRef<HTMLDivElement, { items: string[]; html: string }>((props, ref) => {',
+        '  const trigger = () => document.startViewTransition(() => {});',
+        '  return (',
+        '    <div ref={ref} onClick={trigger}>',
+        '      {props.items.length && <span>leak</span>}',
+        '      <div dangerouslySetInnerHTML={{ __html: props.html }} />',
+        '    </div>',
+        '  );',
+        '});',
+        'export async function badLoop(ids: string[]) {',
+        '  for (const id of ids) {',
+        '    await Promise.resolve(id);',
+        '  }',
+        '  // pack3-l1-allow: await-in-loop (sequential state machine)',
+        '  for (const id of ids) {',
+        '    await Promise.resolve(id);',
+        '  }',
+        '}',
+      ].join('\n'),
+    );
+
+    fs.writeFileSync(
+      path.join(tmpDir, 'engine/bad_mod.py'),
+      [
+        'import subprocess',
+        'def run(cmd: str) -> None:',
+        '    try:',
+        '        eval(cmd)',
+        '        subprocess.run(cmd, shell=True)',
+        '    except:',
+        '        pass',
+      ].join('\n'),
+    );
+
+    const result = runPack3L1Audit(tmpDir);
+    assert.equal(result.ok, false);
+    assert.equal(result.violations.jsxLeakedRender.length, 1);
+    assert.ok(result.violations.deprecatedForwardRef.length >= 2);
+    assert.equal(result.violations.bareStartViewTransition.length, 1);
+    assert.equal(result.violations.awaitInLoop.length, 1);
+    assert.equal(result.violations.unsafeDangerousHtml.length, 1);
+    assert.ok(
+      result.violations.pythonEngineAst.some((msg) => msg.includes('from __future__ import annotations')),
+    );
+    assert.ok(result.violations.pythonEngineAst.some((msg) => msg.includes("eval()")));
+    assert.ok(result.violations.pythonEngineAst.some((msg) => msg.includes('shell=True')));
+    assert.ok(result.violations.pythonEngineAst.some((msg) => msg.includes("bare 'except:'")));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

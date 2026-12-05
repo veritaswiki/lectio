@@ -163,6 +163,7 @@ async function fetchWithResilience(
   const canRetry = IDEMPOTENT_METHODS.has(method);
   const callerSignal = init?.signal ?? null;
 
+  // pack3-l1-allow: await-in-loop (sequential idempotent retry backoff state machine)
   for (let attempt = 0; ; attempt += 1) {
     if (callerSignal?.aborted) {
       throw createAbortError(callerSignal.reason);

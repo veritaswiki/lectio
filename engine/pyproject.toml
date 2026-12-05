@@ -1,0 +1,41 @@
+# Lectio Python engine L1 baseline (Python 3.11 + Ruff ALL + ty)
+# Local / CI commands when uv/ruff/ty are available:
+#   uv run ruff check . && uv run ruff format --check . && uv run ty check .
+
+[project]
+name = "lectio-engine"
+version = "0.3.0"
+requires-python = ">=3.11"
+
+[dependency-groups]
+dev = [{ include-group = "lint" }, { include-group = "test" }, { include-group = "audit" }]
+lint = ["ruff", "ty"]
+test = ["pytest", "pytest-cov"]
+audit = ["pip-audit"]
+
+[tool.uv]
+default-groups = ["dev"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["."]
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = ["D", "COM812", "ISC001"]
+
+[tool.ruff.lint.isort]
+required-imports = ["from __future__ import annotations"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["S101", "PLR2004", "ANN", "D"]
+"__init__.py" = ["F401"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+docstring-code-format = true
+
+[tool.ty.environment]
+python-version = "3.11"
