@@ -150,6 +150,8 @@ describe('EngineManager & Pluggable Scheduler (Wave 1)', () => {
   it('boot() 在缺失 RWKV 权重或 Python 模块时优雅降级为 fsrs-6，不抛异常', async () => {
     await withTempDir(async (dir) => {
       const ctx = new StoreContext(dir);
+      const missingWeightsDir = path.join(dir, 'missing-rwkv-weights');
+      ctx.engine.rwkv.modelPathForMode = (mode) => path.join(missingWeightsDir, `${mode}.safetensors`);
       try {
         const bootRes = await ctx.engine.boot(ctx.db, [], [], {
           requestedMode: 'rwkv-v1-5k',
@@ -180,6 +182,8 @@ describe('EngineManager & Pluggable Scheduler (Wave 1)', () => {
   it('switchMode() 显式切换到不可用 RWKV 模式时抛 EngineError(503) 并保留原可用引擎', async () => {
     await withTempDir(async (dir) => {
       const ctx = new StoreContext(dir);
+      const missingWeightsDir = path.join(dir, 'missing-rwkv-weights');
+      ctx.engine.rwkv.modelPathForMode = (mode) => path.join(missingWeightsDir, `${mode}.safetensors`);
       try {
         const fsrsBoot = await ctx.engine.boot(ctx.db, [], [], { requestedMode: 'fsrs-6' });
         assert.equal(fsrsBoot.effective_mode, 'fsrs-6');
