@@ -51,6 +51,39 @@ export {
 };
 
 // ---------------------------------------------------------------------------
+// Internal numeric sanitization helpers
+// ---------------------------------------------------------------------------
+
+function sanitizeBoundedInt(
+  value: number | null | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(value)));
+}
+
+function sanitizeNonNegativeInt(
+  value: number | null | undefined,
+  fallback: number,
+): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.max(0, Math.trunc(value));
+}
+
+function sanitizeNowMs(nowMs: number | null | undefined): number {
+  return typeof nowMs === 'number' && Number.isFinite(nowMs) ? nowMs : Date.now();
+}
+
+function sanitizeFiniteOrDefault(
+  value: number | null | undefined,
+  fallback: number,
+): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+// ---------------------------------------------------------------------------
 // 1. ACT-R x Bjork RT-Fluency Stability Calibration
 // ---------------------------------------------------------------------------
 
@@ -112,8 +145,8 @@ export function computeFluencyMultiplier(
 
   const bounded = clampNumber(multiplier, RT_FLUENCY_MIN_MULTIPLIER, RT_FLUENCY_MAX_MULTIPLIER);
   return {
-    multiplier: round6(bounded),
-    rtRatio: round6(rtRatio),
+    multiplier: clampNumber(round6(bounded), RT_FLUENCY_MIN_MULTIPLIER, RT_FLUENCY_MAX_MULTIPLIER),
+    rtRatio: clampNumber(round6(rtRatio), RT_FLUENCY_MIN_RATIO, RT_FLUENCY_MAX_RATIO),
     band,
   };
 }
@@ -335,9 +368,13 @@ export function disperseReviewQueue<T extends CognitiveQueueCard>(
 ): T[] {
   if (cards.length <= 1) return [...cards];
 
-  const minGap = Math.max(1, Math.trunc(opts?.minGap ?? 3));
-  const windowSize = Math.max(4, Math.trunc(opts?.windowSize ?? 24));
-  const lexicalThreshold = clampNumber(opts?.lexicalOverlapThreshold ?? 0.35, 0.1, 0.95);
+  const minGap = sanitizeBoundedInt(opts?.minGap, 3, 1, 64);
+  const windowSize = sanitizeBoundedInt(opts?.windowSize, 24, 4, 256);
+  const lexicalThreshold = clampNumber(
+    sanitizeFiniteOrDefault(opts?.lexicalOverlapThreshold, 0.35),
+    0.1,
+    0.95,
+  );
 
   const pool = cards.map((card) => ({ card, sig: buildLexicalSignature(card) }));
   const placed: Array<{ card: T; sig: LexicalSignature }> = (opts?.seedHistory ?? [])
@@ -403,11 +440,20 @@ export function computeCognitivePriorityScore(
   card: CognitiveQueueCard,
   opts?: { targetRetention?: number; topicPriority?: number; nowMs?: number },
 ): number {
-  const targetRetention = clampNumber(opts?.targetRetention ?? 0.9, 0.7, 0.99);
-  const topicPriority = clampNumber(opts?.topicPriority ?? 50, 0, 100);
+  const targetRetention = clampNumber(
+    sanitizeFiniteOrDefault(opts?.targetRetention, 0.9),
+    0.7,
+    0.99,
+  );
+  const topicPriority = clampNumber(
+    sanitizeFiniteOrDefault(opts?.topicPriority, 50),
+    0,
+    100,
+  );
   const priorityBonus = ((topicPriority - 50) / 50) * 0.14;
 
-  const isUnseen = (card.reps ?? 0) === 0;
+  const safeReps = sanitizeNonNegativeInt(card.reps, 0);
+  const isUnseen = safeReps === 0;
   const r = effectiveCardRecall(card);
   if (isUnseen || r === null) {
     return round6(0.74 + priorityBonus);
@@ -432,12 +478,17 @@ export function computeCognitivePriorityScore(
   // Mild overdue time tie-breaker (up to +0.08 across 14 overdue days)
   let overdueTimeBonus = 0;
   if (typeof card.due_at === 'number' && Number.isFinite(card.due_at)) {
-    const nowMs = opts?.nowMs ?? Date.now();
+    const nowMs = sanitizeNowMs(opts?.nowMs);
     const overdueDays = Math.max(0, (nowMs - card.due_at) / DAY_MS);
-    overdueTimeBonus = Math.min(0.08, overdueDays * 0.006);
+    if (Number.isFinite(overdueDays)) {
+      overdueTimeBonus = Math.min(0.08, overdueDays * 0.006);
+    } else if (nowMs > card.due_at) {
+      overdueTimeBonus = 0.08;
+    }
   }
 
-  return round6(desirableDifficulty + urgency + priorityBonus + stabilityLeverage + overdueTimeBonus);
+  const raw = desirableDifficulty + urgency + priorityBonus + stabilityLeverage + overdueTimeBonus;
+  return Number.isFinite(raw) ? round6(raw) : round6(0.74 + priorityBonus);
 }
 
 /**
@@ -453,56 +504,85 @@ export function orderForCognitiveFlow<T extends CognitiveQueueCard>(
 ): T[] {
   if (cards.length <= 1) return [...cards];
 
-  const targetRetention = clampNumber(opts?.targetRetention ?? 0.9, 0.7, 0.99);
-  const maxWarmup = cards.length >= 4 ? Math.max(0, Math.trunc(opts?.maxWarmupCards ?? 2)) : 0;
-  const minGap = Math.max(1, Math.trunc(opts?.minGap ?? 3));
-  const lexicalThreshold = clampNumber(opts?.lexicalOverlapThreshold ?? 0.35, 0.1, 0.95);
-  const nowMs = opts?.nowMs ?? Date.now();
+  const targetRetention = clampNumber(
+    sanitizeFiniteOrDefault(opts?.targetRetention, 0.9),
+    0.7,
+    0.99,
+  );
+  const maxWarmup = cards.length >= 4 ? sanitizeNonNegativeInt(opts?.maxWarmupCards, 2) : 0;
+  const minGap = sanitizeBoundedInt(opts?.minGap, 3, 1, 64);
+  const windowSize = sanitizeBoundedInt(opts?.windowSize, 24, 4, 256);
+  const lexicalThreshold = clampNumber(
+    sanitizeFiniteOrDefault(opts?.lexicalOverlapThreshold, 0.35),
+    0.1,
+    0.95,
+  );
+  const nowMs = sanitizeNowMs(opts?.nowMs);
 
   const warmups: T[] = [];
-  const warmupIds = new Set<string>();
+  const warmupIndices = new Set<number>();
 
   if (maxWarmup > 0) {
-    const warmupCandidates = cards
-      .filter((card) => {
-        if ((card.reps ?? 0) === 0) return false;
-        const r = effectiveCardRecall(card);
-        return r !== null && r >= 0.85 && r <= 0.95;
-      })
-      .sort((a, b) => {
-        // Prefer center of warm-up zone (~0.90) and higher topic priority
-        const ra = effectiveCardRecall(a) ?? 0.9;
-        const rb = effectiveCardRecall(b) ?? 0.9;
-        const distDiff = Math.abs(ra - 0.9) - Math.abs(rb - 0.9);
-        if (Math.abs(distDiff) > 1e-6) return distDiff;
-        const pa = a.topic_id ? (opts?.topicPriorityById?.get(a.topic_id) ?? 50) : 50;
-        const pb = b.topic_id ? (opts?.topicPriorityById?.get(b.topic_id) ?? 50) : 50;
-        return pb - pa || (a.created_at ?? 0) - (b.created_at ?? 0);
-      });
+    const warmupCandidates: Array<{ card: T; index: number }> = [];
+    for (let i = 0; i < cards.length; i++) {
+      const card = cards[i]!;
+      if (sanitizeNonNegativeInt(card.reps, 0) === 0) continue;
+      const r = effectiveCardRecall(card);
+      if (r !== null && r >= 0.85 && r <= 0.95) {
+        warmupCandidates.push({ card, index: i });
+      }
+    }
+
+    warmupCandidates.sort((a, b) => {
+      // Prefer center of warm-up zone (~0.90) and higher topic priority
+      const ra = effectiveCardRecall(a.card) ?? 0.9;
+      const rb = effectiveCardRecall(b.card) ?? 0.9;
+      const distDiff = Math.abs(ra - 0.9) - Math.abs(rb - 0.9);
+      if (Math.abs(distDiff) > 1e-6) return distDiff;
+      const pa = sanitizeFiniteOrDefault(
+        a.card.topic_id ? opts?.topicPriorityById?.get(a.card.topic_id) : undefined,
+        50,
+      );
+      const pb = sanitizeFiniteOrDefault(
+        b.card.topic_id ? opts?.topicPriorityById?.get(b.card.topic_id) : undefined,
+        50,
+      );
+      if (pb !== pa) return pb - pa;
+      const ca = sanitizeFiniteOrDefault(a.card.created_at, 0);
+      const cb = sanitizeFiniteOrDefault(b.card.created_at, 0);
+      if (ca !== cb) return ca - cb;
+      return a.index - b.index;
+    });
 
     const placedWarmups: Array<{ card: T; sig: LexicalSignature }> = [];
     for (const cand of warmupCandidates) {
       if (warmups.length >= maxWarmup) break;
-      const sig = buildLexicalSignature(cand);
-      const pen = interferencePenalty(cand, sig, placedWarmups, minGap, lexicalThreshold);
+      const sig = buildLexicalSignature(cand.card);
+      const pen = interferencePenalty(cand.card, sig, placedWarmups, minGap, lexicalThreshold);
       if (placedWarmups.length > 0 && pen > 0) continue;
-      warmups.push(cand);
-      warmupIds.add(cand.id);
-      placedWarmups.push({ card: cand, sig });
+      warmups.push(cand.card);
+      warmupIndices.add(cand.index);
+      placedWarmups.push({ card: cand.card, sig });
+      if (placedWarmups.length > minGap) {
+        placedWarmups.shift();
+      }
     }
   }
 
-  const remaining = cards.filter((c) => !warmupIds.has(c.id));
-  const scored = remaining.map((card, originalIndex) => {
-    const topicPriority = card.topic_id
-      ? (opts?.topicPriorityById?.get(card.topic_id) ?? 50)
-      : 50;
-    return {
+  const scored: Array<{ card: T; originalIndex: number; score: number }> = [];
+  for (let i = 0; i < cards.length; i++) {
+    if (warmupIndices.has(i)) continue;
+    const card = cards[i]!;
+    const topicPriority = sanitizeFiniteOrDefault(
+      card.topic_id ? opts?.topicPriorityById?.get(card.topic_id) : undefined,
+      50,
+    );
+    scored.push({
       card,
-      originalIndex,
+      originalIndex: i,
       score: computeCognitivePriorityScore(card, { targetRetention, topicPriority, nowMs }),
-    };
-  });
+    });
+  }
 
   scored.sort((a, b) => {
     if (Math.abs(b.score - a.score) > 1e-6) return b.score - a.score;
@@ -513,7 +593,7 @@ export function orderForCognitiveFlow<T extends CognitiveQueueCard>(
     scored.map((entry) => entry.card),
     {
       minGap,
-      windowSize: opts?.windowSize,
+      windowSize,
       lexicalOverlapThreshold: lexicalThreshold,
       seedHistory: warmups,
     },
@@ -550,14 +630,22 @@ const ENGLISH_LEXICAL_RE = /[A-Za-z][A-Za-z'’\-]*[A-Za-z]/g;
 function normalizeStatusLookup(
   vocabStatusByWord: ReadonlyMap<string, string> | Record<string, string>,
 ): (word: string) => string | undefined {
+  if (!vocabStatusByWord) {
+    return () => undefined;
+  }
   if (typeof (vocabStatusByWord as ReadonlyMap<string, string>).get === 'function') {
     const map = vocabStatusByWord as ReadonlyMap<string, string>;
-    return (word: string) => map.get(word);
+    return (word: string) => {
+      const val = map.get(word);
+      return typeof val === 'string' ? val : undefined;
+    };
   }
   const record = vocabStatusByWord as Record<string, string>;
   const lowered = new Map<string, string>();
   for (const [key, val] of Object.entries(record)) {
-    lowered.set(key.trim().toLowerCase(), val);
+    if (typeof val === 'string') {
+      lowered.set(key.trim().toLowerCase(), val);
+    }
   }
   return (word: string) => lowered.get(word);
 }
@@ -573,7 +661,7 @@ export function analyzeComprehensionCoverage(
   text: string,
   vocabStatusByWord: ReadonlyMap<string, string> | Record<string, string>,
 ): ComprehensionCoverage {
-  if (!text || !text.trim()) {
+  if (typeof text !== 'string' || !text.trim()) {
     return {
       totalTokens: 0,
       uniqueWords: 0,
@@ -620,8 +708,9 @@ export function analyzeComprehensionCoverage(
     }
   }
 
-  const coveragePct =
+  const rawCoverage =
     totalTokens > 0 ? Math.round((knownCount / totalTokens) * 1000) / 10 : 0;
+  const coveragePct = clampNumber(rawCoverage, 0, 100);
 
   const band: ComprehensionCoverage['band'] =
     coveragePct >= 98
