@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { requiresHostedSignIn } from '../../shared/runtimeMode.ts';
 import type { RevisionEntityType } from '../../shared/types.ts';
 import { api } from '../api/client.ts';
 import { ReadingAtelier } from '../features/reading/ReadingAtelier.tsx';
@@ -358,7 +359,7 @@ export function App() {
 
   if (store.authChecking) return <BootSkeleton />;
 
-  if (store.authStatus && store.authStatus.auth_mode !== 'off' && !store.authStatus.authenticated) {
+  if (requiresHostedSignIn(store.authStatus)) {
     return (
       <>
         <Suspense fallback={<BootSkeleton />}>

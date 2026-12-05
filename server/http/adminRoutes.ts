@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { USER_TIERS } from '../../shared/constants.ts';
+import { isHostedMultiTenantMode } from '../../shared/runtimeMode.ts';
 import type { AuthMode, AuthRole, RwkvPolicy, UserTier } from '../../shared/types.ts';
 import { toPublicAuthUser, type AuthStore } from '../auth/authStore.ts';
 import type { StorePool } from '../auth/storePool.ts';
@@ -69,6 +70,10 @@ export async function handleAdminRoutes(
   pathname: string,
 ): Promise<boolean> {
   if (!pathname.startsWith('/api/admin/')) {
+    return false;
+  }
+
+  if (!isHostedMultiTenantMode(ctx.authMode)) {
     return false;
   }
 

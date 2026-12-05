@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { isLocalSingleUserMode } from '../shared/runtimeMode.ts';
 import { AuthStore } from './auth/authStore.ts';
 import { StorePool } from './auth/storePool.ts';
 import {
@@ -116,7 +117,7 @@ async function main(): Promise<void> {
   let handleApi: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<boolean>;
   let closeResources: () => Promise<void>;
 
-  if (authMode === 'off') {
+  if (isLocalSingleUserMode(authMode)) {
     const store = new SymbioteStore();
     await store.init();
     dataDirDisplay = store.dataDir;

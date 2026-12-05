@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DAY_MS } from '../shared/constants.ts';
+import { isLocalSingleUserMode } from '../shared/runtimeMode.ts';
 import type { AuthMode, RwkvPolicy } from '../shared/types.ts';
 
 // ---------------------------------------------------------------------------
@@ -157,7 +158,7 @@ export function getRwkvPolicy(authMode: AuthMode = getAuthMode()): RwkvPolicy {
   if (raw === 'disabled' || raw === 'owner-only' || raw === 'per-user' || raw === 'all') {
     return raw;
   }
-  return authMode === 'off' ? 'all' : 'disabled';
+  return isLocalSingleUserMode(authMode) ? 'all' : 'disabled';
 }
 
 export function getStorePoolMaxActive(): number {

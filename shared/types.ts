@@ -1122,6 +1122,8 @@ export interface AuthUser {
 }
 
 export interface AuthCapabilities {
+  hosted_multi_tenant: boolean;
+  quota_enforced: boolean;
   rwkv_enabled: boolean;
   rwkv_policy: RwkvPolicy;
   email_verification_enabled: boolean;
