@@ -3,8 +3,9 @@
  * Lectio CSS & UI Discipline Audit
  *
  * Enforces:
- * 1. Only 3 CSS files in src/styles/ (tokens.css, app.css, reading.css)
- * 2. Total CSS LOC ceiling ratchet (<= 13,800 lines across src/styles/)
+ * 1. Top-level src/styles/ contains only expected entrypoints + modules/ directory,
+ *    and src/styles/modules/ contains only .css files
+ * 2. Per-file CSS LOC ceiling ratchet (<= 1,000 lines) and total CSS LOC ceiling (<= 13,800 lines)
  * 3. 0 `!important` rules in src/styles/
  * 4. <= 4 `font-family:` CSS property declarations (ignoring comments)
  * 5. 0 `<input type="range">` occurrences in src/
@@ -18,9 +19,17 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
 const STYLES_DIR = path.join(ROOT, 'src', 'styles');
+const MODULES_DIR = path.join(STYLES_DIR, 'modules');
 const SRC_DIR = path.join(ROOT, 'src');
 
-const EXPECTED_CSS_FILES = ['app.css', 'reading.css', 'tokens.css'];
+const EXPECTED_TOP_LEVEL_STYLE_ENTRIES = [
+  'app.css',
+  'modules',
+  'reading.css',
+  'tokens.css',
+  'view-transitions.css',
+];
+const MAX_SINGLE_CSS_FILE_LINES = 1_000;
 const MAX_TOTAL_CSS_LINES = 13_800;
 
 /** Strip CSS block comments while preserving line count. */
@@ -100,44 +109,78 @@ function findDuplicateTopLevelSelectors(cleanedCss, fileLabel) {
 
 const failures = [];
 
-// 1. Only 3 CSS files in src/styles/
+// 1. Top-level src/styles/ entries & src/styles/modules/ validation
 const styleEntries = fs.readdirSync(STYLES_DIR).sort();
 if (
-  styleEntries.length !== EXPECTED_CSS_FILES.length ||
-  styleEntries.some((f, i) => f !== EXPECTED_CSS_FILES[i])
+  styleEntries.length !== EXPECTED_TOP_LEVEL_STYLE_ENTRIES.length ||
+  styleEntries.some((f, i) => f !== EXPECTED_TOP_LEVEL_STYLE_ENTRIES[i])
 ) {
   failures.push(
-    `Expected exact CSS files [${EXPECTED_CSS_FILES.join(', ')}] in src/styles/, found [${styleEntries.join(', ')}]`,
+    `Expected exact entries [${EXPECTED_TOP_LEVEL_STYLE_ENTRIES.join(', ')}] in src/styles/, found [${styleEntries.join(', ')}]`,
   );
 }
 
-// 2. Total CSS LOC ceiling ratchet, 3. 0 `!important`, 4. <= 4 `font-family:`, 6. 0 duplicate top-level selectors
+if (!fs.existsSync(MODULES_DIR) || !fs.statSync(MODULES_DIR).isDirectory()) {
+  failures.push('Expected directory src/styles/modules/ to exist');
+} else {
+  const moduleEntries = fs.readdirSync(MODULES_DIR, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  const nonCssModules = moduleEntries.filter((e) => !e.isFile() || !e.name.endsWith('.css')).map((e) => e.name);
+  if (nonCssModules.length > 0) {
+    failures.push(`src/styles/modules/ must contain only .css files, found non-CSS entries: [${nonCssModules.join(', ')}]`);
+  }
+  if (moduleEntries.length === 0) {
+    failures.push('Expected modular .css files inside src/styles/modules/, found none');
+  }
+}
+
+// Recursively discover all .css files under src/styles/
+const allCssFiles = walkFiles(STYLES_DIR)
+  .filter((full) => full.endsWith('.css'))
+  .sort();
+
+// 2. Per-file & Total CSS LOC ceiling ratchets, 3. 0 `!important`, 4. <= 4 `font-family:`, 6. 0 duplicate top-level selectors
 let importantHits = [];
 let fontFamilyHits = [];
 let duplicateSelectorHits = [];
+let oversizedFileHits = [];
 let totalCssLines = 0;
+let maxSingleFileLines = 0;
+let maxSingleFileRel = '';
 const perFileCssLines = [];
 
-for (const file of styleEntries) {
-  if (!file.endsWith('.css')) continue;
-  const full = path.join(STYLES_DIR, file);
+for (const full of allCssFiles) {
+  const relFromStyles = path.relative(STYLES_DIR, full).replace(/\\/g, '/');
+  const relFromRoot = `src/styles/${relFromStyles}`;
   const raw = fs.readFileSync(full, 'utf8');
   const fileLineCount = countLines(raw);
   totalCssLines += fileLineCount;
-  perFileCssLines.push(`${file} ${fileLineCount}`);
+  perFileCssLines.push(`${relFromStyles} ${fileLineCount}`);
+  if (fileLineCount > maxSingleFileLines) {
+    maxSingleFileLines = fileLineCount;
+    maxSingleFileRel = relFromStyles;
+  }
+  if (fileLineCount > MAX_SINGLE_CSS_FILE_LINES) {
+    oversizedFileHits.push(`${relFromRoot} (${fileLineCount} lines > ${MAX_SINGLE_CSS_FILE_LINES} max)`);
+  }
 
   const cleaned = stripCssComments(raw);
-  duplicateSelectorHits.push(...findDuplicateTopLevelSelectors(cleaned, `src/styles/${file}`));
+  duplicateSelectorHits.push(...findDuplicateTopLevelSelectors(cleaned, relFromRoot));
   const lines = cleaned.split('\n');
   lines.forEach((line, idx) => {
     const lineNo = idx + 1;
     if (/!\s*important\b/i.test(line)) {
-      importantHits.push(`src/styles/${file}:${lineNo}: ${line.trim()}`);
+      importantHits.push(`${relFromRoot}:${lineNo}: ${line.trim()}`);
     }
     if (/(^|[;{\s])font-family\s*:/i.test(line)) {
-      fontFamilyHits.push(`src/styles/${file}:${lineNo}: ${line.trim()}`);
+      fontFamilyHits.push(`${relFromRoot}:${lineNo}: ${line.trim()}`);
     }
   });
+}
+
+if (oversizedFileHits.length > 0) {
+  failures.push(
+    `Found ${oversizedFileHits.length} CSS file(s) exceeding single-file LOC ceiling (${MAX_SINGLE_CSS_FILE_LINES}):\n  ${oversizedFileHits.join('\n  ')}`,
+  );
 }
 
 if (totalCssLines > MAX_TOTAL_CSS_LINES) {
@@ -180,8 +223,10 @@ if (duplicateSelectorHits.length > 0) {
 }
 
 console.log('Lectio CSS & UI Discipline Audit');
-console.log(`  CSS files in src/styles/ : ${styleEntries.length} (${styleEntries.join(', ')})`);
-console.log(`  Total CSS LOC            : ${totalCssLines} / ${MAX_TOTAL_CSS_LINES} max (${perFileCssLines.join(', ')})`);
+console.log(`  Top-level src/styles/    : ${styleEntries.length} (${styleEntries.join(', ')})`);
+console.log(`  Total CSS files discovered: ${allCssFiles.length}`);
+console.log(`  Max single CSS file LOC  : ${maxSingleFileLines} / ${MAX_SINGLE_CSS_FILE_LINES} max (${maxSingleFileRel})`);
+console.log(`  Total CSS LOC            : ${totalCssLines} / ${MAX_TOTAL_CSS_LINES} max`);
 console.log(`  !important rules         : ${importantHits.length}`);
 console.log(`  font-family declarations : ${fontFamilyHits.length} / 4 max`);
 console.log(`  <input type="range">     : ${rangeHits.length}`);

@@ -1,0 +1,357 @@
+/* ── Reading Scroll Surface & Typography ────────────────────────── */
+.doc-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 16px 104px;
+}
+
+.doc-prose {
+  width: 100%;
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 0 28px;
+  font-size: var(--read-size, 18px);
+  line-height: var(--read-leading, 1.72);
+  color: var(--ink-1);
+}
+
+[data-read-font='sans'] { --font-reading: var(--font-sans); }
+[data-read-font='serif'] { --font-reading: var(--font-serif); }
+[data-read-font='wenkai'] { --font-reading: 'LXGW WenKai Screen', 'Kaiti SC', 'STKaiti', var(--font-serif); }
+[data-read-font='system'] { --font-reading: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif; }
+
+/* Font-family #4: Reading typography & editorial headings */
+.doc-prose,
+.doc-title,
+.doc-title-input,
+.card-read-prose,
+.serif { font-family: var(--font-reading, var(--font-serif)); }
+
+.doc-loading,
+.doc-tail {
+  padding: 36px 0 12px;
+  text-align: center;
+  color: var(--ink-3);
+  font-size: var(--text-sm);
+}
+
+/* ── Single-DOM Unified Block Editor (.blk & .blk-body) ─────────── */
+.prose { display: flex; flex-direction: column; }
+
+.blk {
+  position: relative;
+  padding: 4px 10px;
+  margin-left: -10px;
+  margin-right: -10px;
+  border-radius: var(--r-sm);
+  transition: background var(--t-fast);
+}
+
+.prose.is-long-doc .blk:not(.is-editing) { content-visibility: auto; contain-intrinsic-size: auto 56px; }
+.blk-virt-spacer { flex: 0 0 auto; width: 100%; pointer-events: none; contain: strict; }
+.blk + .blk,
+.blk-virt-spacer + .blk { margin-top: 1.15em; }
+.blk:hover { background: color-mix(in srgb, var(--ink-1) 2.2%, transparent); }
+.blk.is-current { background: transparent; box-shadow: none; }
+.blk.is-reader-focus { background: var(--bg-surface); }
+
+.blk.is-readpoint {
+  background: transparent;
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 0;
+}
+
+.blk.is-speaking { background: var(--ochre-soft); }
+.blk.is-dragover { box-shadow: inset 0 -2px 0 var(--accent); }
+
+/* Crucial: .blk-body MUST NOT change box-model metrics between read & edit */
+.blk-body { display: block; }
+
+.blk-body:focus,
+.blk-body:focus-visible { outline: none; box-shadow: none; }
+
+.blk-gutter {
+  position: absolute;
+  left: -58px;
+  top: 4px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity var(--t-fast);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.blk:hover .blk-gutter,
+.blk.is-editing .blk-gutter { opacity: 1; }
+
+.blk-gutter-btn,
+.blk-gutter-drag {
+  width: 14px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 3px;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+
+.blk-gutter-btn:hover,
+.blk-gutter-drag:hover { background: var(--bg-hover); color: var(--ink-1); }
+.blk-gutter-btn.is-active { color: var(--accent); }
+.blk-gutter-drag { cursor: grab; letter-spacing: -1px; }
+
+.blk-sec-num {
+  position: absolute;
+  right: 100%;
+  margin-right: 12px;
+  top: 0.35em;
+  font-size: 0.68em;
+  color: var(--ink-3);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.blk--h1 { margin-top: 1.5em; }
+.blk--h1:first-child { margin-top: 0; }
+.blk--h2 { margin-top: 1.35em; }
+.blk--h3 { margin-top: 1.1em; }
+.blk :is(h1, h2, h3) { margin: 0; color: var(--ink-1); letter-spacing: -0.015em; }
+.blk h1 { font-size: 1.32em; font-weight: 600; line-height: 1.36; }
+.blk h2 { font-size: 1.16em; font-weight: 600; line-height: 1.4; }
+
+.blk h3 {
+  font-size: 1.03em;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.blk p { margin: 0; text-align: left; overflow-wrap: break-word; }
+
+.blk ul,
+.blk ol { margin: 0; padding-left: 1.55em; }
+.blk li { margin: 0.22em 0; }
+.blk li::marker { color: var(--ink-3); }
+
+.blk blockquote {
+  margin: 0;
+  padding: 5px 0 5px 18px;
+  border-left: 2.5px solid color-mix(in srgb, var(--accent) 42%, var(--border-strong));
+  color: var(--ink-2);
+  font-style: italic;
+}
+
+.blk-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: var(--r-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.blk-callout.tone-warning { background: var(--ochre-soft); border-color: var(--amber-line); }
+.blk-callout.tone-tip { background: var(--jade-soft); border-color: rgba(19, 94, 75, 0.24); }
+.blk-callout-body { flex: 1; min-width: 0; }
+.blk-todo { display: flex; flex-direction: column; gap: 5px; }
+
+.blk-todo-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding-left: calc(var(--todo-depth, 0) * 18px);
+}
+
+.todo-box {
+  margin-top: 0.35em;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  background: var(--bg-sheet);
+  font-size: var(--text-xs);
+  color: var(--accent-on);
+}
+
+.todo-box.is-on { background: var(--jade); border-color: var(--jade); }
+.blk-todo-item.is-checked .blk-todo-text { color: var(--ink-3); text-decoration: line-through; }
+
+.blk pre {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: var(--r-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  font-size: 0.82em;
+  line-height: 1.6;
+  overflow-x: auto;
+}
+
+.blk code {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--bg-surface);
+  font-size: 0.86em;
+}
+
+.blk pre code { padding: 0; background: transparent; font-size: inherit; }
+
+.blk hr {
+  border: 0;
+  height: 1px;
+  background: var(--border);
+  margin: 0.8em 0;
+}
+
+.blk figure {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.blk figure img { border-radius: var(--r-sm); border: 1px solid var(--border); }
+.blk figcaption { font-size: 0.78em; color: var(--ink-3); }
+
+.blk table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88em;
+  line-height: 1.5;
+}
+
+.blk th,
+.blk td { padding: 7px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+.blk th { font-weight: 600; border-bottom: 2px solid var(--border-strong); background: var(--bg-surface); }
+.blk .align-center { text-align: center; }
+.blk .align-right { text-align: right; }
+
+/* Inline marks */
+.cloze-mark {
+  background: var(--ochre-soft);
+  border-bottom: 1.5px solid var(--ochre);
+  padding: 0 2px;
+  border-radius: 2px;
+}
+
+.wiki-mark {
+  color: var(--accent);
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 36%, transparent);
+  cursor: pointer;
+  transition: background var(--t-fast), border-color var(--t-fast);
+}
+
+.wiki-mark:hover { background: var(--accent-soft); border-bottom-color: var(--accent); }
+
+.extract-hl {
+  background: color-mix(in srgb, var(--ochre) 9%, transparent);
+  border-bottom: 1.5px solid color-mix(in srgb, var(--ochre) 42%, transparent);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 2px;
+}
+
+/* CSS Custom Highlights API (Fine-Press Paper-Tint Highlights — Zero Descender Collision)
+   Note: Chromium ::highlight() ignores text-underline-offset & text-decoration-skip-ink,
+   so learned-word tiers use calm editorial tint washes rather than colliding underlines. */
+::highlight(symbiote-vocab-lv2) { background-color: var(--vocab-lv2); }
+::highlight(symbiote-vocab-lv1) { background-color: var(--vocab-lv1); }
+::highlight(symbiote-vocab-lv3) { background-color: var(--vocab-lv3); }
+::highlight(symbiote-vocab-lv4) { background-color: var(--vocab-lv4); }
+
+/* When POS colored underlines are active, vocab levels render soft background only */
+::highlight(symbiote-vocab-lv1-bg) { background-color: var(--vocab-lv1); }
+::highlight(symbiote-vocab-lv2-bg) { background-color: var(--vocab-lv2); }
+::highlight(symbiote-vocab-lv3-bg) { background-color: var(--vocab-lv3); }
+::highlight(symbiote-vocab-lv4-bg) { background-color: var(--vocab-lv4); }
+
+/* Direct RGBA token avoids Chromium color-mix() currentColor fallback inside ::highlight() */
+::highlight(symbiote-vocab-new) {
+  background-color: transparent;
+  text-decoration: underline dotted;
+  text-decoration-color: var(--vocab-new-line);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  text-decoration-skip-ink: auto;
+}
+
+::highlight(symbiote-vocab-known) {
+  text-decoration: underline dotted;
+  text-decoration-color: var(--jade);
+  text-underline-offset: 3px;
+}
+
+::highlight(symbiote-vocab-active) { background-color: var(--accent); color: var(--accent-on); }
+
+/* English Part-of-Speech (POS) Colored Underlines via CSS.highlights */
+::highlight(pos-noun) {
+  text-decoration: underline;
+  text-decoration-thickness: 1.75px;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--pos-noun, #2563EB);
+}
+
+::highlight(pos-verb) {
+  text-decoration: underline;
+  text-decoration-thickness: 1.75px;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--pos-verb, #059669);
+}
+
+::highlight(pos-verb-vt) {
+  text-decoration: underline solid;
+  text-decoration-thickness: 1.85px;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--pos-verb-vt, #047857);
+}
+
+::highlight(pos-verb-vi) {
+  text-decoration: underline dashed;
+  text-decoration-thickness: 1.85px;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--pos-verb-vi, #0D9488);
+}
+
+::highlight(pos-adj) {
+  text-decoration: underline;
+  text-decoration-thickness: 1.75px;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--pos-adj, #D97706);
+}
+
+::highlight(pos-adv) {
+  text-decoration: underline;
+  text-decoration-thickness: 1.75px;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--pos-adv, #7C3AED);
+}
+
+::highlight(pos-prep) {
+  text-decoration: underline;
+  text-decoration-thickness: 1.75px;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--pos-prep, #0891B2);
+}
+
+::highlight(pos-conj) {
+  text-decoration: underline;
+  text-decoration-thickness: 1.75px;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--pos-conj, #E11D48);
+}
+
+::highlight(pos-pron) {
+  text-decoration: underline;
+  text-decoration-thickness: 1.75px;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--pos-pron, #4F46E5);
+}
+

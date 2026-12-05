@@ -1,0 +1,28 @@
+/* ═══════════════════════════════════════════════════════════════════
+   Lectio · view-transitions.css
+   Global View Transitions API Layer (Progressive Enhancement)
+   ═══════════════════════════════════════════════════════════════════ */
+
+::view-transition-group(root) {
+  animation-duration: var(--dur-fast);
+  animation-timing-function: var(--ease-out);
+}
+
+::view-transition-old(root) {
+  animation-duration: var(--dur-exit);
+  animation-timing-function: var(--ease-exit);
+}
+
+::view-transition-new(root) {
+  animation-duration: var(--dur-fast);
+  animation-timing-function: var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+  }
+}
