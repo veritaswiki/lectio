@@ -60,6 +60,28 @@ describe('滚动定位 findCurrentBlock', () => {
     assert.equal(findCurrentBlock(offsets, 1e9), 3, '线在最后一段之下 → 最后一段');
   });
 
+  it('非有限 line (NaN / -Infinity / +Infinity) 在空数组与非空数组上二分与线性等价', () => {
+    const cases: Array<{ offsets: readonly number[]; line: number; expected: number }> = [
+      { offsets: [], line: Number.NaN, expected: 0 },
+      { offsets: [], line: Number.NEGATIVE_INFINITY, expected: 0 },
+      { offsets: [], line: Number.POSITIVE_INFINITY, expected: 0 },
+      { offsets: [100], line: Number.NaN, expected: 0 },
+      { offsets: [100], line: Number.NEGATIVE_INFINITY, expected: 0 },
+      { offsets: [100], line: Number.POSITIVE_INFINITY, expected: 0 },
+      { offsets: [10, 50, 90, 130], line: Number.NaN, expected: 0 },
+      { offsets: [10, 50, 90, 130], line: Number.NEGATIVE_INFINITY, expected: 0 },
+      { offsets: [10, 50, 90, 130], line: Number.POSITIVE_INFINITY, expected: 3 },
+    ];
+
+    for (const { offsets, line, expected } of cases) {
+      const bin = findCurrentBlock(offsets, line);
+      const lin = findCurrentBlockLinear(offsets, line);
+      assert.equal(bin, expected, `binary mismatch for n=${offsets.length}, line=${line}`);
+      assert.equal(lin, expected, `linear mismatch for n=${offsets.length}, line=${line}`);
+      assert.equal(bin, lin, `binary !== linear for n=${offsets.length}, line=${line}`);
+    }
+  });
+
   it('20000 段规模下，二分查询应显著快于线性（性能回归）', () => {
     const n = 20000;
     const offsets = makeOffsets(n);

@@ -302,6 +302,7 @@ export function useReadingVocab({
       try {
         let totalMarked = 0;
         const chunkSize = 450;
+        // pack3-l1-allow: await-in-loop (sequential SQLite batch-write chunks)
         for (let idx = 0; idx < targets.length; idx += chunkSize) {
           const chunk = targets.slice(idx, idx + chunkSize);
           const res = await api.batchKnownVocab({ words: chunk, topic_id: topic.id });

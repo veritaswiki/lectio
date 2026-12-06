@@ -19,13 +19,6 @@ export const PRIORITY_MIN = 0;
 export const PRIORITY_MAX = 100;
 export const PRIORITY_DEFAULT = 70;
 
-export const READ_FONT_SIZE_MIN = 14;
-export const READ_FONT_SIZE_MAX = 26;
-export const READ_FONT_SIZE_DEFAULT = 18;
-export const READ_LEADING_MIN = 1.4;
-export const READ_LEADING_MAX = 2.2;
-export const READ_LEADING_DEFAULT = 1.72;
-
 export const SOURCE_KINDS = [
   'manual',
   'markdown',

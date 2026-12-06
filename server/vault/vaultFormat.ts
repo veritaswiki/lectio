@@ -259,6 +259,21 @@ export function syncVaultAssets(vaultDir: string, assetsDir: string, referenced:
   }
 }
 
+const DETERMINISTIC_VAULT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,127}$/;
+
+export function isValidDeterministicVaultId(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  if (!DETERMINISTIC_VAULT_ID_RE.test(raw)) return false;
+  if (raw.includes('..')) return false;
+  return true;
+}
+
+export function sanitizeDeterministicVaultId(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  return isValidDeterministicVaultId(trimmed) ? trimmed : null;
+}
+
 export function unquoteYaml(raw: string): string {
   const t = raw.trim();
   if (t.startsWith('"') && t.endsWith('"')) {
@@ -267,19 +282,32 @@ export function unquoteYaml(raw: string): string {
   return t.startsWith("'") && t.endsWith("'") ? t.slice(1, -1) : t;
 }
 
+export function extractFrontmatterId(rawDisk: string): string | null {
+  const normalized = rawDisk.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  const fm = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(normalized);
+  if (!fm) return null;
+  for (const line of fm[1]!.split('\n')) {
+    const match = /^id[ \t]*:[ \t]*(.+?)[ \t]*$/.exec(line);
+    if (match) return unquoteYaml(match[1]!);
+  }
+  return null;
+}
+
 export function parseExternalVaultMarkdown(
   rawDisk: string,
   fallbackTitle: string,
   existingTitle: string | null,
 ): { meta: Record<string, string>; title: string; body: string } {
   let body = rawDisk
+    .replace(/^\uFEFF/, '')
     .replace(/\r\n/g, '\n')
     .replace(EXTRACTS_BLOCK_RE, '\n')
     .replace(REL_ASSET_BACK_RE, '](assets/$1)');
   const meta: Record<string, string> = {};
-  const fm = /^---\n([\s\S]*?)\n---\n*/.exec(body);
+  const fm = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n+|$)/.exec(body);
   if (fm) {
     for (const line of fm[1]!.split('\n')) {
+      if (/^[ \t]/.test(line)) continue;
       const idx = line.indexOf(':');
       if (idx > 0) meta[line.slice(0, idx).trim()] = unquoteYaml(line.slice(idx + 1));
     }

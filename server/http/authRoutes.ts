@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { isHostedMultiTenantMode } from '../../shared/runtimeMode.ts';
 import type { AuthMode, RwkvPolicy } from '../../shared/types.ts';
 import {
   buildAuthStatus,
@@ -230,6 +231,10 @@ export async function handleAuthRoutes(
       data: buildAuthStatus(authMode, rwkvPolicy, publicUser),
     });
     return true;
+  }
+
+  if (!isHostedMultiTenantMode(authMode)) {
+    return false;
   }
 
   if (method === 'POST' && pathname === '/api/auth/register') {

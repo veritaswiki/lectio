@@ -38,6 +38,35 @@ export interface PostponeAssignment {
   shiftDays: number;
 }
 
+function safePriority(value: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+function safeTreeOrder(value: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? value
+    : Number.MAX_SAFE_INTEGER;
+}
+
+function compareBranchChildren(a: Topic, b: Topic): number {
+  if (a.is_folder !== b.is_folder) return b.is_folder - a.is_folder;
+  const ao = safeTreeOrder(a.tree_order);
+  const bo = safeTreeOrder(b.tree_order);
+  if (ao !== bo) return ao - bo;
+  const pa = safePriority(a.priority);
+  const pb = safePriority(b.priority);
+  if (pb !== pa) return pb - pa;
+  return a.title.localeCompare(b.title, 'zh-CN') || a.id.localeCompare(b.id);
+}
+
+function compareMoveTargets(a: Topic, b: Topic): number {
+  if (a.is_folder !== b.is_folder) return b.is_folder - a.is_folder;
+  const pa = safePriority(a.priority);
+  const pb = safePriority(b.priority);
+  if (pb !== pa) return pb - pa;
+  return a.title.localeCompare(b.title, 'zh-CN') || a.id.localeCompare(b.id);
+}
+
 export function classifyTopicElement(topic: Topic): ElementClassification {
   if (topic.is_concept) {
     const lifecycle: Sm18LifecycleState =
@@ -118,17 +147,14 @@ export function collectBranchWithDepth(
     if (seen.has(cur.topic.id)) continue;
     seen.add(cur.topic.id);
     result.push(cur);
-    const kids = (childrenByParent.get(cur.topic.id) ?? []).slice().sort((a, b) => {
-      if (a.is_folder !== b.is_folder) return b.is_folder - a.is_folder;
-      if (a.tree_order !== b.tree_order) {
-        const ao = a.tree_order > 0 ? a.tree_order : Number.MAX_SAFE_INTEGER;
-        const bo = b.tree_order > 0 ? b.tree_order : Number.MAX_SAFE_INTEGER;
-        if (ao !== bo) return ao - bo;
-      }
-      return b.priority - a.priority || a.title.localeCompare(b.title, 'zh-CN');
-    });
+    const rawKids = childrenByParent.get(cur.topic.id);
+    if (!rawKids || rawKids.length === 0) continue;
+    const kids = rawKids.length > 1 ? rawKids.slice().sort(compareBranchChildren) : rawKids;
     for (let i = kids.length - 1; i >= 0; i -= 1) {
-      stack.push({ topic: kids[i]!, depth: cur.depth + 1 });
+      const kid = kids[i]!;
+      if (!seen.has(kid.id)) {
+        stack.push({ topic: kid, depth: cur.depth + 1 });
+      }
     }
   }
   return result;
@@ -167,18 +193,26 @@ export function planBranchPostpone(
   nowMs = Date.now(),
 ): PostponeAssignment[] {
   const safeDays = Math.max(1, Math.min(365, Math.round(Number.isFinite(days) ? days : 3)));
+  const safeNowMs = typeof nowMs === 'number' && Number.isFinite(nowMs) ? nowMs : Date.now();
   const eligible = branchTopics.filter((t) => !t.is_folder && t.status === 'open');
   if (eligible.length === 0) return [];
   return eligible.map((topic, idx) => {
     const shiftDays =
       !spread || eligible.length === 1
         ? safeDays
-        : Math.max(1, Math.round(1 + ((safeDays - 1) * idx) / (eligible.length - 1)));
-    const baseMs = Math.max(nowMs, topic.due_at);
+        : Math.max(
+            1,
+            Math.min(365, Math.round(1 + ((safeDays - 1) * idx) / (eligible.length - 1))),
+          );
+    const topicDueAt =
+      typeof topic.due_at === 'number' && Number.isFinite(topic.due_at) ? topic.due_at : safeNowMs;
+    const baseMs = Math.max(safeNowMs, topicDueAt);
+    const rawNewDueAt = Math.round(baseMs + shiftDays * DAY_MS);
+    const newDueAt = Number.isFinite(rawNewDueAt) ? rawNewDueAt : safeNowMs + shiftDays * DAY_MS;
     return {
       topicId: topic.id,
       shiftDays,
-      newDueAt: Math.round(baseMs + shiftDays * DAY_MS),
+      newDueAt,
     };
   });
 }
@@ -212,27 +246,39 @@ export function listValidMoveTargets(
     },
   ];
 
-  const walk = (parentId: string | null, depth: number, trail: string[]) => {
-    const kids = (byParent.get(parentId) ?? []).slice().sort((a, b) => {
-      if (a.is_folder !== b.is_folder) return b.is_folder - a.is_folder;
-      return b.priority - a.priority || a.title.localeCompare(b.title, 'zh-CN');
-    });
-    for (const child of kids) {
-      if (forbidden.has(child.id)) continue;
-      const nextTrail = [...trail, child.title];
-      options.push({
-        id: child.id,
-        title: child.title,
-        pathLabel: nextTrail.join(' / '),
-        depth,
-        isFolder: Boolean(child.is_folder),
-        isConcept: Boolean(child.is_concept),
-      });
-      walk(child.id, depth + 1, nextTrail);
+  const visited = new Set<string>();
+  const stack: Array<{ topic: Topic; depth: number; parentPath: string }> = [];
+
+  const pushChildren = (parentId: string | null, depth: number, parentPath: string) => {
+    const rawKids = byParent.get(parentId);
+    if (!rawKids || rawKids.length === 0) return;
+    const kids = rawKids.length > 1 ? rawKids.slice().sort(compareMoveTargets) : rawKids;
+    for (let i = kids.length - 1; i >= 0; i -= 1) {
+      const child = kids[i]!;
+      if (forbidden.has(child.id) || visited.has(child.id)) continue;
+      stack.push({ topic: child, depth, parentPath });
     }
   };
 
-  walk(null, 1, []);
+  pushChildren(null, 1, '');
+
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    const { topic: child, depth, parentPath } = cur;
+    if (forbidden.has(child.id) || visited.has(child.id)) continue;
+    visited.add(child.id);
+    const pathLabel = parentPath ? `${parentPath} / ${child.title}` : child.title;
+    options.push({
+      id: child.id,
+      title: child.title,
+      pathLabel,
+      depth,
+      isFolder: Boolean(child.is_folder),
+      isConcept: Boolean(child.is_concept),
+    });
+    pushChildren(child.id, depth + 1, pathLabel);
+  }
+
   return options;
 }
 

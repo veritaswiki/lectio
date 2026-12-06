@@ -1,4 +1,4 @@
-import { BookOpen, PanelRightOpen } from 'lucide-react';
+import { PanelRightOpen } from 'lucide-react';
 import {
   lazy,
   Suspense,
@@ -6,7 +6,6 @@ import {
   useEffect,
   useRef,
   useState,
-  type CSSProperties,
 } from 'react';
 import type {
   AtomicNote,
@@ -22,10 +21,10 @@ import type { ReadingPrefs, TtsRateOption } from '../../app/useReadingPrefs.ts';
 import type { CardOpenMode } from '../../app/useStore.ts';
 import { DURATION_MS, usePresence } from '../../ui/motion.ts';
 import { prefetchKatexIfMath } from '../../ui/RichRenderers.tsx';
-import { EmptyState } from '../../ui/Skeleton.tsx';
 import type { ToastFn } from '../../ui/Toast.tsx';
 import { BlockCanvas } from '../editor/BlockCanvas.tsx';
 import { ReadingHeaderBar } from './ReadingHeaderBar.tsx';
+import { ReadingEmptyState, ReadingProgressTrack } from './ReadingStageChrome.tsx';
 import type { MarginTab } from './ReadingMargin.tsx';
 import { useReadingAudio } from './useReadingAudio.ts';
 import { useReadingDocument } from './useReadingDocument.ts';
@@ -35,43 +34,17 @@ import { useReadingScroll } from './useReadingScroll.ts';
 import { useReadingShortcuts } from './useReadingShortcuts.ts';
 import { loadVocabDict, useReadingVocab } from './useReadingVocab.ts';
 
+import {
+  loadVocabPopover,
+  prefetchInteractiveOverlays,
+  prefetchReadingMargin,
+  ReadingOverlaysLayer,
+} from './ReadingOverlaysLayer.tsx';
+
 const loadCardReaderView = () =>
   import('./CardReaderView.tsx').then((m) => ({ default: m.CardReaderView }));
-const loadReadingMargin = () =>
-  import('./ReadingMargin.tsx').then((m) => ({ default: m.ReadingMargin }));
-const loadSelectionBar = () =>
-  import('./SelectionBar.tsx').then((m) => ({ default: m.SelectionBar }));
-const loadVocabPopover = () =>
-  import('./VocabPopover.tsx').then((m) => ({ default: m.VocabPopover }));
-const loadReadingDialogs = () =>
-  import('./ReadingDialogs.tsx').then((m) => ({ default: m.ReadingDialogs }));
 
 const CardReaderView = lazy(loadCardReaderView);
-const ReadingMargin = lazy(loadReadingMargin);
-const SelectionBar = lazy(loadSelectionBar);
-const VocabPopover = lazy(loadVocabPopover);
-const ReadingDialogs = lazy(loadReadingDialogs);
-
-let prefetchedMargin = false;
-function prefetchReadingMargin(): void {
-  if (prefetchedMargin) return;
-  prefetchedMargin = true;
-  void loadReadingMargin().catch(() => {
-    prefetchedMargin = false;
-  });
-}
-
-let prefetchedInteractiveOverlays = false;
-function prefetchInteractiveOverlays(): void {
-  if (prefetchedInteractiveOverlays) return;
-  prefetchedInteractiveOverlays = true;
-  void loadSelectionBar().catch(() => {
-    prefetchedInteractiveOverlays = false;
-  });
-  void loadVocabPopover().catch(() => {
-    prefetchedInteractiveOverlays = false;
-  });
-}
 
 export interface ReadingAtelierProps {
   topic: Topic | null;
@@ -178,9 +151,6 @@ export function ReadingAtelier({
 }: ReadingAtelierProps) {
   const proseRef = useRef<HTMLDivElement | null>(null);
   const handledTopicEditSeqRef = useRef<number>(0);
-  const marginOpenedRef = useRef(false);
-  const selectionOpenedRef = useRef(false);
-  const dialogsOpenedRef = useRef(false);
 
   const [marginTab, setMarginTab] = useState<MarginTab>('extracts');
   const [editingBlock, setEditingBlock] = useState<number | null>(null);
@@ -361,56 +331,14 @@ export function ReadingAtelier({
     if (overlays.selection) prefetchReadingMargin();
   }, [overlays.selection]);
 
-  if (Boolean(topic) && marginOpen && !activeCard && !zenMode) {
-    marginOpenedRef.current = true;
-  }
-  if (overlays.selection) {
-    selectionOpenedRef.current = true;
-  }
-  if (
-    overlays.annotateTarget !== null ||
-    overlays.splitTarget !== null ||
-    overlays.deleteTarget !== null ||
-    overlays.batchKnownTargets !== null ||
-    overlays.confirmDoneOpen ||
-    overlays.branchStatsOpen ||
-    overlays.paramsOpen
-  ) {
-    dialogsOpenedRef.current = true;
-  }
-
   if (!topic && !activeCard) {
     return (
-      <div className="read-empty">
-        <div className="read-empty-card">
-          <EmptyState
-            icon={<BookOpen size={20} strokeWidth={1.75} />}
-            title="还没有选中的阅读文档"
-            description="点击左上角「资料库 (⌘\)」挑选一篇文档，或直接快速入库导入 Markdown、网页文章与书籍。"
-            actions={
-              onOpenLibrary || onOpenQuickCapture ? (
-                <div className="read-empty-actions">
-                  {onOpenLibrary && (
-                    <button type="button" className="btn btn-accent-solid" onClick={onOpenLibrary}>
-                      打开资料库 (⌘\)
-                    </button>
-                  )}
-                  {onOpenQuickCapture && (
-                    <button type="button" className="btn" onClick={onOpenQuickCapture}>
-                      + 快速入库
-                    </button>
-                  )}
-                </div>
-              ) : undefined
-            }
-          />
-        </div>
-      </div>
+      <ReadingEmptyState
+        onOpenLibrary={onOpenLibrary}
+        onOpenQuickCapture={onOpenQuickCapture}
+      />
     );
   }
-
-  const readOffsetRatio =
-    topic && doc.blocks.length > 0 ? Math.min(1, ((topic.read_offset ?? 0) + 1) / doc.blocks.length) : 0;
 
   const atelierClassName = [
     'read-atelier',
@@ -476,44 +404,14 @@ export function ReadingAtelier({
           </div>
         ) : topic ? (
           <>
-            <div
-              className={`progress-track${scroll.scrollState.scrollable ? ' is-scrollable' : ''}`}
-              role="progressbar"
-              aria-label="文档阅读进度"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={scroll.scrollState.scrollable ? scroll.scrollState.percent : 100}
-              title={
-                scroll.scrollState.scrollable
-                  ? `当前阅读进度 ${scroll.scrollState.percent}% · 点击进度条平滑跳转`
-                  : '当前文档完整可见'
-              }
-              onClick={(e) => {
-                if ((e.target as HTMLElement).closest('.progress-bookmark')) return;
-                if (!scroll.scrollState.scrollable) return;
-                scroll.handleScrubProgress(e.clientX, e.currentTarget.getBoundingClientRect());
-              }}
-            >
-              <div
-                ref={scroll.progressFillRef}
-                className="progress-fill"
-                style={
-                  {
-                    '--progress': String(scroll.scrollState.scrollable ? scroll.scrollState.ratio : 0),
-                  } as CSSProperties
-                }
-              />
-              {(topic.read_offset ?? 0) > 0 && (
-                <button
-                  type="button"
-                  className="progress-bookmark"
-                  style={{ '--pct': `${(readOffsetRatio * 100).toFixed(1)}%` } as CSSProperties}
-                  title={`阅读断点：第 ${(topic.read_offset ?? 0) + 1} 段`}
-                  aria-label={`跳回阅读断点：第 ${(topic.read_offset ?? 0) + 1} 段`}
-                  onClick={() => scroll.jumpToBlock(topic.read_offset ?? 0)}
-                />
-              )}
-            </div>
+            <ReadingProgressTrack
+              topic={topic}
+              blockCount={doc.blocks.length}
+              scrollState={scroll.scrollState}
+              progressFillRef={scroll.progressFillRef}
+              onScrubProgress={scroll.handleScrubProgress}
+              onJumpToBlock={scroll.jumpToBlock}
+            />
 
             <div className="doc-scroll" ref={scroll.scrollRef} onScroll={scroll.handleScroll}>
               <div className="doc-column-frame">
@@ -609,186 +507,45 @@ export function ReadingAtelier({
         ) : null}
       </div>
 
-      {topic && marginOpenedRef.current && (
-        <Suspense fallback={null}>
-          <ReadingMargin
-            open={marginOpen && !zenMode && !activeCard}
-            dock={marginDock}
-            width={marginWidth}
-            height={marginHeight}
-            floatRect={marginFloatRect}
-            tabOrder={marginTabOrder}
-            onDockChange={onMarginDock}
-            onWidthChange={onMarginWidth}
-            onHeightChange={onMarginHeight}
-            onFloatRectChange={onMarginFloatRect}
-            onReorderTabs={onReorderMarginTabs}
-            tab={marginTab}
-            onTabChange={setMarginTab}
-            onClose={onToggleMargin}
-            topic={topic}
-            blocks={doc.blocks}
-            cards={cards}
-            extracts={extracts}
-            vocab={vocab}
-            notes={notes}
-            sections={doc.sections}
-            currentBlock={scroll.currentBlock}
-            showLingqOverlay={readingPrefs.showUnseenVocab}
-            onToggleLingqOverlay={vocabCtrl.toggleUnseenVocab}
-            onStepNextVocab={() => void vocabCtrl.stepVocabWord(1)}
-            highlightSupported={vocabCtrl.highlightSupported}
-            unseenUniqueCount={vocabCtrl.unseenUniqueWords.length}
-            onBatchMarkKnown={async () => {
-              const targets =
-                vocabCtrl.unseenUniqueWords.length > 0
-                  ? vocabCtrl.unseenUniqueWords
-                  : (vocab?.candidates ?? []).map((c) => c.word);
-              if (targets.length === 0) {
-                toast('当前没有剩余未标记生词');
-                return;
-              }
-              overlays.setBatchKnownTargets(targets);
-            }}
-            onLookupVocabWord={(w, rect) => {
-              void loadVocabPopover().catch(() => {});
-              void loadVocabDict().catch(() => {});
-              void vocabCtrl.openVocabLookup(w, rect, null, { locateInProse: true });
-            }}
-            cardComposer={overlays.cardComposer}
-            sourceBreadcrumb={doc.sourceBreadcrumb}
-            composerBusy={busy}
-            onChangeCardComposer={overlays.setCardComposer}
-            onSubmitComposerCard={overlays.submitComposerCard}
-            onOpenExtractInStudio={overlays.openExtractInStudio}
-            onPromoteExtractToTopic={overlays.promoteExtractToTopic}
-            onAnnotateExtract={overlays.setAnnotateTarget}
-            onDeleteExtract={overlays.setDeleteTarget}
-            onJumpToBlock={scroll.jumpToBlock}
-            onOpenExtract={(ex, mode) => void overlays.handleOpenExtract(ex, mode)}
-            onOpenCard={onOpenCard}
-            noteSeedText={overlays.noteSeedText}
-            onNoteSeedConsumed={() => overlays.setNoteSeedText(null)}
-            focusedNoteId={focusedNoteId}
-            onFocusedNoteHandled={onFocusedNoteHandled}
-            onMutated={onRefreshSnapshot}
-            onOpenNoteInStudio={onOpenNote}
-            toast={toast}
-          />
-        </Suspense>
-      )}
-
-      {!activeCard && selectionOpenedRef.current && (
-        <Suspense fallback={null}>
-          <SelectionBar
-            selection={overlays.selection}
-            cachedDictHint={overlays.selection ? vocabCtrl.getCachedDictHint(overlays.selection.text) : null}
-            busy={busy}
-            onExtract={() => {
-              if (overlays.selection) {
-                void overlays.createExtractFromText(
-                  overlays.selection.text,
-                  overlays.selection.blockIndex,
-                  overlays.selection.blockUid,
-                  { asChildTopic: true, openChildAfter: false },
-                );
-              }
-            }}
-            onExtractChildTopic={() => {
-              if (overlays.selection) {
-                void overlays.createExtractFromText(
-                  overlays.selection.text,
-                  overlays.selection.blockIndex,
-                  overlays.selection.blockUid,
-                  { asChildTopic: true, openChildAfter: true },
-                );
-              }
-            }}
-            onAnnotate={() => {
-              if (overlays.selection) {
-                void overlays.createExtractFromText(
-                  overlays.selection.text,
-                  overlays.selection.blockIndex,
-                  overlays.selection.blockUid,
-                  { asChildTopic: false, openNoteAfter: true },
-                );
-              }
-            }}
-            onCloze={overlays.startClozeFromSelection}
-            onQaCard={overlays.startQaFromSelection}
-            onSynthesizeNote={overlays.synthesizeNoteFromSelection}
-            onLookupWord={(w) => {
-              if (!overlays.selection) return;
-              void loadVocabPopover().catch(() => {});
-              void loadVocabDict().catch(() => {});
-              void vocabCtrl.openVocabLookup(w, overlays.selection.rect, overlays.selection.blockUid, {
-                sentence: overlays.selection.sentence,
-              });
-              overlays.clearSelection();
-            }}
-            onSplitTopic={overlays.splitFromSelection}
-          />
-        </Suspense>
-      )}
-
-      {vocabCtrl.displayVocabTarget && (
-        <Suspense fallback={null}>
-          <VocabPopover
-            open={Boolean(vocabCtrl.vocabTarget)}
-            word={vocabCtrl.displayVocabTarget.word}
-            entry={vocabCtrl.displayVocabTarget.entry}
-            sentence={vocabCtrl.displayVocabTarget.sentence}
-            dictHint={vocabCtrl.displayVocabTarget.dictHint}
-            loadingDict={Boolean(vocabCtrl.displayVocabTarget.loadingDict)}
-            x={vocabCtrl.displayVocabTarget.x}
-            y={vocabCtrl.displayVocabTarget.y}
-            anchorTop={vocabCtrl.displayVocabTarget.anchorTop}
-            busy={vocabCtrl.vocabBusy}
-            positionLabel={vocabCtrl.vocabPositionLabel}
-            onStepWord={(delta, pendingSave) => void vocabCtrl.stepVocabWord(delta, pendingSave)}
-            onSave={(patch) => void vocabCtrl.saveVocabEntry(patch)}
-            onCreateCard={(meaning, pos) => void vocabCtrl.createVocabCard(meaning, pos)}
-            onSpeakError={(msg) => toast(msg, true)}
-            onClose={vocabCtrl.closeVocabPopover}
-          />
-        </Suspense>
-      )}
-
-      {dialogsOpenedRef.current && (
-        <Suspense fallback={null}>
-          <ReadingDialogs
-            topic={topic}
-            topics={topics}
-            strippedProseText={vocabCtrl.strippedProseText}
-            annotateTarget={overlays.annotateTarget}
-            onCloseAnnotate={() => overlays.setAnnotateTarget(null)}
-            splitTarget={overlays.splitTarget}
-            onCloseSplit={() => overlays.setSplitTarget(null)}
-            onBodyDraftChange={doc.setBodyDraft}
-            onOpenTopic={onOpenTopic}
-            deleteTarget={overlays.deleteTarget}
-            onCloseDelete={() => overlays.setDeleteTarget(null)}
-            batchKnownTargets={overlays.batchKnownTargets}
-            onCloseBatchKnown={() => overlays.setBatchKnownTargets(null)}
-            onExecuteBatchMarkKnown={vocabCtrl.executeBatchMarkKnown}
-            confirmDoneOpen={overlays.confirmDoneOpen}
-            onCloseConfirmDone={() => overlays.setConfirmDoneOpen(false)}
-            onConfirmDoneTopic={() => doc.handleDoneCurrentTopic(overlays.busy)}
-            occlusionOpen={false}
-            onCloseOcclusion={() => {}}
-            rsvpOpen={false}
-            onCloseRsvp={() => {}}
-            branchStatsOpen={overlays.branchStatsOpen}
-            onCloseBranchStats={() => overlays.setBranchStatsOpen(false)}
-            onReviewBranch={onReviewBranch}
-            paramsOpen={overlays.paramsOpen}
-            onCloseParams={() => overlays.setParamsOpen(false)}
-            onRefreshSnapshot={onRefreshSnapshot}
-            undoToastOpts={undoToastOpts}
-            toast={toast}
-          />
-        </Suspense>
-      )}
+      <ReadingOverlaysLayer
+        topic={topic}
+        topics={topics}
+        activeCard={activeCard}
+        cards={cards}
+        extracts={extracts}
+        notes={notes}
+        vocab={vocab}
+        zenMode={zenMode}
+        busy={busy}
+        readingPrefs={readingPrefs}
+        marginOpen={marginOpen}
+        marginDock={marginDock}
+        marginWidth={marginWidth}
+        marginHeight={marginHeight}
+        marginFloatRect={marginFloatRect}
+        marginTabOrder={marginTabOrder}
+        marginTab={marginTab}
+        onMarginTabChange={setMarginTab}
+        onToggleMargin={onToggleMargin}
+        onMarginDock={onMarginDock}
+        onMarginWidth={onMarginWidth}
+        onMarginHeight={onMarginHeight}
+        onMarginFloatRect={onMarginFloatRect}
+        onReorderMarginTabs={onReorderMarginTabs}
+        focusedNoteId={focusedNoteId}
+        onFocusedNoteHandled={onFocusedNoteHandled}
+        onOpenTopic={onOpenTopic}
+        onOpenCard={onOpenCard}
+        onOpenNote={onOpenNote}
+        onReviewBranch={onReviewBranch}
+        onRefreshSnapshot={onRefreshSnapshot}
+        undoToastOpts={undoToastOpts}
+        toast={toast}
+        doc={doc}
+        scroll={scroll}
+        overlays={overlays}
+        vocabCtrl={vocabCtrl}
+      />
     </div>
   );
 }

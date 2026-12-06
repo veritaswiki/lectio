@@ -1,4 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  hasHostedAccountSession,
+  isHostedOwnerAdmin,
+  isLocalSingleUserMode,
+  requiresHostedSignIn,
+} from '../../shared/runtimeMode.ts';
 import type { AuthStatusPayload } from '../../shared/types.ts';
 import { api, setUnauthorizedHandler } from '../api/client.ts';
 import { errorMessage } from '../ui/Formatters.ts';
@@ -57,7 +63,7 @@ export function useAuthState({
   useEffect(() => {
     setUnauthorizedHandler(() => {
       setAuthStatus((prev) => {
-        if (!prev || prev.auth_mode === 'off') return prev;
+        if (!prev || isLocalSingleUserMode(prev.auth_mode)) return prev;
         if (!prev.authenticated) return prev;
         return { ...prev, authenticated: false, user: null };
       });
@@ -75,7 +81,7 @@ export function useAuthState({
         if (!alive) return;
         setAuthStatus(status);
         setAuthChecking(false);
-        if (status.auth_mode === 'off' || status.authenticated) {
+        if (!requiresHostedSignIn(status)) {
           callbacksRef.current.onAuthenticatedBootstrap({ fromLogin: false });
         } else {
           callbacksRef.current.onUnauthenticatedReady();
@@ -91,11 +97,9 @@ export function useAuthState({
     };
   }, []);
 
-  const isMultiUser = Boolean(authStatus && authStatus.auth_mode !== 'off' && authStatus.user);
-  const isAuthenticated = Boolean(
-    !authStatus || authStatus.auth_mode === 'off' || authStatus.authenticated,
-  );
-  const isOwner = Boolean(isMultiUser && authStatus?.user?.role === 'owner');
+  const isMultiUser = hasHostedAccountSession(authStatus);
+  const isAuthenticated = !requiresHostedSignIn(authStatus);
+  const isOwner = isHostedOwnerAdmin(authStatus);
   const rwkvEnabled = authStatus ? authStatus.capabilities.rwkv_enabled : true;
 
   return {

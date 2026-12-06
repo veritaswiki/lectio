@@ -28,7 +28,7 @@ export const DEFAULT_PRESET_ID = 1;
  * RWKV v5o 要求同一条笔记下的兄弟卡不能共用同一毫秒的 card_creation_ms。
  * 按 numeric_id 升序给同一笔记内的第 n 张卡加 n 毫秒偏移。
  */
-export function uniqueCreationMs(rows: readonly CardCatalogRow[]): Map<number, number> {
+function uniqueCreationMs(rows: readonly CardCatalogRow[]): Map<number, number> {
   const used = new Map<string, number>();
   const out = new Map<number, number>();
   for (const r of rows) {
@@ -75,7 +75,7 @@ export function getRwkvCatalog(ctx: StoreContext): RwkvCardMeta[] {
   return buildRwkvCatalogFromRows(cardRows).cards;
 }
 
-export function getRwkvCatalogAndEvents(ctx: StoreContext): {
+function getRwkvCatalogAndEvents(ctx: StoreContext): {
   cards: RwkvCardMeta[];
   events: RwkvReviewEvent[];
 } {

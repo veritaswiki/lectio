@@ -1,0 +1,440 @@
+/* ═══════════════════════════════════════════════════════════════════
+   Symbiote V2 Iteration · Master Design Engineering Craft Styles
+   (Zero !important · Zero font-family · Semantic tokens only)
+   ═══════════════════════════════════════════════════════════════════ */
+
+.tabular-nums { font-variant-numeric: tabular-nums; }
+.muted-sm { font-size: var(--text-xs); color: var(--ink-3); text-wrap: pretty; }
+
+/* Offline-first status bar & PWA install control */
+.offline-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px 14px;
+  font-size: var(--text-xs);
+  color: var(--ochre);
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.pwa-installed-note { font-size: var(--text-xs); color: var(--jade); padding: 0 8px; }
+
+/* Rich Academic Renderers: KaTeX, Syntax Code, Mermaid, Audio Clip */
+.math-inline {
+  display: inline-block;
+  padding: 0 2px;
+  vertical-align: -0.06em;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.math-block {
+  margin: 12px 0;
+  padding: 14px 16px;
+  border-radius: var(--r-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  overflow-x: auto;
+  text-align: center;
+}
+
+.code-block-wrap,
+.mermaid-block-wrap {
+  margin: 12px 0;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+
+.code-block-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-canvas);
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+
+.code-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-sheet);
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: color var(--t-fast), background var(--t-fast);
+}
+
+.code-copy-btn:hover { color: var(--ink-1); background: var(--bg-hover); }
+
+.code-block-pre {
+  margin: 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  font-size: 13px;
+  line-height: 1.62;
+  color: var(--ink-1);
+  background: transparent;
+}
+
+.code-block-pre.is-sr-source { display: none; }
+.tok-kw { color: var(--accent); }
+.tok-str { color: var(--jade); }
+.tok-num { color: var(--ochre); }
+.tok-cmt { color: var(--ink-3); font-style: italic; }
+.tok-fn { color: var(--cobalt); }
+
+.mermaid-svg-stage {
+  padding: 14px;
+  display: flex;
+  justify-content: center;
+  overflow-x: auto;
+  color: var(--ink-1);
+}
+
+.audio-clip-player {
+  display: inline-flex;
+  align-items: center;
+  margin: 4px 6px 4px 0;
+  vertical-align: middle;
+}
+
+.audio-clip-btn { display: inline-flex; align-items: center; gap: 6px; }
+
+/* Leech Triage Dialog */
+.leech-diagnosis-box {
+  padding: 12px 14px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.leech-box-label { font-size: 11px; letter-spacing: 0.04em; color: var(--ink-3); }
+
+.leech-origin-front {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ink-1);
+  overflow-wrap: anywhere;
+}
+
+.leech-origin-back { margin: 0; }
+.leech-strategy-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+
+.leech-strategy-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-sheet);
+  color: var(--ink-2);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--t-fast), background var(--t-fast);
+}
+
+.leech-strategy-card strong { font-size: var(--text-sm); color: var(--ink-1); }
+.leech-strategy-card span { font-size: var(--text-xs); color: var(--ink-3); }
+.leech-strategy-card.is-active { border-color: var(--accent); background: var(--accent-soft); color: var(--ink-1); }
+.leech-split-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+
+.leech-split-card,
+.leech-rewrite-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+}
+
+.field-lbl {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+}
+
+.leech-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.mem-leech-triage-btn { color: var(--danger); border-color: var(--danger); }
+
+/* Semantic Duplicate Warnings & WikiLink Recommendations */
+.semantic-dup-panel {
+  margin: 0 0 12px;
+  padding: 14px 16px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.semantic-dup-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.semantic-dup-head > div { display: flex; flex-direction: column; gap: 2px; }
+.semantic-dup-list { display: flex; flex-direction: column; gap: 8px; }
+
+.semantic-dup-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-sheet);
+}
+
+.semantic-dup-score {
+  flex: 0 0 auto;
+  min-width: 44px;
+  text-align: center;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.semantic-dup-cards {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.semantic-dup-text {
+  font-size: var(--text-sm);
+  color: var(--ink-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.semantic-dup-text.is-secondary { color: var(--ink-2); }
+
+.semantic-dup-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+/* Saved Smart Subsets in PlannerStudio */
+.subset-save-input { max-width: 260px; }
+
+.saved-subset-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.saved-subset-main strong {
+  font-size: var(--text-sm);
+  color: var(--ink-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Vault Multi-Source Importer */
+.vault-import-grid { display: flex; flex-direction: column; gap: 10px; }
+
+.vault-import-controls {
+  display: grid;
+  grid-template-columns: minmax(200px, 1fr) minmax(200px, 1fr);
+  gap: 10px;
+  align-items: center;
+}
+
+.vault-import-controls .leech-checkbox { grid-column: 1 / -1; }
+
+/* High-DPI Canvas 2D Topology Graph */
+.rem-graph-canvas {
+  width: 100%;
+  height: 440px;
+  display: block;
+  cursor: grab;
+  touch-action: none;
+}
+
+.rem-graph-canvas:active { cursor: grabbing; }
+
+/* Local Distillation Drafts in ReadingMargin */
+.distill-draft-list {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.distill-draft-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.distill-draft-item {
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.distill-draft-front { font-size: var(--text-xs); color: var(--ink-1); overflow-wrap: anywhere; }
+
+.distill-draft-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* Causal Sync Merge Box */
+.sync-merge-box {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Mobile-Native Craft Resilience */
+@media (max-width: 720px) {
+  .leech-strategy-grid,
+  .leech-split-grid,
+  .vault-import-controls { grid-template-columns: 1fr; }
+  .semantic-dup-row { flex-direction: column; align-items: flex-start; }
+
+  input,
+  textarea,
+  select { font-size: 16px; }
+
+  button,
+  a { touch-action: manipulation; }
+}
+
+/* ── Global Linear-style Go-To Chord HUD ────────────────────────── */
+.chord-hud {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 95;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-sheet);
+  color: var(--ink-1);
+  font-size: var(--text-xs);
+  box-shadow: var(--shadow-pop);
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.chord-hud[data-state='open'] { animation: ui-dialog-in var(--dur-fast) var(--ease-out) both; }
+.chord-hud[data-state='closing'] { animation: ui-dialog-out var(--dur-exit) var(--ease-exit) both; }
+
+.chord-hud kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--accent);
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+/* ── Memory Stage: Active Recall Diff ───────────────────────────── */
+.mem-typecheck-box {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mem-typecheck-input { width: 100%; height: 36px; font-size: var(--text-sm); }
+
+.mem-diff-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mem-diff-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+}
+
+.mem-diff-tokens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 5px;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.mem-diff-tok { display: inline-block; padding: 1px 5px; border-radius: var(--r-xs); }
+.mem-diff-tok.is-match { background: var(--jade-soft); color: var(--jade); }
+.mem-diff-tok.is-missing { background: var(--ochre-soft); color: var(--ochre); text-decoration: underline dotted; }
+.mem-diff-tok.is-extra { background: var(--danger-soft); color: var(--danger); text-decoration: line-through; }
+
+@media (max-width: 780px) {
+  .chord-hud { right: 12px; bottom: 12px; }
+}
+
+.btn.is-on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+

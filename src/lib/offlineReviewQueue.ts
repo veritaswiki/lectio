@@ -112,6 +112,7 @@ export async function flushOfflineReviewQueue(
   const droppedItems: DroppedOfflineReview[] = [];
   let synced = 0;
 
+  // pack3-l1-allow: await-in-loop (sequential FIFO causal review replay)
   for (let i = 0; i < queue.length; i++) {
     const item = queue[i]!;
     try {

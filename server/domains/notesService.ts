@@ -40,7 +40,7 @@ import {
   softDeleteEntity,
 } from './safetyService.ts';
 
-export function syncNoteInlineCardsInternal(
+function syncNoteInlineCardsInternal(
   ctx: StoreContext,
   noteId: string,
   numericNoteId: number,

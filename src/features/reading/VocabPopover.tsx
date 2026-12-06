@@ -42,6 +42,7 @@ import {
   VocabDictSection,
   VocabPosPicker,
 } from './VocabPopoverDict.tsx';
+import { VocabPopoverFooter, VocabPopoverNav } from './VocabPopoverFooter.tsx';
 
 export { posBadgeClassName };
 
@@ -78,7 +79,6 @@ export interface VocabPopoverProps {
   onClose: (pendingSave?: VocabSavePatch) => void;
 }
 
-const LEVELS: ReadonlyArray<1 | 2 | 3 | 4> = [1, 2, 3, 4];
 
 export function VocabPopover({
   open = true,
@@ -536,39 +536,13 @@ export function VocabPopover({
             </div>
           </div>
         </div>
-        <div className="vocab-pop-nav">
-          {onStepWord && (
-            <>
-              {positionLabel && <span className="mono vocab-pos">{positionLabel}</span>}
-              <button
-                type="button"
-                className="icon-btn"
-                title="上一词 (Shift+Tab)"
-                aria-label="上一词"
-                onClick={() => onStepWord(-1, dirtyPatchRef.current)}
-              >
-                <ChevronLeft size={14} />
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                title="下一词 (Tab)"
-                aria-label="下一词"
-                onClick={() => onStepWord(1, dirtyPatchRef.current)}
-              >
-                <ChevronRight size={14} />
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            className="icon-btn vocab-pop-close"
-            aria-label="关闭"
-            onClick={() => onClose(dirtyPatchRef.current)}
-          >
-            <X size={14} />
-          </button>
-        </div>
+        <VocabPopoverNav
+          positionLabel={positionLabel}
+          hasStepWord={Boolean(onStepWord)}
+          onStepPrev={() => onStepWord?.(-1, dirtyPatchRef.current)}
+          onStepNext={() => onStepWord?.(1, dirtyPatchRef.current)}
+          onClose={() => onClose(dirtyPatchRef.current)}
+        />
       </div>
 
       {posPickerOpen && (
@@ -596,105 +570,25 @@ export function VocabPopover({
         onSpeakError={onSpeakError}
       />
 
-      {sentence && (
-        <div className="vocab-sentence">
-          <span className="vocab-sentence-copy">{renderHighlightedSentence(sentence, displayWord)}</span>
-          <div className="vocab-sentence-actions">
-            <button
-              type="button"
-              className="btn-link"
-              onClick={() => speakText(sentence, lang, 1.0, onSpeakError)}
-            >
-              朗读整句
-            </button>
-            <button
-              type="button"
-              className="btn-link mono"
-              title="0.72× 慢速整句跟读"
-              onClick={() => speakText(sentence, lang, 0.72, onSpeakError)}
-            >
-              0.72×
-            </button>
-          </div>
-        </div>
-      )}
-
-      <textarea
-        ref={inputRef}
-        className="textarea-in vocab-meaning"
-        value={meaning}
-        placeholder="输入释义或记忆联想（制卡时自动写入背面）…"
-        onChange={(e) => setMeaning(e.target.value)}
+      <VocabPopoverFooter
+        displayWord={displayWord}
+        sentence={sentence}
+        lang={lang}
+        meaning={meaning}
+        selectedPos={selectedPos}
+        status={status}
+        currentLevel={currentLevel}
+        entry={entry}
+        busy={busy}
+        clozeBusy={clozeBusy}
+        clozeDone={clozeDone}
+        inputRef={inputRef}
+        onMeaningChange={setMeaning}
+        onSave={onSave}
+        onCreateContextualCloze={() => void handleCreateContextualCloze()}
+        onCreateCard={onCreateCard}
+        onSpeakError={onSpeakError}
       />
-
-      <div className="vocab-levels" role="group" aria-label="熟悉度分级">
-        {LEVELS.map((lv) => (
-          <button
-            key={lv}
-            type="button"
-            className={`lv-pill lv-${lv}${status === 'learning' && currentLevel === lv ? ' is-on' : ''}`}
-            disabled={busy}
-            onClick={() => onSave({ meaning, pos: selectedPos, status: 'learning', level: lv })}
-          >
-            {lv}
-          </button>
-        ))}
-        <button
-          type="button"
-          className={`lv-pill lv-known${status === 'known' ? ' is-on' : ''}`}
-          disabled={busy}
-          onClick={() => onSave({ meaning, pos: selectedPos, status: 'known', level: 5 })}
-        >
-          ✓ K
-        </button>
-        <button
-          type="button"
-          className={`lv-pill lv-ignored${status === 'ignored' ? ' is-on' : ''}`}
-          disabled={busy}
-          onClick={() => onSave({ meaning, pos: selectedPos, status: 'ignored' })}
-        >
-          ✕ X
-        </button>
-      </div>
-
-      <div className="vocab-foot">
-        <div className="vocab-foot-btns">
-          <button
-            type="button"
-            className="btn"
-            disabled={busy}
-            onClick={() =>
-              onSave({
-                meaning,
-                pos: selectedPos,
-                status: status === 'new' ? 'learning' : status,
-                level: status === 'known' ? 5 : currentLevel,
-              })
-            }
-          >
-            保存
-          </button>
-          <button
-            type="button"
-            className={`btn vocab-cloze-btn${clozeDone ? ' is-done' : ''}`}
-            disabled={busy || clozeBusy}
-            title="一键基于当前点击语境原句生成 {{c1::词::释义}} 挖空卡"
-            onClick={() => void handleCreateContextualCloze()}
-          >
-            {clozeDone ? <Check size={12} strokeWidth={2} /> : <Sparkles size={12} strokeWidth={1.8} />}
-            <span>{clozeDone ? '已建挖空卡' : '语境例句挖空卡'}</span>
-          </button>
-          <button
-            type="button"
-            className="btn btn-solid"
-            disabled={busy}
-            onClick={() => onCreateCard(meaning, selectedPos)}
-          >
-            {entry && entry.card_count > 0 ? `加入复习 (${entry.card_count})` : '加入复习'}
-          </button>
-        </div>
-        <span className="vocab-hint mono">1–4 标级 · K 熟词 · Shift 多选</span>
-      </div>
     </div>
   );
 }

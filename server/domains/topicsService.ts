@@ -24,6 +24,7 @@ import {
   syncWikiLinksForSource,
 } from '../db/wikiLinks.ts';
 import { NotFoundError, ValidationError } from '../errors.ts';
+import { sanitizeDeterministicVaultId } from '../vault/vaultFormat.ts';
 import { toLinkSourceEntries } from './linksAndSearch.ts';
 import {
   captureRowsByColumn,
@@ -178,6 +179,7 @@ function trySyncSingleEditedBlock(
 export function createTopic(
   ctx: StoreContext,
   input: {
+    id?: string;
     title: string;
     body: string;
     source_kind?: SourceKind;
@@ -193,7 +195,11 @@ export function createTopic(
   },
 ): Topic {
   const now = Date.now();
-  const id = uid('top');
+  const requestedId = sanitizeDeterministicVaultId(input.id);
+  const id =
+    requestedId && !ctx.queryGet<{ id: string }>('SELECT id FROM topics WHERE id = ?', requestedId)
+      ? requestedId
+      : uid('top');
   const priority = clampPriority(input.priority ?? 75, 75);
   const aFactor = Math.min(5.0, Math.max(1.2, Number(input.a_factor ?? 1.8)));
   const treeOrder =

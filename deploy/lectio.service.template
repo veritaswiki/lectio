@@ -1,0 +1,30 @@
+# Lectio Isolated Production Service Template (systemd --user)
+# Copy to ~/.config/systemd/user/lectio.service (or replace legacy symbiote.service during cutover)
+# and adjust {{DATA_DIR}} if your SQLite/vault data lives outside ~/.local/share/lectio-data.
+
+[Unit]
+Description=Lectio — Incremental Reading & RWKV Real-Time Spaced Repetition Workbench (Isolated Release)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/lectio/current
+Environment=NODE_ENV=production
+Environment=SYMBIOTE_HOST=127.0.0.1
+Environment=SYMBIOTE_PORT=4318
+Environment=SYMBIOTE_DATA_DIR={{DATA_DIR}}
+Environment=SYMBIOTE_AUTH_MODE=open
+Environment=SYMBIOTE_RWKV_POLICY=disabled
+Environment=LECTIO_TRUST_PROXY=1
+EnvironmentFile=-%h/.config/lectio/env
+ExecStart=/usr/bin/node --experimental-strip-types server/standalone.ts
+Restart=on-failure
+RestartSec=3
+StandardInput=null
+StandardOutput=append:%h/.local/state/lectio/lectio.log
+StandardError=append:%h/.local/state/lectio/lectio.log
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

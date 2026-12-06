@@ -4,6 +4,19 @@ import path from 'node:path';
 import test from 'node:test';
 import { fmtCompactCount, safeLabel, truncate } from '../src/ui/Formatters.ts';
 
+function walkCssFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...walkCssFiles(full));
+    } else if (entry.name.endsWith('.css')) {
+      out.push(full);
+    }
+  }
+  return out.sort();
+}
+
 test('fmtCompactCount handles zero, normal, large (9,999,999+), negative, and non-finite inputs', () => {
   assert.equal(fmtCompactCount(0), '0');
   assert.equal(fmtCompactCount(42), '42');
@@ -32,10 +45,16 @@ test('safeLabel and truncate gracefully handle empty and 50+ char titles', () =>
 
 test('CSS design engineering invariants hold across src/styles', () => {
   const stylesDir = path.resolve(process.cwd(), 'src/styles');
-  const files = fs.readdirSync(stylesDir).filter((f) => f.endsWith('.css')).sort();
-  assert.deepEqual(files, ['app.css', 'reading.css', 'tokens.css']);
+  const topLevelCssFiles = fs.readdirSync(stylesDir).filter((f) => f.endsWith('.css')).sort();
+  assert.deepEqual(topLevelCssFiles, ['app.css', 'reading.css', 'tokens.css', 'view-transitions.css']);
 
-  const allCss = files.map((f) => fs.readFileSync(path.join(stylesDir, f), 'utf8')).join('\n');
+  const modulesDir = path.join(stylesDir, 'modules');
+  assert.ok(fs.existsSync(modulesDir) && fs.statSync(modulesDir).isDirectory(), 'src/styles/modules directory must exist');
+  const moduleCssFiles = fs.readdirSync(modulesDir).filter((f) => f.endsWith('.css')).sort();
+  assert.ok(moduleCssFiles.length > 0, 'src/styles/modules must contain modular .css files');
+
+  const allCssFiles = walkCssFiles(stylesDir);
+  const allCss = allCssFiles.map((f) => fs.readFileSync(f, 'utf8')).join('\n');
   const cssNoComments = allCss.replace(/\/\*[\s\S]*?\*\//g, '');
 
   // Zero !important
@@ -47,8 +66,9 @@ test('CSS design engineering invariants hold across src/styles', () => {
 
   // Zero font-weight changes on hover / active / selected / checked selectors
   const violations: string[] = [];
-  for (const f of files) {
-    const lines = fs.readFileSync(path.join(stylesDir, f), 'utf8').split('\n');
+  for (const fullPath of allCssFiles) {
+    const rel = path.relative(stylesDir, fullPath).replace(/\\/g, '/');
+    const lines = fs.readFileSync(fullPath, 'utf8').split('\n');
     let sel = '';
     let inBlock = false;
     let buf = '';
@@ -71,7 +91,7 @@ test('CSS design engineering invariants hold across src/styles', () => {
             sel,
           )
         ) {
-          violations.push(`${f}:${i + 1} (${sel})`);
+          violations.push(`${rel}:${i + 1} (${sel})`);
         }
         if (l.includes('}')) {
           inBlock = false;

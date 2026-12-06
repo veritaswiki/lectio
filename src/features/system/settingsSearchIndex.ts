@@ -7,6 +7,8 @@ import {
   UserCheck,
 } from 'lucide-react';
 import type { UnifiedStreamMode } from '../../../shared/miniSystem.ts';
+import { shouldShowHostedAccountUi, shouldShowHostedAdminUi } from '../../../shared/runtimeMode.ts';
+import type { AuthStatusPayload } from '../../../shared/types.ts';
 import type { SystemTab } from '../../app/workspaceTypes.ts';
 import type { VaultAdvancedPanel } from '../studio/VaultStudio.tsx';
 import type { AccountSectionKey } from './AccountSettingsSection.tsx';
@@ -40,12 +42,39 @@ export const CORE_SECTIONS: ReadonlyArray<NavSectionMeta> = [
   { id: 'data', label: '数据与同步', caption: '本地同步、导出、教程与恢复', Icon: Database },
 ];
 
+function resolveHostedSectionFlags(
+  authMultiUserOrStatus: boolean | AuthStatusPayload | null | undefined,
+  isOwnerAdminArg: boolean,
+): { showAccount: boolean; showAdmin: boolean } {
+  if (typeof authMultiUserOrStatus === 'boolean') {
+    return {
+      showAccount: authMultiUserOrStatus,
+      showAdmin: authMultiUserOrStatus && isOwnerAdminArg,
+    };
+  }
+  return {
+    showAccount: shouldShowHostedAccountUi(authMultiUserOrStatus),
+    showAdmin: shouldShowHostedAdminUi(authMultiUserOrStatus),
+  };
+}
+
 export function getVisibleSections(
   authMultiUser: boolean,
   isOwnerAdmin: boolean,
+): ReadonlyArray<NavSectionMeta>;
+export function getVisibleSections(
+  authStatus: AuthStatusPayload | null | undefined,
+): ReadonlyArray<NavSectionMeta>;
+export function getVisibleSections(
+  authMultiUserOrStatus: boolean | AuthStatusPayload | null | undefined,
+  isOwnerAdminArg = false,
 ): ReadonlyArray<NavSectionMeta> {
+  const { showAccount, showAdmin } = resolveHostedSectionFlags(
+    authMultiUserOrStatus,
+    isOwnerAdminArg,
+  );
   const list: NavSectionMeta[] = [...CORE_SECTIONS];
-  if (authMultiUser) {
+  if (showAccount) {
     list.push({
       id: 'account',
       label: '账号与安全',
@@ -53,7 +82,7 @@ export function getVisibleSections(
       Icon: UserCheck,
     });
   }
-  if (isOwnerAdmin) {
+  if (showAdmin) {
     list.push({
       id: 'admin',
       label: '管理员控制台',
@@ -68,11 +97,24 @@ export function normalizeSystemTab(
   raw: SystemTab | undefined,
   authMultiUser: boolean,
   isOwnerAdmin: boolean,
+): CoreSystemTab;
+export function normalizeSystemTab(
+  raw: SystemTab | undefined,
+  authStatus: AuthStatusPayload | null | undefined,
+): CoreSystemTab;
+export function normalizeSystemTab(
+  raw: SystemTab | undefined,
+  authMultiUserOrStatus: boolean | AuthStatusPayload | null | undefined,
+  isOwnerAdminArg = false,
 ): CoreSystemTab {
+  const { showAccount, showAdmin } = resolveHostedSectionFlags(
+    authMultiUserOrStatus,
+    isOwnerAdminArg,
+  );
   if (raw === 'layout') return 'reading';
   if (raw === 'modules') return 'data';
-  if (raw === 'account') return authMultiUser ? 'account' : 'appearance';
-  if (raw === 'admin') return isOwnerAdmin ? 'admin' : 'appearance';
+  if (raw === 'account') return showAccount ? 'account' : 'appearance';
+  if (raw === 'admin') return showAdmin ? 'admin' : 'appearance';
   if (raw === 'reading' || raw === 'engine' || raw === 'data') return raw;
   return 'appearance';
 }

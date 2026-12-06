@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { StatementSync } from 'node:sqlite';
 import { USER_TIER_DEFAULTS, USER_TIERS } from '../../shared/constants.ts';
+import { isHostedMultiTenantMode, isLocalSingleUserMode } from '../../shared/runtimeMode.ts';
 import type {
   AuthCapabilities,
   AuthMode,
@@ -261,9 +262,13 @@ export function buildAuthCapabilities(
   rwkvPolicy: RwkvPolicy,
   user: AuthUser | null,
 ): AuthCapabilities {
+  const hosted = isHostedMultiTenantMode(authMode);
+  const local = isLocalSingleUserMode(authMode);
   return {
-    rwkv_enabled: authMode === 'off' ? true : isRwkvAllowedForUser(user, rwkvPolicy),
-    rwkv_policy: authMode === 'off' ? 'all' : rwkvPolicy,
+    hosted_multi_tenant: hosted,
+    quota_enforced: hosted,
+    rwkv_enabled: local ? true : isRwkvAllowedForUser(user, rwkvPolicy),
+    rwkv_policy: local ? 'all' : rwkvPolicy,
     email_verification_enabled: false,
     registration_open: authMode === 'open' || authMode === 'invite',
     invite_required: authMode === 'invite',
@@ -275,11 +280,12 @@ export function buildAuthStatus(
   rwkvPolicy: RwkvPolicy,
   user: AuthUser | null,
 ): AuthStatusPayload {
-  const authenticated = authMode === 'off' ? true : Boolean(user);
+  const local = isLocalSingleUserMode(authMode);
+  const authenticated = local ? true : Boolean(user);
   return {
     auth_mode: authMode,
     authenticated,
-    user: authMode === 'off' ? null : user,
+    user: local ? null : user,
     capabilities: buildAuthCapabilities(authMode, rwkvPolicy, user),
   };
 }

@@ -5,6 +5,7 @@ import { ErrorBoundary } from './ui/ErrorBoundary.tsx';
 import './styles/tokens.css';
 import './styles/app.css';
 import './styles/reading.css';
+import './styles/view-transitions.css';
 
 const root = document.getElementById('root');
 if (!root) {

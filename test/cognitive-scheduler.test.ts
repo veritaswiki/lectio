@@ -932,3 +932,170 @@ describe('Pillar 4: 500-Card x 60-Day Comparative Cognitive Memory Benchmark', (
     );
   });
 });
+
+
+describe('Wave 3C boundary invariants: extreme intervals, non-finite defense, and stable sorting', () => {
+  it('computeFluencyMultiplier defends zero, negative, NaN, Infinity, and out-of-range RTs across all ratings', () => {
+    const badInputs: Array<number | null | undefined> = [
+      0,
+      -1,
+      -999999,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      null,
+      undefined,
+      10,
+      999_999_999,
+    ];
+    for (const rating of [1, 2, 3, 4] as const) {
+      for (const dur of badInputs) {
+        const res = computeFluencyMultiplier(dur, 4000, rating);
+        assert.ok(Number.isFinite(res.multiplier), `multiplier must be finite for dur=${String(dur)}`);
+        assert.ok(Number.isFinite(res.rtRatio), `rtRatio must be finite for dur=${String(dur)}`);
+        assert.ok(res.multiplier >= 0.88 && res.multiplier <= 1.12);
+        if (rating === 1) {
+          assert.equal(res.multiplier, 1.0);
+        }
+      }
+      for (const med of badInputs) {
+        const res = computeFluencyMultiplier(3000, med, rating);
+        assert.ok(Number.isFinite(res.multiplier));
+        assert.equal(res.multiplier, 1.0);
+        assert.equal(res.band, 'normal');
+      }
+    }
+  });
+
+  it('computeCognitivePriorityScore stays finite under extreme intervals and non-finite card fields', () => {
+    const now = 1_750_000_000_000;
+    const extremeCards: CognitiveQueueCard[] = [
+      {
+        id: 'extreme-past',
+        front: 'Ancient overdue card',
+        due_at: -1e15,
+        rwkv_recall: -5,
+        fsrs_retrievability: -2,
+        stability: -10,
+        lapses: 10_000,
+        reps: 0,
+      },
+      {
+        id: 'extreme-future',
+        front: 'Far future card',
+        due_at: 1e16,
+        rwkv_recall: 2.5,
+        fsrs_retrievability: 2.5,
+        stability: 1e9,
+        lapses: -10,
+        reps: -5,
+      },
+      {
+        id: 'nan-fields',
+        front: 'NaN card',
+        due_at: Number.NaN,
+        rwkv_recall: Number.NaN,
+        fsrs_retrievability: Number.POSITIVE_INFINITY,
+        stability: Number.NaN,
+        lapses: Number.POSITIVE_INFINITY,
+        reps: Number.NEGATIVE_INFINITY,
+      },
+    ];
+    const scores = extremeCards.map((c) => computeCognitivePriorityScore(c, { nowMs: Number.NaN, targetRetention: Number.NaN, topicPriority: Number.POSITIVE_INFINITY }));
+    for (const sc of scores) {
+      assert.ok(Number.isFinite(sc), `expected finite score, got ${sc}`);
+    }
+    const overdueSeen: CognitiveQueueCard = {
+      id: 'overdue-seen',
+      front: 'Seen overdue card',
+      due_at: now - 30 * 86_400_000,
+      rwkv_recall: 0.72,
+      lapses: 2,
+      reps: 4,
+    };
+    const futureSeen: CognitiveQueueCard = {
+      id: 'future-seen',
+      front: 'Seen far-future card',
+      due_at: now + 365 * 86_400_000,
+      rwkv_recall: 0.99,
+      lapses: 0,
+      reps: 4,
+    };
+    const pastScore = computeCognitivePriorityScore(overdueSeen, { nowMs: now });
+    const futureScore = computeCognitivePriorityScore(futureSeen, { nowMs: now });
+    assert.ok(pastScore > futureScore, `overdue seen card (${pastScore}) should outrank far-future seen card (${futureScore})`);
+  });
+
+  it('disperseReviewQueue and orderForCognitiveFlow preserve deterministic tie order and exact permutations under degenerate options', () => {
+    const tiedCards: CognitiveQueueCard[] = Array.from({ length: 12 }, (_, i) => ({
+      id: `tie-${String(i).padStart(2, '0')}`,
+      topic_id: `topic-${i}`,
+      extract_id: `ext-${i}`,
+      front: `Unique concept alpha${i} beta${i}`,
+      due_at: 1_750_000_000_000,
+      rwkv_recall: 0.85,
+      lapses: 0,
+      reps: 3,
+    }));
+
+    const badOpts = {
+      windowSize: Number.NaN,
+      lexicalThreshold: -5,
+      maxLookahead: Number.POSITIVE_INFINITY,
+      nowMs: Number.NaN,
+      warmupCount: -2,
+    };
+
+    const d1 = disperseReviewQueue(tiedCards, badOpts);
+    const d2 = disperseReviewQueue(tiedCards, badOpts);
+    assert.deepEqual(
+      d1.map((c) => c.id),
+      d2.map((c) => c.id),
+      'disperseReviewQueue must be deterministic across repeated calls',
+    );
+    assert.deepEqual(
+      [...d1.map((c) => c.id)].sort(),
+      [...tiedCards.map((c) => c.id)].sort(),
+      'disperseReviewQueue must preserve exact card permutation',
+    );
+
+    const f1 = orderForCognitiveFlow(tiedCards, badOpts);
+    const f2 = orderForCognitiveFlow(tiedCards, badOpts);
+    assert.deepEqual(
+      f1.map((c) => c.id),
+      f2.map((c) => c.id),
+      'orderForCognitiveFlow must be deterministic across repeated calls',
+    );
+    assert.deepEqual(
+      [...f1.map((c) => c.id)].sort(),
+      [...tiedCards.map((c) => c.id)].sort(),
+      'orderForCognitiveFlow must preserve exact card permutation',
+    );
+
+    assert.deepEqual(disperseReviewQueue([]), []);
+    assert.deepEqual(orderForCognitiveFlow([tiedCards[0]!]), [tiedCards[0]!]);
+  });
+
+  it('analyzeComprehensionCoverage handles empty/URL-only text and maintains Map vs Record parity', () => {
+    const emptyRes = analyzeComprehensionCoverage('   https://lectio.wiki/docs   ---   ', {});
+    assert.equal(emptyRes.totalTokens, 0);
+    assert.equal(emptyRes.coveragePct, 0);
+    assert.equal(emptyRes.band, 'intensive');
+    assert.deepEqual(emptyRes.topUnseen, []);
+
+    const sample = 'Epistemology and metacognition strengthen retrieval fluency during deliberate practice.';
+    const asRecord = analyzeComprehensionCoverage(sample, {
+      Epistemology: 'known',
+      METACOGNITION: 'learning',
+    });
+    const asMap = analyzeComprehensionCoverage(
+      sample,
+      new Map([
+        ['epistemology', 'known'],
+        ['metacognition', 'learning'],
+      ]),
+    );
+    assert.deepEqual(asRecord, asMap);
+    assert.ok(asRecord.coveragePct >= 0 && asRecord.coveragePct <= 100);
+  });
+});

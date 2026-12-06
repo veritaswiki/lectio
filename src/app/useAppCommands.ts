@@ -1,4 +1,5 @@
 import { type Dispatch, type SetStateAction, useMemo } from 'react';
+import { shouldShowHostedAccountUi, shouldShowHostedAdminUi } from '../../shared/runtimeMode.ts';
 import { api } from '../api/client.ts';
 import { errorMessage, fmtCompactCount } from '../ui/Formatters.ts';
 import type { ToastFn } from '../ui/Toast.tsx';
@@ -341,7 +342,7 @@ export function useAppCommands({
           }
         },
       },
-      ...(authStatus && authStatus.auth_mode !== 'off'
+      ...(shouldShowHostedAccountUi(authStatus)
         ? [
             {
               id: 'open-account',
@@ -353,7 +354,7 @@ export function useAppCommands({
                 setMode('system');
               },
             },
-            ...(authStatus.user?.role === 'owner'
+            ...(shouldShowHostedAdminUi(authStatus)
               ? [
                   {
                     id: 'open-admin',

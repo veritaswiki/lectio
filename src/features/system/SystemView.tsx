@@ -1,5 +1,6 @@
 import { Keyboard, RotateCcw, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { shouldShowHostedAccountUi, shouldShowHostedAdminUi } from '../../../shared/runtimeMode.ts';
 import type {
   AuthStatusPayload,
   CustomFontItem,
@@ -114,8 +115,8 @@ export function SystemView({
   onLogout,
   toast,
 }: SystemViewProps) {
-  const authMultiUser = Boolean(authStatus && authStatus.auth_mode !== 'off' && authStatus.user);
-  const isOwnerAdmin = Boolean(authMultiUser && authStatus?.user?.role === 'owner');
+  const authMultiUser = shouldShowHostedAccountUi(authStatus);
+  const isOwnerAdmin = shouldShowHostedAdminUi(authStatus);
   const rwkvEnabled = authStatus ? authStatus.capabilities.rwkv_enabled : true;
 
   const [internalTab, setInternalTab] = useState<CoreSystemTab>(() =>

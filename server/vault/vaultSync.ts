@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { parseClozeCards } from '../../shared/parser.ts';
 import type {
   AtomicNote,
   Extract,
@@ -11,22 +12,25 @@ import type {
   VocabWord,
 } from '../../shared/types.ts';
 import type { StoreContext } from '../db/context.ts';
-import type { JoinedCardRow } from '../db/rows.ts';
+import { uid, type JoinedCardRow } from '../db/rows.ts';
+import { creationMsForCardRow, DEFAULT_PRESET_ID } from '../domains/engineService.ts';
 import { listExtracts } from '../domains/extractsService.ts';
-import { buildLinkIndex } from '../domains/linksAndSearch.ts';
+import { buildLinkIndex, buildTopicBreadcrumb } from '../domains/linksAndSearch.ts';
 import { createNote, getNote, listNotes, updateNote } from '../domains/notesService.ts';
 import { createTopic, getTopic, listTopics, updateTopic } from '../domains/topicsService.ts';
 import { listVocabWords } from '../domains/vocabService.ts';
+import type { RwkvCardMeta } from '../scheduler/types.ts';
 import { cleanImportedTitle } from './clipperAndConverters.ts';
 import {
   claimUniquePath,
   ensureVaultDirs,
+  extractFrontmatterId,
   formatNoteMarkdownContent,
   formatTopicMarkdownContent,
   parseExternalVaultMarkdown,
+  sanitizeDeterministicVaultId,
   sanitizeVaultSegment,
   syncVaultAssets,
-  unquoteYaml,
   VAULT_STATE_FILENAME,
   walkVaultFiles,
 } from './vaultFormat.ts';
@@ -203,6 +207,181 @@ export function syncVaultPush(ctx: StoreContext, extraRemoveRelPaths: string[] =
   );
 }
 
+interface ParsedVaultClozeCard {
+  syncKey: string;
+  clozeIndex: number;
+  front: string;
+  back: string;
+  sectionHeading: string | null;
+}
+
+interface ExistingVaultClozeRow {
+  id: string;
+  topic_id: string | null;
+  sync_key: string | null;
+  front: string;
+  back: string;
+  context_breadcrumb: string | null;
+}
+
+export function parseTopicVaultClozeCards(topicId: string, body: string): ParsedVaultClozeCard[] {
+  const results: ParsedVaultClozeCard[] = [];
+  const lines = body.split(/\r?\n/);
+  const seenFeatureCounts = new Map<string, number>();
+  let inCodeFence = false;
+  let currentHeading: string | null = null;
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
+      inCodeFence = !inCodeFence;
+      continue;
+    }
+    if (inCodeFence || !trimmed) continue;
+
+    if (/^#{1,6}\s+/.test(trimmed)) {
+      currentHeading = trimmed.replace(/^#{1,6}\s+/, '').trim().slice(0, 64) || null;
+      continue;
+    }
+
+    const stripped = trimmed
+      .replace(/^(?:>\s*)+/, '')
+      .replace(/^(?:[-*+]|\d+\.)\s+/, '')
+      .trim();
+    if (!stripped || !stripped.includes('{{')) continue;
+
+    const codeSpans: string[] = [];
+    const masked = stripped.replace(/`[^`]*`/g, (match) => {
+      const token = `\u0000CODE_${codeSpans.length}\u0000`;
+      codeSpans.push(match);
+      return token;
+    });
+    const clozes = parseClozeCards(masked);
+    if (clozes.length === 0) continue;
+
+    const restoreCode = (text: string): string =>
+      codeSpans.length === 0
+        ? text
+        : text.replace(/\u0000CODE_(\d+)\u0000/g, (_m, idx: string) => codeSpans[Number(idx)] ?? '');
+
+    for (const c of clozes) {
+      const front = restoreCode(c.normalizedTemplate).trim();
+      const back = restoreCode(c.plainAnswer).trim();
+      if (!front || !back) continue;
+
+      const normAnswer = back.replace(/\s+/g, ' ').toLowerCase();
+      const baseFeature = `c${c.clozeIndex}:${normAnswer}`;
+      const occ = seenFeatureCounts.get(baseFeature) ?? 0;
+      seenFeatureCounts.set(baseFeature, occ + 1);
+      const feature = occ === 0 ? baseFeature : `${baseFeature}#${occ}`;
+      const syncKey = `vault-cloze:${topicId}:${sha1Hex(feature).slice(0, 16)}`;
+
+      results.push({
+        syncKey,
+        clozeIndex: c.clozeIndex,
+        front,
+        back,
+        sectionHeading: currentHeading,
+      });
+    }
+  }
+
+  return results;
+}
+
+function syncTopicVaultClozeCards(ctx: StoreContext, topic: Topic): RwkvCardMeta[] {
+  if (topic.is_folder) return [];
+  const specs = parseTopicVaultClozeCards(topic.id, topic.body);
+  if (specs.length === 0) return [];
+
+  const topicTrail = buildTopicBreadcrumb(ctx, topic.id) ?? topic.title;
+  const now = Date.now();
+  const regs: RwkvCardMeta[] = [];
+  let mutated = false;
+
+  ctx.inTransaction(() => {
+    const existingRows = ctx.queryAll<ExistingVaultClozeRow>(
+      'SELECT id, topic_id, sync_key, front, back, context_breadcrumb FROM cards WHERE topic_id = ? AND sync_key IS NOT NULL',
+      topic.id,
+    );
+    const existingByKey = new Map<string, ExistingVaultClozeRow>();
+    for (const row of existingRows) {
+      if (row.sync_key) existingByKey.set(String(row.sync_key), row);
+    }
+
+    const findByGlobalKey = ctx.stmt(
+      'SELECT id, topic_id, sync_key, front, back, context_breadcrumb FROM cards WHERE sync_key = ?',
+    );
+    const updateExisting = ctx.stmt(
+      'UPDATE cards SET front = ?, back = ?, context_breadcrumb = ? WHERE id = ?',
+    );
+    const reattachExisting = ctx.stmt(
+      'UPDATE cards SET topic_id = ?, numeric_deck_id = ?, front = ?, back = ?, context_breadcrumb = ? WHERE id = ?',
+    );
+    const insertCard = ctx.stmt(
+      `INSERT INTO cards (
+        id, numeric_id, topic_id, extract_id, note_id, numeric_note_id, numeric_deck_id,
+        kind, cloze_index, sync_key, front, back, context_breadcrumb,
+        state, due_at, stability, difficulty, reps, lapses, learning_steps, scheduled_days,
+        last_review_at, suspended, created_at
+      ) VALUES (?, ?, ?, NULL, NULL, NULL, ?, 'cloze', ?, ?, ?, ?, ?, 0, ?, NULL, NULL, 0, 0, 0, 0, NULL, 0, ?)`,
+    );
+
+    for (const spec of specs) {
+      const fullBreadcrumb = spec.sectionHeading ? `${topicTrail} ▸ ${spec.sectionHeading}` : topicTrail;
+      const found = existingByKey.get(spec.syncKey);
+      if (found) {
+        const curBreadcrumb = found.context_breadcrumb == null ? null : String(found.context_breadcrumb);
+        if (String(found.front) !== spec.front || String(found.back) !== spec.back || curBreadcrumb !== fullBreadcrumb) {
+          updateExisting.run(spec.front, spec.back, fullBreadcrumb, String(found.id));
+        }
+        continue;
+      }
+
+      const detached = findByGlobalKey.get(spec.syncKey) as ExistingVaultClozeRow | undefined;
+      if (detached) {
+        if (detached.topic_id === null) {
+          reattachExisting.run(topic.id, topic.numeric_deck_id, spec.front, spec.back, fullBreadcrumb, String(detached.id));
+        }
+        continue;
+      }
+
+      const cardId = uid('crd');
+      const numericId = ctx.nextSeq('card', 101);
+      insertCard.run(
+        cardId,
+        numericId,
+        topic.id,
+        topic.numeric_deck_id,
+        spec.clozeIndex,
+        spec.syncKey,
+        spec.front,
+        spec.back,
+        fullBreadcrumb,
+        now,
+        now,
+      );
+      regs.push({
+        card_id: numericId,
+        note_id: null,
+        deck_id: topic.numeric_deck_id,
+        preset_id: DEFAULT_PRESET_ID,
+        card_creation_ms: creationMsForCardRow(ctx, {
+          numeric_id: numericId,
+          numeric_note_id: null,
+          created_at: now,
+        }),
+      });
+      mutated = true;
+    }
+  });
+
+  if (mutated) {
+    ctx.bumpPredictionEpoch();
+  }
+  return regs;
+}
+
 export async function syncVaultNow(
   ctx: StoreContext,
   opts?: { pullExternal?: boolean },
@@ -211,6 +390,7 @@ export async function syncVaultNow(
   let pulledUpdates = 0;
   let pulledCreated = 0;
   const uncanonicalPaths: string[] = [];
+  const newVaultCardRegs: RwkvCardMeta[] = [];
 
   ctx.isPullingVault = true;
   try {
@@ -257,8 +437,10 @@ export async function syncVaultNow(
         }
 
         const fallback = cleanImportedTitle(path.posix.basename(relPath));
-        const tempMetaId = /^---\n[\s\S]*?^id:\s*(.+)$/m.exec(rawDisk)?.[1];
-        const candidateId = tempMetaId ? unquoteYaml(tempMetaId) : mEntry?.id ?? '';
+        const rawFrontmatterId = extractFrontmatterId(rawDisk);
+        const safeFrontmatterId = sanitizeDeterministicVaultId(rawFrontmatterId);
+        const safeManifestId = sanitizeDeterministicVaultId(mEntry?.id);
+        const candidateId = safeFrontmatterId ?? safeManifestId ?? '';
 
         if (relPath.startsWith('notes/')) {
           const existing = candidateId && !claimedIds.has(candidateId) ? getNote(ctx, candidateId) : null;
@@ -280,18 +462,21 @@ export async function syncVaultNow(
           const status = (['open', 'done', 'archived'] as const).find((s) => s === parsed.meta.status) as TopicStatus | undefined;
           if (existing) {
             claimedIds.add(existing.id);
-            updateTopic(ctx, existing.id, {
+            const updated = updateTopic(ctx, existing.id, {
               title: parsed.title,
               body: parsed.body,
               ...(parsed.meta.reference !== undefined ? { reference: parsed.meta.reference } : {}),
               ...(prio !== undefined && Number.isFinite(prio) ? { priority: prio } : {}),
               ...(status ? { status } : {}),
             });
+            newVaultCardRegs.push(...syncTopicVaultClozeCards(ctx, updated));
             pulledUpdates++;
           } else {
             const parts = relPath.split('/');
             const parentId = relPath.startsWith('reading/') && parts.length > 2 ? ensureFolders(parts.slice(1, -1)) : null;
+            const deterministicId = safeFrontmatterId && !claimedIds.has(safeFrontmatterId) ? safeFrontmatterId : undefined;
             const created = createTopic(ctx, {
+              ...(deterministicId ? { id: deterministicId } : {}),
               title: parsed.title,
               body: parsed.body,
               reference: parsed.meta.reference,
@@ -300,6 +485,7 @@ export async function syncVaultNow(
               parent_id: parentId,
               priority: prio !== undefined && Number.isFinite(prio) ? prio : 75,
             });
+            newVaultCardRegs.push(...syncTopicVaultClozeCards(ctx, created));
             claimedIds.add(created.id);
             uncanonicalPaths.push(relPath);
             pulledCreated++;
@@ -309,6 +495,10 @@ export async function syncVaultNow(
     }
   } finally {
     ctx.isPullingVault = false;
+  }
+
+  if (newVaultCardRegs.length > 0) {
+    await ctx.engine.registerCards(newVaultCardRegs);
   }
 
   ctx.flushVaultSync();

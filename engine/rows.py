@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any, Final, Mapping, TypedDict
+from collections.abc import Mapping
+import math
+from typing import Any, Final, TypedDict
 
 from engine.runtime import DEFAULT_EPOCH_MS, DEFAULT_ROLLOVER_PHASE_MS
 
@@ -77,40 +79,56 @@ class V5oQueryRow(TypedDict):
     rollover_phase_ms: int
 
 
-def _strict_int(value: Any, field_name: str) -> int:
+def strict_int(value: Any, field_name: str) -> int:
+    """Strictly parse an integer value, rejecting bool, non-integer/non-finite float, and invalid strings."""
     if isinstance(value, bool):
         raise TypeError(f"{field_name} must be int, not bool")
     if isinstance(value, float):
-        if not value.is_integer():
+        if not math.isfinite(value) or not value.is_integer():
             raise TypeError(f"{field_name} must be an integer value, got float {value!r}")
         return int(value)
     return int(value)
 
 
+_strict_int = strict_int
+
+
 def _strict_optional_int(value: Any, field_name: str) -> int | None:
     if value is None:
         return None
-    return _strict_int(value, field_name)
+    return strict_int(value, field_name)
 
 
 def _validate_rating(rating: Any) -> int:
-    r = _strict_int(rating, "rating")
+    r = strict_int(rating, "rating")
     if r < 1 or r > 4:
         raise ValueError(f"rating must be in 1..4, got {r}")
     return r
 
 
-def _validate_rollover_phase_ms(phase_ms: Any) -> int:
-    val = _strict_int(phase_ms, "rollover_phase_ms")
+def validate_card_state(state: Any, field_name: str = "state") -> int:
+    """Validate Anki/FSRS card state integer in 0..3."""
+    st = strict_int(state, field_name)
+    if st < 0 or st > 3:
+        raise ValueError(f"{field_name} must be in 0..3, got {st}")
+    return st
+
+
+def validate_rollover_phase_ms(phase_ms: Any) -> int:
+    """Validate daily rollover phase in [0, 86_400_000)."""
+    val = strict_int(phase_ms, "rollover_phase_ms")
     if val < 0 or val >= MS_PER_DAY:
         raise ValueError(f"rollover_phase_ms must be in [0, {MS_PER_DAY}), got {val}")
     return val
 
 
+_validate_rollover_phase_ms = validate_rollover_phase_ms
+
+
 def normalize_card_meta(raw: Mapping[str, Any]) -> CardMeta:
     """Normalize raw card registration dictionary into strict CardMeta."""
     return {
-        "card_id": _strict_int(raw["card_id"], "card_id"),
+        "card_id": strict_int(raw["card_id"], "card_id"),
         "note_id": _strict_optional_int(raw.get("note_id"), "note_id"),
         "deck_id": _strict_optional_int(raw.get("deck_id"), "deck_id"),
         "preset_id": _strict_optional_int(raw.get("preset_id"), "preset_id"),
@@ -132,8 +150,8 @@ def _resolve_meta(card_id: int, meta: CardMeta | Mapping[str, Any] | None) -> Ca
 
 def compute_day_offset(timestamp_ms: int, epoch_ms: int = DEFAULT_EPOCH_MS) -> float:
     """Compute floating-point day offset relative to epoch_ms."""
-    ts = _strict_int(timestamp_ms, "timestamp_ms")
-    ep = _strict_int(epoch_ms, "epoch_ms")
+    ts = strict_int(timestamp_ms, "timestamp_ms")
+    ep = strict_int(epoch_ms, "epoch_ms")
     return (ts - ep) / float(MS_PER_DAY)
 
 
@@ -142,7 +160,7 @@ def next_card_state(prev_state: int | None, rating: int) -> int:
     r = _validate_rating(rating)
     if prev_state is None:
         return 1 if r < 3 else 2
-    ps = _strict_int(prev_state, "prev_state")
+    ps = strict_int(prev_state, "prev_state")
     if r == 1:
         return 3 if ps >= 2 else 1
     return 2
@@ -157,28 +175,30 @@ def to_v1_process_row(
     epoch_ms: int = DEFAULT_EPOCH_MS,
 ) -> V1ProcessRow:
     """Convert a unified integer-ms review event into a V1 process row."""
-    cid = _strict_int(event["card_id"], "card_id")
+    cid = strict_int(event["card_id"], "card_id")
     card_meta = _resolve_meta(cid, meta)
-    finish_ms = _strict_int(event["timestamp_ms"], "timestamp_ms")
-    duration_ms = _strict_int(event["duration_ms"], "duration_ms")
+    finish_ms = strict_int(event["timestamp_ms"], "timestamp_ms")
+    duration_ms = strict_int(event["duration_ms"], "duration_ms")
+    if duration_ms < 0:
+        raise ValueError(f"duration_ms must be >= 0, got {duration_ms}")
     rating = _validate_rating(event["rating"])
     review_id = (
-        _strict_int(event["review_id"], "review_id")
+        strict_int(event["review_id"], "review_id")
         if event.get("review_id") is not None
         else finish_ms
     )
     if event.get("state") is not None:
-        state = _strict_int(event["state"], "state")
+        state = validate_card_state(event["state"], "state")
     elif prev_state is None:
         state = 0
     else:
-        state = _strict_int(prev_state, "prev_state")
+        state = validate_card_state(prev_state, "prev_state")
 
     if prev_ms is None:
         elapsed_s = COLD_ELAPSED_SENTINEL
         elapsed_d = COLD_ELAPSED_SENTINEL
     else:
-        prev = _strict_int(prev_ms, "prev_ms")
+        prev = strict_int(prev_ms, "prev_ms")
         elapsed_s = max(0.0, (finish_ms - prev) / MS_PER_SECOND)
         elapsed_d = elapsed_s / SECONDS_PER_DAY
 
@@ -207,16 +227,16 @@ def to_v1_query_row(
     epoch_ms: int = DEFAULT_EPOCH_MS,
 ) -> V1QueryRow:
     """Convert an observational card query at timestamp_ms into a V1 PredictionBatch row."""
-    cid = _strict_int(card_id, "card_id")
-    target_ms = _strict_int(timestamp_ms, "timestamp_ms")
-    rid = _strict_int(review_id, "review_id") if review_id is not None else target_ms
+    cid = strict_int(card_id, "card_id")
+    target_ms = strict_int(timestamp_ms, "timestamp_ms")
+    rid = strict_int(review_id, "review_id") if review_id is not None else target_ms
     card_meta = _resolve_meta(cid, meta)
 
     if prev_ms is None:
         elapsed_s = COLD_ELAPSED_SENTINEL
         elapsed_d = COLD_ELAPSED_SENTINEL
     else:
-        prev = _strict_int(prev_ms, "prev_ms")
+        prev = strict_int(prev_ms, "prev_ms")
         elapsed_s = max(0.0, (target_ms - prev) / MS_PER_SECOND)
         elapsed_d = elapsed_s / SECONDS_PER_DAY
 
@@ -241,36 +261,50 @@ def to_v5o_answer_row(
     rollover_phase_ms: int = DEFAULT_ROLLOVER_PHASE_MS,
 ) -> V5oAnswerRow:
     """Convert a unified integer-ms review event into a 13-field V5o answer row."""
-    cid = _strict_int(event["card_id"], "card_id")
+    cid = strict_int(event["card_id"], "card_id")
     card_meta = _resolve_meta(cid, meta)
-    finish_ms = _strict_int(event["timestamp_ms"], "timestamp_ms")
-    duration_ms = _strict_int(event["duration_ms"], "duration_ms")
+    finish_ms = strict_int(event["timestamp_ms"], "timestamp_ms")
+    duration_ms = strict_int(event["duration_ms"], "duration_ms")
+    if duration_ms < 0:
+        raise ValueError(f"duration_ms must be >= 0, got {duration_ms}")
     start_ms = (
-        _strict_int(event["review_start_ms"], "review_start_ms")
+        strict_int(event["review_start_ms"], "review_start_ms")
         if event.get("review_start_ms") is not None
         else (finish_ms - duration_ms)
     )
+    if start_ms > finish_ms:
+        raise ValueError(
+            f"review_start_ms ({start_ms}) must be <= review_finish_ms ({finish_ms})"
+        )
     review_id = (
-        _strict_int(event["review_id"], "review_id")
+        strict_int(event["review_id"], "review_id")
         if event.get("review_id") is not None
         else finish_ms
     )
     source_ordinal = (
-        _strict_int(event["source_ordinal"], "source_ordinal")
+        strict_int(event["source_ordinal"], "source_ordinal")
         if event.get("source_ordinal") is not None
-        else _strict_int(ordinal, "ordinal")
+        else strict_int(ordinal, "ordinal")
     )
-    phase_ms = _validate_rollover_phase_ms(
+    if source_ordinal < 0:
+        raise ValueError(f"source_ordinal must be >= 0, got {source_ordinal}")
+    phase_ms = validate_rollover_phase_ms(
         event["rollover_phase_ms"]
         if event.get("rollover_phase_ms") is not None
         else rollover_phase_ms
     )
     rating = _validate_rating(event["rating"])
-    first_flag = (
-        bool(event["is_original_first_review"])
-        if event.get("is_original_first_review") is not None
-        else bool(is_first)
-    )
+    if event.get("is_original_first_review") is not None:
+        raw_first = event["is_original_first_review"]
+        if not isinstance(raw_first, bool):
+            raise TypeError(
+                f"is_original_first_review must be bool, got {type(raw_first).__name__}"
+            )
+        first_flag = raw_first
+    else:
+        if not isinstance(is_first, bool):
+            raise TypeError(f"is_first must be bool, got {type(is_first).__name__}")
+        first_flag = is_first
 
     return {
         "review_id": review_id,
@@ -297,7 +331,7 @@ def to_v5o_query_row(
 ) -> V5oQueryRow:
     """Convert an observational card query into a 3-field V5o query row."""
     return {
-        "card_id": _strict_int(card_id, "card_id"),
-        "target_timestamp_ms": _strict_int(target_timestamp_ms, "target_timestamp_ms"),
-        "rollover_phase_ms": _validate_rollover_phase_ms(rollover_phase_ms),
+        "card_id": strict_int(card_id, "card_id"),
+        "target_timestamp_ms": strict_int(target_timestamp_ms, "target_timestamp_ms"),
+        "rollover_phase_ms": validate_rollover_phase_ms(rollover_phase_ms),
     }

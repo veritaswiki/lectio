@@ -2,19 +2,111 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import sys
-from typing import Any, Mapping, TextIO
+from typing import Any, Final, TextIO
 
 from engine.model import RwkvSrsEngine
 from engine.runtime import GpuError, UndoUnavailableError
 
+MAX_HTTP_RPC_BODY_BYTES: Final[int] = 16 * 1024 * 1024
+MAX_STDIO_RPC_LINE_BYTES: Final[int] = MAX_HTTP_RPC_BODY_BYTES
+_DRAIN_CHUNK_BYTES: Final[int] = 65_536
+
+
+def _strict_optional_bool(value: Any, field_name: str, *, default: bool) -> bool:
+    if value is None:
+        return default
+    if not isinstance(value, bool):
+        raise TypeError(f"{field_name} must be bool, got {type(value).__name__}")
+    return value
+
 
 def _write_ndjson_line(stream: TextIO, payload: Mapping[str, Any]) -> None:
     """Serialize a single JSON object on one line and flush stdout immediately."""
-    line = json.dumps(payload, separators=(",", ":"))
+    line = json.dumps(payload, separators=(",", ":"), allow_nan=False)
     print(line, file=stream, flush=True)
+
+
+def _line_too_long_error(max_line_bytes: int) -> dict[str, Any]:
+    return {
+        "id": None,
+        "ok": False,
+        "error": {
+            "type": "ValueError",
+            "message": f"NDJSON request line exceeds limit of {max_line_bytes} bytes",
+        },
+    }
+
+
+def _read_bounded_stdio_line(
+    in_stream: TextIO,
+    max_line_bytes: int,
+) -> tuple[str | None, dict[str, Any] | None]:
+    """Read a single bounded line from `in_stream`, draining oversized lines cleanly.
+
+    Returns:
+      - `(line, None)` on a valid line within `max_line_bytes`.
+      - `(None, None)` on EOF.
+      - `(None, error_envelope)` on oversized line or `UnicodeDecodeError`.
+    """
+    raw_buffer: Any = getattr(in_stream, "buffer", None)
+    if raw_buffer is not None and hasattr(raw_buffer, "readline"):
+        raw_chunk: bytes = raw_buffer.readline(max_line_bytes + 1)
+        if not raw_chunk:
+            return None, None
+
+        if len(raw_chunk) > max_line_bytes:
+            if not raw_chunk.endswith(b"\n"):
+                while True:
+                    discarded: bytes = raw_buffer.readline(_DRAIN_CHUNK_BYTES)
+                    if not discarded or discarded.endswith(b"\n"):
+                        break
+                return None, _line_too_long_error(max_line_bytes)
+            if len(raw_chunk.rstrip(b"\r\n")) > max_line_bytes:
+                return None, _line_too_long_error(max_line_bytes)
+
+        try:
+            return raw_chunk.decode("utf-8"), None
+        except UnicodeDecodeError as exc:
+            return None, {
+                "id": None,
+                "ok": False,
+                "error": {"type": "UnicodeDecodeError", "message": str(exc)},
+            }
+
+    try:
+        text_chunk = in_stream.readline(max_line_bytes + 1)
+    except UnicodeDecodeError as exc:
+        return None, {
+            "id": None,
+            "ok": False,
+            "error": {"type": "UnicodeDecodeError", "message": str(exc)},
+        }
+
+    if not text_chunk:
+        return None, None
+
+    oversized = False
+    if len(text_chunk) > max_line_bytes and not text_chunk.endswith("\n"):
+        oversized = True
+    elif len(text_chunk.rstrip("\r\n").encode("utf-8")) > max_line_bytes:
+        oversized = True
+
+    if oversized:
+        if not text_chunk.endswith("\n"):
+            while True:
+                try:
+                    discarded_text = in_stream.readline(_DRAIN_CHUNK_BYTES)
+                except UnicodeDecodeError:
+                    break
+                if not discarded_text or discarded_text.endswith("\n"):
+                    break
+        return None, _line_too_long_error(max_line_bytes)
+
+    return text_chunk, None
 
 
 def dispatch_rpc(engine: RwkvSrsEngine, req: Any) -> dict[str, Any]:
@@ -58,14 +150,18 @@ def dispatch_rpc(engine: RwkvSrsEngine, req: Any) -> dict[str, Any]:
         elif method == "process_review":
             result = engine.process_review(
                 params["event"],
-                undoable=bool(params.get("undoable", True)),
+                undoable=_strict_optional_bool(
+                    params.get("undoable"), "undoable", default=True
+                ),
                 return_curve_points=params.get("return_curve_points"),
                 target_retention=params.get("target_retention", 0.90),
             )
         elif method == "process_many":
             result = engine.process_many(
                 params["events"],
-                return_curves=bool(params.get("return_curves", True)),
+                return_curves=_strict_optional_bool(
+                    params.get("return_curves"), "return_curves", default=True
+                ),
                 mode=params.get("mode", "fast"),
             )
         elif method in ("predict_all", "predict_cards"):
@@ -109,12 +205,23 @@ def serve_stdio(
     *,
     stdin: TextIO | None = None,
     stdout: TextIO | None = None,
+    max_line_bytes: int = MAX_STDIO_RPC_LINE_BYTES,
 ) -> None:
     """Serve strict single-line NDJSON RPC over `stdin`/`stdout` until EOF or `shutdown`."""
+    if isinstance(max_line_bytes, bool) or not isinstance(max_line_bytes, int) or max_line_bytes <= 0:
+        raise ValueError(f"max_line_bytes must be a positive int, got {max_line_bytes!r}")
+
     in_stream = sys.stdin if stdin is None else stdin
     out_stream = sys.stdout if stdout is None else stdout
 
-    for raw_line in in_stream:
+    while True:
+        raw_line, read_error = _read_bounded_stdio_line(in_stream, max_line_bytes)
+        if read_error is not None:
+            _write_ndjson_line(out_stream, read_error)
+            continue
+        if raw_line is None:
+            break
+
         line = raw_line.strip()
         if not line:
             continue
@@ -147,7 +254,7 @@ def create_http_server(engine: RwkvSrsEngine, host: str, port: int) -> Threading
 
     class RpcHttpHandler(BaseHTTPRequestHandler):
         def _send_json(self, status_code: int, payload: Mapping[str, Any]) -> None:
-            body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+            body = json.dumps(payload, separators=(",", ":"), allow_nan=False).encode("utf-8")
             self.send_response(status_code)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -168,6 +275,35 @@ def create_http_server(engine: RwkvSrsEngine, host: str, port: int) -> Threading
                 length = int(self.headers.get("Content-Length", "0"))
                 if length < 0:
                     raise ValueError("Negative Content-Length")
+            except ValueError as exc:
+                self._send_json(
+                    400,
+                    {
+                        "id": None,
+                        "ok": False,
+                        "error": {"type": type(exc).__name__, "message": str(exc)},
+                    },
+                )
+                return
+
+            if length > MAX_HTTP_RPC_BODY_BYTES:
+                self._send_json(
+                    413,
+                    {
+                        "id": None,
+                        "ok": False,
+                        "error": {
+                            "type": "ValueError",
+                            "message": (
+                                f"Request body too large: {length} bytes exceeds "
+                                f"limit of {MAX_HTTP_RPC_BODY_BYTES} bytes"
+                            ),
+                        },
+                    },
+                )
+                return
+
+            try:
                 raw = self.rfile.read(length)
                 req = json.loads(raw.decode("utf-8"))
             except (ValueError, UnicodeDecodeError) as exc:
