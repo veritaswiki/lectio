@@ -30,6 +30,8 @@ export const STORAGE_KEYS = {
   ffPinboard: 'lectio:ff:pinboard',
   ffWhiteboard: 'lectio:ff:whiteboard',
   activeWhiteboardId: 'symbiote.v2.activeWhiteboardId',
+  ffOutliner: 'lectio:ff:outliner',
+  ffTagDb: 'lectio:ff:tagdb',
 } as const;
 
 export type StorageKey = (typeof STORAGE_KEYS)[keyof typeof STORAGE_KEYS];

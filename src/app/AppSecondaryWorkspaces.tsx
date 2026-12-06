@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react';
 import type { WorkspaceSnapshot } from '../../shared/types.ts';
 import { ErrorBoundary } from '../ui/ErrorBoundary.tsx';
+import { UiSegmentedControl } from '../ui/Primitives.tsx';
 import { CardLibrarySkeleton, FlashcardSkeleton } from '../ui/Skeleton.tsx';
 import type { ToastFn } from '../ui/Toast.tsx';
 import type { MarginTab } from '../features/reading/ReadingMargin.tsx';
@@ -8,8 +9,16 @@ import type { LayoutConfig, LayoutPresetId } from './useLayoutConfig.ts';
 import type { ReadingPrefs } from './useReadingPrefs.ts';
 import type { useStore } from './useStore.ts';
 import type { PaletteTab } from './CommandPalette.tsx';
-import type { WorkspaceMode } from './workspaceTypes.ts';
+import type { LexiconSubTab, WorkspaceMode } from './workspaceTypes.ts';
 
+const loadDailyOutlinerView = () =>
+  import('../features/outliner/DailyOutlinerView.tsx').then((m) => ({
+    default: m.DailyOutlinerView,
+  }));
+const loadTagDatabaseView = () =>
+  import('../features/tagdb/TagDatabaseView.tsx').then((m) => ({
+    default: m.TagDatabaseView,
+  }));
 const loadWhiteboardView = () =>
   import('../features/whiteboard/WhiteboardView.tsx').then((m) => ({ default: m.WhiteboardView }));
 const loadMemoryView = () =>
@@ -19,12 +28,15 @@ const loadLexiconStudio = () =>
 const loadSystemView = () =>
   import('../features/system/SystemView.tsx').then((m) => ({ default: m.SystemView }));
 
+const DailyOutlinerView = lazy(loadDailyOutlinerView);
+const TagDatabaseView = lazy(loadTagDatabaseView);
 const WhiteboardView = lazy(loadWhiteboardView);
 const MemoryView = lazy(loadMemoryView);
 const LexiconStudio = lazy(loadLexiconStudio);
 const SystemView = lazy(loadSystemView);
 
 const WORKSPACE_PREFETCHERS: Partial<Record<WorkspaceMode, () => Promise<unknown>>> = {
+  daily: loadDailyOutlinerView,
   whiteboard: loadWhiteboardView,
   memory: loadMemoryView,
   lexicon: loadLexiconStudio,
@@ -65,6 +77,8 @@ export interface AppSecondaryWorkspacesProps {
   updateReadingPrefs: (patch: Partial<ReadingPrefs>) => void;
   resetReadingPrefs: () => void;
   activeWhiteboardId?: string | null;
+  lexiconSubTab: LexiconSubTab;
+  onLexiconSubTabChange: (tab: LexiconSubTab) => void;
   openTopicById: (id: string) => void;
   openNoteWithMargin: (id: string) => void;
   openSystemSection: (section: 'appearance' | 'engine') => void;
@@ -86,6 +100,8 @@ export function AppSecondaryWorkspaces({
   updateReadingPrefs,
   resetReadingPrefs,
   activeWhiteboardId,
+  lexiconSubTab,
+  onLexiconSubTabChange,
   openTopicById,
   openNoteWithMargin,
   openSystemSection,
@@ -96,6 +112,25 @@ export function AppSecondaryWorkspaces({
 }: AppSecondaryWorkspacesProps) {
   return (
     <>
+      {store.mode === 'daily' && (
+        <ErrorBoundary label="日记大纲">
+          <Suspense fallback={<CardLibrarySkeleton />}>
+            <DailyOutlinerView
+              notes={snap.notes}
+              topics={snap.topics}
+              cards={store.cards}
+              onStartScopedReview={(scope) => {
+                store.setReviewScope(scope);
+                store.setMode('memory');
+                toast(`已锁定大纲分支复习范围：${scope.title}`);
+              }}
+              onRefreshSnapshot={store.refreshSnapshot}
+              toast={toast}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+
       {store.mode === 'whiteboard' && (
         <ErrorBoundary label="空间白板">
           <Suspense fallback={<div className="wb-loading">正在加载空间白板…</div>}>
@@ -165,19 +200,43 @@ export function AppSecondaryWorkspaces({
 
       {store.mode === 'lexicon' && (
         <div className="studio-shell">
+          <div className="studio-subnav">
+            <UiSegmentedControl<LexiconSubTab>
+              value={lexiconSubTab}
+              onValueChange={onLexiconSubTabChange}
+              aria-label="切换多语词库或标签属性库"
+              size="sm"
+              options={[
+                { value: 'vocab', label: '多语词库' },
+                { value: 'tagdb', label: '标签属性库' },
+              ]}
+            />
+          </div>
           <div className="studio-body">
-            <ErrorBoundary label="词库工作台">
-              <Suspense fallback={<CardLibrarySkeleton />}>
-                <LexiconStudio
-                  snapshot={snap}
-                  globalVocab={store.globalVocab}
-                  onRefreshVocab={store.refreshVocab}
-                  onRefreshSnapshot={store.refreshSnapshot}
-                  onOpenTopic={openTopicById}
-                  toast={toast}
-                />
-              </Suspense>
-            </ErrorBoundary>
+            {lexiconSubTab === 'tagdb' ? (
+              <ErrorBoundary label="标签属性库">
+                <Suspense fallback={<CardLibrarySkeleton />}>
+                  <TagDatabaseView
+                    notes={snap.notes}
+                    onRefreshSnapshot={store.refreshSnapshot}
+                    toast={toast}
+                  />
+                </Suspense>
+              </ErrorBoundary>
+            ) : (
+              <ErrorBoundary label="词库工作台">
+                <Suspense fallback={<CardLibrarySkeleton />}>
+                  <LexiconStudio
+                    snapshot={snap}
+                    globalVocab={store.globalVocab}
+                    onRefreshVocab={store.refreshVocab}
+                    onRefreshSnapshot={store.refreshSnapshot}
+                    onOpenTopic={openTopicById}
+                    toast={toast}
+                  />
+                </Suspense>
+              </ErrorBoundary>
+            )}
           </div>
         </div>
       )}

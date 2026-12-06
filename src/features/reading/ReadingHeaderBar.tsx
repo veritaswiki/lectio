@@ -2,6 +2,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  ListTree,
   PanelRightOpen,
   Search,
   X,
@@ -35,6 +36,8 @@ export interface ReadingHeaderBarProps {
   busy: boolean;
   zenMode: boolean;
   focusDimMode: boolean;
+  outlinerMode?: boolean;
+  onToggleOutlinerMode?: () => void;
   onClearFocusDim: () => void;
   marginOpen: boolean;
   showTouchMarginToggle: boolean;
@@ -76,6 +79,8 @@ export function ReadingHeaderBar({
   busy,
   zenMode,
   focusDimMode,
+  outlinerMode = false,
+  onToggleOutlinerMode,
   onClearFocusDim,
   marginOpen,
   showTouchMarginToggle,
@@ -252,6 +257,19 @@ export function ReadingHeaderBar({
           </div>
 
           <div className="doc-header-tools">
+            {onToggleOutlinerMode && (
+              <button
+                type="button"
+                className={`doc-tool-btn${outlinerMode ? ' is-on' : ''}`}
+                title={outlinerMode ? '切回精读长文模式 (Prose)' : '切换为 Roam 嵌套大纲模式 (Outliner)'}
+                aria-label={outlinerMode ? '切回精读长文模式' : '切换为嵌套大纲模式'}
+                aria-pressed={outlinerMode}
+                onClick={onToggleOutlinerMode}
+              >
+                <ListTree size={15} strokeWidth={1.75} />
+              </button>
+            )}
+
             <ReadingInfoPopover
               topic={topic}
               open={infoOpen}

@@ -3,11 +3,17 @@ import { describe, it } from 'node:test';
 import { reconcileBlocks } from '../server/blocks.ts';
 import { splitBody } from '../shared/blocks.ts';
 import {
+  clozeToPlain,
+  detectEditTemplateTrigger,
   extractWikiLinks,
+  isRoamComponentToken,
   normalizeClozeSyntax,
   parseClozeCards,
   parseMarkdownImport,
   parseNoteInlineCards,
+  parseRoamAttributes,
+  ROAM_COMPONENT_PREFIXES,
+  roamAttributesToRecord,
 } from '../shared/parser.ts';
 import {
   buildClozeFront,
@@ -226,5 +232,98 @@ describe('语境习词：分词与语境', () => {
     assert.equal(stats.known_tokens, 3);
     assert.equal(stats.learning_tokens, 2);
     assert.equal(stats.coverage, Number((3 / 7).toFixed(4)));
+  });
+});
+
+describe('Wave H3/R1 parser三处语法防冲突 (vacuous-truth guarded)', () => {
+  it('{{...}} 白名单拦截 Roam 原生组件与 {{[[...]]}}，不误生成挖空卡且既有挖空零回归', () => {
+    const roamSamples = [
+      '{{[[TODO]]}} 完成阅读',
+      '{{[[DONE]]}} 已归档',
+      '{{[[page]]}} 关联页',
+      '{{TODO}} 待办事项',
+      '{{DONE}} 已完成',
+      '{{query: {and: [[A]] [[B]]}}}',
+      '{{embed: ((rem_abc123))}}',
+      '{{table}}',
+      '{{kanban}}',
+      '{{calc: 2 + 2}}',
+      '{{slider}}',
+      '{{pomodoro}}',
+      '{{word-count}}',
+      '{{attr-table: [[Book]]}}',
+      '{{mermaid}}',
+    ];
+    assert.ok(roamSamples.length >= ROAM_COMPONENT_PREFIXES.length, 'vacuous-truth guard: samples non-empty');
+    for (const sample of roamSamples) {
+      assert.equal(parseClozeCards(sample).length, 0, `Roam component must not become cloze: ${sample}`);
+      assert.equal(normalizeClozeSyntax(sample), sample, `normalizeClozeSyntax must preserve: ${sample}`);
+      assert.equal(clozeToPlain(sample), sample, `clozeToPlain must preserve: ${sample}`);
+    }
+    assert.equal(isRoamComponentToken('[[TODO]]'), true);
+    assert.equal(isRoamComponentToken('pomodoro'), true);
+    assert.equal(isRoamComponentToken('稳定性'), false);
+
+    // Mixed line: Roam prefix + genuine Lectio cloze must only create card for genuine cloze
+    const mixed = '{{[[DONE]]}} 记忆的{{稳定性}}与{{c2::可提取性}}决定间隔';
+    const mixedCards = parseClozeCards(mixed);
+    assert.ok(mixedCards.length > 0, 'vacuous-truth guard: mixed cloze must produce cards');
+    assert.equal(mixedCards.length, 2);
+    assert.equal(mixedCards[0]!.plainAnswer, '可提取性');
+    assert.equal(mixedCards[1]!.plainAnswer, '稳定性');
+    assert.ok(mixedCards[0]!.normalizedTemplate.startsWith('{{[[DONE]]}}'));
+  });
+
+  it(':: 紧贴键名解析为 Roam Attribute（支持属性即闪卡），带空格保留 Lectio 概念卡', () => {
+    const body = [
+      '- Author:: Andy Clark',
+      '- 评分:: 5',
+      '- Takeaway:: {{预测加工}}是大脑的核心机制',
+      '- 最小信息原则 :: 一张卡只检索一个原子判断',
+    ].join('\n');
+
+    const attrs = parseRoamAttributes(body);
+    assert.ok(attrs.length > 0, 'vacuous-truth guard: attributes non-empty');
+    assert.equal(attrs.length, 3);
+    const rec = roamAttributesToRecord(attrs);
+    assert.equal(rec.Author, 'Andy Clark');
+    assert.equal(rec['评分'], '5');
+    assert.equal(rec.Takeaway, '预测加工是大脑的核心机制');
+    assert.equal(attrs[2]!.hasCloze, true);
+
+    const cards = parseNoteInlineCards('note_attr', body);
+    assert.ok(cards.length > 0, 'vacuous-truth guard: inline cards non-empty');
+    assert.equal(cards.length, 2, 'only Takeaway cloze + concept card should be generated');
+    const cloze = cards.find((c) => c.kind === 'cloze');
+    const concept = cards.find((c) => c.kind === 'concept');
+    assert.ok(cloze && cloze.back === '预测加工');
+    assert.ok(concept && concept.front === '最小信息原则' && concept.back === '一张卡只检索一个原子判断');
+  });
+
+  it(';; 编辑态触发模板选择钩子，已保存行尾 ;; 保留列表回忆卡', () => {
+    const trigEmpty = detectEditTemplateTrigger(';;');
+    assert.ok(trigEmpty !== null);
+    assert.equal(trigEmpty.query, '');
+    assert.equal(trigEmpty.triggerIndex, 0);
+
+    const trigQuery = detectEditTemplateTrigger('今日复盘 ;;daily');
+    assert.ok(trigQuery !== null);
+    assert.equal(trigQuery.query, 'daily');
+    assert.equal(trigQuery.triggerIndex, 5);
+
+    assert.equal(detectEditTemplateTrigger('普通文本'), null);
+
+    const savedList = [
+      '- 认知负荷三类 ;;',
+      '  - 内在负荷',
+      '  - 外在负荷',
+      '  - 相关负荷',
+    ].join('\n');
+    const cards = parseNoteInlineCards('note_list', savedList);
+    assert.ok(cards.length > 0, 'vacuous-truth guard: list recall card non-empty');
+    assert.equal(cards.length, 1);
+    assert.equal(cards[0]!.kind, 'concept');
+    assert.equal(cards[0]!.front, '认知负荷三类（共 3 项）');
+    assert.ok(cards[0]!.back.includes('1. 内在负荷'));
   });
 });

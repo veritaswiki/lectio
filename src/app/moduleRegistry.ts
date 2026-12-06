@@ -1,6 +1,7 @@
 import {
   BookOpen,
   BrainCircuit,
+  CalendarDays,
   Languages,
   LayoutGrid,
   Settings,
@@ -34,6 +35,19 @@ export const WORKSPACE_MODULES: readonly WorkspaceModuleSpec[] = [
     benchmarks: ['渐进阅读内核', '多模式精读训练', '离线全文检索', '语境分级标词'],
     migratedCapabilities: ['仿生阅读 & 文本模糊', '语境完形 & RSVP 速读', '概念组 & 默认收纳点', '神经联想扩散复习'],
     Icon: BookOpen,
+  },
+  {
+    id: 'daily',
+    label: '日记大纲',
+    navLabel: '日记',
+    englishHint: 'Daily',
+    chordKey: 'd',
+    chordLabel: 'G D',
+    hashAliases: ['daily', 'journal', 'outliner'],
+    summary: '今日日记、无限嵌套缩放大纲、长文与大纲双向无损切换、Key:: Val 属性同步与分支定向复习',
+    benchmarks: ['Bullet Zoom', 'Prose↔Outliner', '缩进导引线折叠', 'Shift+Click Pinboard'],
+    migratedCapabilities: ['显式 FSM', ';; 模板触发', '分支复习'],
+    Icon: CalendarDays,
   },
   {
     id: 'whiteboard',

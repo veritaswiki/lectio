@@ -226,7 +226,7 @@
     backdrop-filter: blur(18px) saturate(160%);
     -webkit-backdrop-filter: blur(18px) saturate(160%);
     border-top: 1px solid var(--border);
-    padding: 6px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+    padding: 4px 6px calc(6px + env(safe-area-inset-bottom, 0px));
   }
 
   .floating-dock::before {
@@ -246,7 +246,7 @@
   .mem-empty-card { padding: 26px 22px 24px; gap: 22px; }
   .floating-dock-inner {
     width: 100%;
-    height: 44px;
+    min-height: 44px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -254,25 +254,26 @@
 
   .floating-dock-track {
     width: 100%;
-    max-width: 360px;
+    max-width: 100%;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 2px;
   }
 
   .floating-dock-item {
-    flex: 1;
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 44px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 5px;
-    height: 38px;
-    padding: 0 10px;
+    gap: 3px;
+    padding: 0 4px;
     border-radius: var(--r-pill);
     border: 1px solid transparent;
     color: var(--ink-2);
-    font-size: var(--text-sm);
+    font-size: 12px;
     font-weight: 500;
     white-space: nowrap;
     transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast), transform var(--t-fast);

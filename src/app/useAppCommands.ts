@@ -7,6 +7,7 @@ import type { PaletteCommand } from './CommandPalette.tsx';
 import type { LayoutConfig } from './useLayoutConfig.ts';
 import type { ReadingPrefs } from './useReadingPrefs.ts';
 import type { SymbioteStoreHandle } from './useStore.ts';
+import type { LexiconSubTab } from './workspaceTypes.ts';
 
 export interface UseAppCommandsOptions {
   store: SymbioteStoreHandle;
@@ -25,6 +26,7 @@ export interface UseAppCommandsOptions {
   setTrashOpen: Dispatch<SetStateAction<boolean>>;
   setCaptureOpen: Dispatch<SetStateAction<boolean>>;
   setCustomizerOpen: Dispatch<SetStateAction<boolean>>;
+  setLexiconSubTab?: Dispatch<SetStateAction<LexiconSubTab>>;
   toast: ToastFn;
 }
 
@@ -45,6 +47,7 @@ export function useAppCommands({
   setTrashOpen,
   setCaptureOpen,
   setCustomizerOpen,
+  setLexiconSubTab,
   toast,
 }: UseAppCommandsOptions): PaletteCommand[] {
   const hasSnapshot = Boolean(store.snapshot);
@@ -89,6 +92,23 @@ export function useAppCommands({
       });
     }
     list.push(
+      {
+        id: 'open-daily-outliner',
+        label: '打开今日日记与嵌套大纲',
+        hint: 'G D',
+        keywords: 'daily journal outliner 日记 大纲 缩放 模板',
+        run: () => setMode('daily'),
+      },
+      {
+        id: 'open-tag-database',
+        label: '打开标签属性库（Table / Kanban / 一键生闪卡）',
+        hint: 'TagDB',
+        keywords: 'tag schema database table kanban 标签 属性 看板 闪卡',
+        run: () => {
+          setLexiconSubTab?.('tagdb');
+          setMode('lexicon');
+        },
+      },
       {
         id: 'toggle-theme',
         label: isDarkTheme ? '切换为石纸浅墨主题（日间）' : '切换为深海观星暗色主题（夜间）',
