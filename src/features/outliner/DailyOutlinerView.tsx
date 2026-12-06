@@ -29,11 +29,9 @@ function formatIsoDate(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-function shiftIsoDate(isoDate: string, deltaDays: number): string {
-  const parts = isoDate.split('-').map((n) => Number.parseInt(n, 10));
-  const dt = new Date(parts[0] ?? 2026, (parts[1] ?? 1) - 1, parts[2] ?? 1);
-  dt.setDate(dt.getDate() + deltaDays);
-  return formatIsoDate(dt);
+function extractIsoDateFromTitle(title: string, fallback: string): string {
+  const m = /(\d{4}-\d{2}-\d{2})/.exec(title);
+  return m ? m[1]! : fallback;
 }
 
 interface DailyStreamEntry {
@@ -80,26 +78,35 @@ export function DailyOutlinerView({
     [onRefreshSnapshot, toast],
   );
 
-  const loadPreviousDay = useCallback(async () => {
+  const recentDailyNotes = useMemo(() => {
+    return [...notes]
+      .filter((n) => /\d{4}-\d{2}-\d{2}/.test(n.title) || n.tags.includes('daily'))
+      .sort((a, b) => {
+        const da = extractIsoDateFromTitle(a.title, '');
+        const db = extractIsoDateFromTitle(b.title, '');
+        if (da !== db) return db.localeCompare(da);
+        return b.updated_at - a.updated_at;
+      })
+      .slice(0, 14);
+  }, [notes]);
+
+  // Invariant I3: scroll pagination is strictly read-only over existing daily notes;
+  // NEVER auto-create synthetic empty past-day notes on scroll!
+  const loadPreviousDay = useCallback(() => {
     if (loadingMore || loading || streamEntries.length === 0 || streamEntries.length >= MAX_STREAM_DAYS) {
       return;
     }
-    const lastDate = streamEntries[streamEntries.length - 1]!.isoDate;
-    const prevDate = shiftIsoDate(lastDate, -1);
+    const loadedIds = new Set(streamEntries.map((e) => e.note.id));
+    const nextExisting = recentDailyNotes.find((n) => !loadedIds.has(n.id));
+    if (!nextExisting) return;
     setLoadingMore(true);
-    try {
-      const res = await api.getOrCreateDailyNote(prevDate);
-      setStreamEntries((prev) => {
-        if (prev.some((e) => e.isoDate === prevDate || e.note.id === res.note.id)) return prev;
-        return [...prev, { isoDate: prevDate, note: res.note }];
-      });
-      if (res.created) void onRefreshSnapshot();
-    } catch (err: unknown) {
-      toast(errorMessage(err, '加载更早日记失败'), true);
-    } finally {
-      setLoadingMore(false);
-    }
-  }, [loading, loadingMore, onRefreshSnapshot, streamEntries, toast]);
+    const iso = extractIsoDateFromTitle(nextExisting.title, selectedDate);
+    setStreamEntries((prev) => {
+      if (prev.some((e) => e.note.id === nextExisting.id)) return prev;
+      return [...prev, { isoDate: iso, note: nextExisting }];
+    });
+    setLoadingMore(false);
+  }, [loading, loadingMore, recentDailyNotes, selectedDate, streamEntries]);
 
   useEffect(() => {
     void openDailyForDate(selectedDate);
@@ -124,13 +131,6 @@ export function DailyOutlinerView({
   }, [loadPreviousDay]);
 
   const activeNote = streamEntries[0]?.note ?? null;
-
-  const recentDailyNotes = useMemo(() => {
-    return [...notes]
-      .filter((n) => /\d{4}-\d{2}-\d{2}/.test(n.title) || n.tags.includes('daily'))
-      .sort((a, b) => b.updated_at - a.updated_at)
-      .slice(0, 14);
-  }, [notes]);
 
   const handleSearchBlocks = useCallback(async (q: string) => {
     setSearchQuery(q);
@@ -293,9 +293,6 @@ export function DailyOutlinerView({
                 <header className="daily-doc-head">
                   <div className="daily-doc-meta">
                     <h1 className="daily-doc-title serif">{entry.note.title}</h1>
-                    <span className="daily-doc-sub mono">
-                      支持 ((块引)) · {'{{[[embed]]: ((uid))}}'} · {'{{挖空}}'} · 属性:: 值 · ;; 模板
-                    </span>
                   </div>
                   {pinboard?.enabled && (
                     <button

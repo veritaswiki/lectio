@@ -10,6 +10,7 @@ import {
   serializeOutlinerToMarkdown,
 } from '../../../shared/outliner.ts';
 import { detectBlockRefTrigger, nextNamespaceDisplayMode } from '../../../shared/blockRefs.ts';
+import { resolveSafeZoomRootId } from '../../../shared/editorInteractionState.ts';
 import { detectEditTemplateTrigger } from '../../../shared/parser.ts';
 import type { OutlinerNode } from '../../../shared/types.ts';
 import {
@@ -40,6 +41,7 @@ export function createInitialOutlinerState(
     proseDraft: serializeOutlinerToMarkdown(nodes),
     zoomRootId: null,
     focusedNodeId: nodes[0]?.id ?? null,
+    editingNodeId: null,
     focusMode: false,
     namespaceMode: 'full',
     saveState: 'idle',
@@ -65,6 +67,7 @@ export function outlinerReducer(state: OutlinerState, action: OutlinerAction): O
         proseDraft: serializeOutlinerToMarkdown(nodes),
         zoomRootId: keepZoom ? state.zoomRootId : null,
         focusedNodeId: nodes[0]?.id ?? null,
+        editingNodeId: null,
         saveState: 'idle',
         templatePicker: null,
         blockRefPicker: null,
@@ -79,6 +82,7 @@ export function outlinerReducer(state: OutlinerState, action: OutlinerAction): O
           ...state,
           viewMode: 'prose',
           proseDraft: serializeOutlinerToMarkdown(state.nodes),
+          editingNodeId: null,
           templatePicker: null,
         };
       }
@@ -92,6 +96,7 @@ export function outlinerReducer(state: OutlinerState, action: OutlinerAction): O
         nodes: nextNodes,
         zoomRootId: zoomValid ? state.zoomRootId : null,
         focusedNodeId: nextNodes[0]?.id ?? null,
+        editingNodeId: null,
         templatePicker: null,
       };
     }
@@ -225,6 +230,7 @@ export function outlinerReducer(state: OutlinerState, action: OutlinerAction): O
         nodes: nextNodes,
         proseDraft: serializeOutlinerToMarkdown(nextNodes),
         focusedNodeId: createdId,
+        editingNodeId: createdId,
         templatePicker: null,
         saveState: 'dirty',
         undoStack: pushUndo(state.undoStack, state.nodes),
@@ -296,17 +302,42 @@ export function outlinerReducer(state: OutlinerState, action: OutlinerAction): O
       if (action.nodeId !== null && !state.nodes.some((n) => n.id === action.nodeId)) {
         return state;
       }
-      const visible = flattenVisibleOutliner(state.nodes, action.nodeId);
+      // Invariant I2: refuse zooming into a leaf node (0 children -> 0-row black hole).
+      const safeZoomRootId = resolveSafeZoomRootId(state.nodes, action.nodeId, state.zoomRootId);
+      if (action.nodeId !== null && safeZoomRootId !== action.nodeId) {
+        return { ...state, focusedNodeId: action.nodeId };
+      }
+      const visible = flattenVisibleOutliner(state.nodes, safeZoomRootId);
       return {
         ...state,
-        zoomRootId: action.nodeId,
-        focusedNodeId: visible[0]?.node.id ?? action.nodeId,
+        zoomRootId: safeZoomRootId,
+        focusedNodeId: visible[0]?.node.id ?? safeZoomRootId,
+        editingNodeId: null,
         templatePicker: null,
       };
     }
 
     case 'FOCUS_NODE':
-      return { ...state, focusedNodeId: action.nodeId };
+      return {
+        ...state,
+        focusedNodeId: action.nodeId,
+        editingNodeId: state.editingNodeId === action.nodeId ? state.editingNodeId : null,
+      };
+
+    case 'START_EDIT_NODE':
+      return {
+        ...state,
+        focusedNodeId: action.nodeId,
+        editingNodeId: action.nodeId,
+      };
+
+    case 'STOP_EDIT_NODE':
+      return {
+        ...state,
+        editingNodeId: null,
+        templatePicker: null,
+        blockRefPicker: null,
+      };
 
     case 'MOVE_FOCUS': {
       const visible = flattenVisibleOutliner(state.nodes, state.zoomRootId);

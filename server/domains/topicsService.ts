@@ -383,6 +383,8 @@ export function updateTopic(
       if (!Number(existing.is_folder) && !fastSync?.wikiLinksUnchanged) {
         syncWikiLinksForSource(ctx, 'topic', id, body);
       }
+      // Invariant I5: invalidate stale outliner_blocks projection whenever topics.body changes
+      ctx.execRun('DELETE FROM outliner_blocks WHERE doc_id = ?', id);
     } else {
       ensureBlocks(ctx, id, body);
     }

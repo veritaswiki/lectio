@@ -14,6 +14,7 @@ export interface OutlinerToolbarProps {
   breadcrumb: readonly OutlinerNode[];
   zoomRootId: string | null;
   viewMode: OutlinerViewMode;
+  hideViewModeToggle?: boolean;
   focusMode: boolean;
   saveState: OutlinerSaveState;
   attrCount: number;
@@ -32,6 +33,7 @@ export function OutlinerToolbar({
   breadcrumb,
   zoomRootId,
   viewMode,
+  hideViewModeToggle = false,
   focusMode,
   saveState,
   attrCount,
@@ -92,13 +94,15 @@ export function OutlinerToolbar({
           </button>
         )}
 
-        <UiSegmentedControl<OutlinerViewMode>
-          value={viewMode}
-          onValueChange={onViewModeChange}
-          aria-label="切换大纲或长文模式"
-          size="sm"
-          options={VIEW_MODE_OPTIONS}
-        />
+        {!hideViewModeToggle && (
+          <UiSegmentedControl<OutlinerViewMode>
+            value={viewMode}
+            onValueChange={onViewModeChange}
+            aria-label="切换大纲或长文模式"
+            size="sm"
+            options={VIEW_MODE_OPTIONS}
+          />
+        )}
 
         <button
           type="button"

@@ -123,6 +123,20 @@ export function flattenVisibleOutliner(
     }
   };
   walk(zoomRootId, 0);
+  // Invariant I2: never collapse a non-empty document into a 0-row leaf black hole.
+  if (out.length === 0 && zoomRootId !== null && nodes.length > 0) {
+    const zoomedNode = nodes.find((n) => n.id === zoomRootId);
+    if (zoomedNode) {
+      out.push({
+        node: zoomedNode,
+        depth: 0,
+        hasChildren: false,
+        childrenCount: 0,
+      });
+    } else {
+      walk(null, 0);
+    }
+  }
   return out;
 }
 

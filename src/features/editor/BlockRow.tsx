@@ -512,7 +512,7 @@ export const BlockRow = memo(function BlockRow({
           <button
             type="button"
             className="blk-gutter-btn"
-            title="编辑此段 (双击或按 E)"
+            title="编辑此段 (按 E)"
             aria-label="编辑此段"
             onMouseDown={(e) => e.preventDefault()}
             onClick={(e) => {

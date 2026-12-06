@@ -31,6 +31,7 @@
     "test": "node --experimental-strip-types --test test/*.test.ts",
     "test:engine": "python3 -m unittest discover -s engine/tests -t .",
     "test:browser": "node scripts/browser-smoke-v2.mjs",
+    "verify:ux-journey": "node scripts/verify-interactive-journey.mjs",
     "test:jev": "node --experimental-sqlite scripts/jev-lab.mjs",
     "test:jev:tour": "node scripts/jev-scenario.mjs --mode tour",
     "test:perf": "node --experimental-strip-types --test test/perf.test.ts",
