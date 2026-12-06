@@ -36,7 +36,7 @@ const DEFAULT_LOW_RECALL_THRESHOLD = 0.75;
 
 function stripQueryWrapper(raw: string): string {
   const trimmed = raw.trim();
-  const wrapped = /^\{\{\s*(?:\[\[query\]\]|query)\s*:\s*([\s\S]+?)\s*\}\}$/i.exec(trimmed);
+  const wrapped = /^\{\{\s*(?:\[\[query\]\]|query)\s*:\s*([\s\S]+)\s*\}\}$/i.exec(trimmed);
   return wrapped ? wrapped[1]!.trim() : trimmed;
 }
 

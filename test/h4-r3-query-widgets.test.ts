@@ -315,4 +315,44 @@ describe('Wave H4 / R3 — Structured Query, Native Block Widgets, PDF Occlusion
     assert.equal(mediaWidgets[0]!.kind, 'video');
     assert.equal(parseClozeCards('{{[[video]]: https://example.com/lecture.mp4}}').length, 0);
   });
+
+  it('parses balanced nested braces in {{[[query]]: {and: #fsrs}}} and deep {and: {or: ...} {not: ...}}', () => {
+    const simple = parseBlockWidgets('{{[[query]]: {and: #fsrs}}}');
+    assert.equal(simple.length, 1);
+    assert.equal(simple[0]!.kind, 'query');
+    if (simple[0]!.kind === 'query') {
+      assert.equal(simple[0]!.expression, '{and: #fsrs}');
+      const parsed = parseStructuredQuery(simple[0]!.expression);
+      assert.equal(parsed.ok, true);
+    }
+
+    const nested = parseBlockWidgets('{{[[query]]: {and: {or: #a #b} {not: #c}}}}');
+    assert.equal(nested.length, 1);
+    assert.equal(nested[0]!.kind, 'query');
+    if (nested[0]!.kind === 'query') {
+      assert.equal(nested[0]!.expression, '{and: {or: #a #b} {not: #c}}');
+      const parsed = parseStructuredQuery(nested[0]!.expression);
+      assert.equal(parsed.ok, true);
+      if (parsed.ok) {
+        assert.equal(evaluateStructuredQuery(parsed.ast, { id: '1', text: 'item #a' }), true);
+        assert.equal(evaluateStructuredQuery(parsed.ast, { id: '2', text: 'item #b #c' }), false);
+      }
+    }
+  });
+
+  it('splits pipe-delimited {{[[table]]}} child rows into multi-column headers and rows', () => {
+    const now = Date.now();
+    const nodes = [
+      { id: 'tbl', doc_id: 'd1', parent_id: null, ord: 0, text: '{{[[table]]}}', collapsed: false, portal_target_id: null, aliases: [], updated_at: now },
+      { id: 'r0', doc_id: 'd1', parent_id: 'tbl', ord: 0, text: '模块 | 门禁状态', collapsed: false, portal_target_id: null, aliases: [], updated_at: now },
+      { id: 'r1', doc_id: 'd1', parent_id: 'tbl', ord: 1, text: 'Query + Widgets | PASS', collapsed: false, portal_target_id: null, aliases: [], updated_at: now },
+      { id: 'r2', doc_id: 'd1', parent_id: 'tbl', ord: 2, text: '| PDF Occlusion | PASS |', collapsed: false, portal_target_id: null, aliases: [], updated_at: now },
+    ];
+    const matrix = buildTableMatrix('tbl', nodes);
+    assert.deepEqual(matrix.headers, ['模块', '门禁状态']);
+    assert.deepEqual(matrix.rows, [
+      ['Query + Widgets', 'PASS'],
+      ['PDF Occlusion', 'PASS'],
+    ]);
+  });
 });

@@ -109,22 +109,48 @@ async function main() {
     await waitUntil(`document.querySelectorAll('.ol-query-card').length > 0`, 'query widget', 8000);
     await delay(500);
 
-    const widgetMetrics = await evaluate(`({
-      queries: document.querySelectorAll('.ol-query-card').length,
-      todos: document.querySelectorAll('.ol-todo-toggle').length,
-      calcs: Array.from(document.querySelectorAll('.ol-calc-pill')).map(el => el.textContent).join('|'),
-      sliders: document.querySelectorAll('.ol-slider-widget').length,
-      pomodoros: document.querySelectorAll('[role="timer"]').length,
-      tables: document.querySelectorAll('.ol-inline-table').length,
-      sw: document.documentElement.scrollWidth
-    })`);
+    await waitUntil(
+      `document.querySelectorAll('.ol-query-card .ol-query-hit').length >= 1 && !document.querySelector('.ol-query-card .ol-widget-err')`,
+      'structured query hits rendered without syntax error',
+      8000,
+    );
+
+    const widgetMetrics = await evaluate(`(() => {
+      const qCard = document.querySelector('.ol-query-card');
+      const fsrsBtn = qCard ? qCard.querySelector('.ol-widget-btn.is-primary') : null;
+      const tbl = document.querySelector('.ol-inline-table');
+      return {
+        queries: document.querySelectorAll('.ol-query-card').length,
+        queryErrors: document.querySelectorAll('.ol-query-card .ol-widget-err').length,
+        queryHits: document.querySelectorAll('.ol-query-card .ol-query-hit').length,
+        queryExpr: qCard?.querySelector('.ol-query-expr')?.textContent?.trim() || '',
+        fsrsBtnEnabled: Boolean(fsrsBtn && !fsrsBtn.disabled),
+        todos: document.querySelectorAll('.ol-todo-toggle').length,
+        calcs: Array.from(document.querySelectorAll('.ol-calc-pill')).map(el => el.textContent).join('|'),
+        sliders: document.querySelectorAll('.ol-slider-widget').length,
+        pomodoros: document.querySelectorAll('[role="timer"]').length,
+        tables: document.querySelectorAll('.ol-inline-table').length,
+        thCount: tbl ? tbl.querySelectorAll('th').length : 0,
+        tdCount: tbl ? tbl.querySelectorAll('td').length : 0,
+        sw: document.documentElement.scrollWidth
+      };
+    })()`);
     record(
-      'Outliner renders Query, TODO, recursive-descent calc (=30), Slider, Pomodoro & Table',
-      widgetMetrics.queries > 0 && widgetMetrics.todos > 0 && widgetMetrics.calcs.includes('30') && widgetMetrics.tables > 0 && widgetMetrics.sw <= 1440,
+      'Outliner renders balanced Query (hits>=1, 0 errors, clickable FSRS), Widgets & multi-col Table',
+      widgetMetrics.queries > 0 &&
+        widgetMetrics.queryErrors === 0 &&
+        widgetMetrics.queryHits >= 1 &&
+        widgetMetrics.queryExpr === '{and: #fsrs}' &&
+        widgetMetrics.fsrsBtnEnabled &&
+        widgetMetrics.todos > 0 &&
+        widgetMetrics.calcs.includes('30') &&
+        widgetMetrics.thCount >= 2 &&
+        widgetMetrics.tdCount >= 2 &&
+        widgetMetrics.sw <= 1440,
       JSON.stringify(widgetMetrics),
     );
 
-    // Capture Desktop 1440 White (Outliner Query + Widgets)
+    // Capture Desktop 1440 White (Outliner Query + Widgets + Multi-Col Table)
     await screenshot(path.join(SCREENSHOT_DIR, 'desktop-1440-white.png'));
     record('Captured desktop-1440-white.png (2× DPR)', true);
 
@@ -134,26 +160,90 @@ async function main() {
     await evaluate(`document.querySelector('button[aria-label="打开 PDF 精读面板"]')?.click()`);
     await waitUntil(`Boolean(document.querySelector('.pdf-reader-panel, .pdf-side-panel'))`, 'pdf reader panel', 8000);
     await delay(400);
+
+    // Verify Dark PDF primary button WCAG AA contrast (>= 4.5:1)
+    const darkPdfContrast = await evaluate(`(() => {
+      const parseRgb = (s) => {
+        const m = String(s).match(/[0-9]+/g);
+        return m && m.length >= 3 ? [Number(m[0]), Number(m[1]), Number(m[2])] : [0, 0, 0];
+      };
+      const lum = ([r, g, b]) => {
+        const f = (v) => {
+          const x = v / 255;
+          return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+      };
+      const ratio = (fg, bg) => {
+        const l1 = lum(fg), l2 = lum(bg);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      };
+      const btn = document.querySelector('.pdf-reader-panel .ol-widget-btn.is-primary');
+      const qBtn = document.querySelector('.ol-query-card .ol-widget-btn.is-primary');
+      const btnStyle = btn ? getComputedStyle(btn) : null;
+      const qStyle = qBtn ? getComputedStyle(qBtn) : null;
+      return {
+        pdfBtnContrast: btnStyle ? Number(ratio(parseRgb(btnStyle.color), parseRgb(btnStyle.backgroundColor)).toFixed(2)) : 0,
+        pdfBtnOpacity: btnStyle ? Number(btnStyle.opacity) : 0,
+        queryPrimaryContrast: qStyle ? Number(ratio(parseRgb(qStyle.color), parseRgb(qStyle.backgroundColor)).toFixed(2)) : 0,
+      };
+    })()`);
+    record(
+      'Dark mode PDF & Query primary buttons satisfy WCAG AA contrast >= 4.5:1',
+      darkPdfContrast.pdfBtnContrast >= 4.5 &&
+        darkPdfContrast.pdfBtnOpacity === 1 &&
+        darkPdfContrast.queryPrimaryContrast >= 4.5,
+      JSON.stringify(darkPdfContrast),
+    );
+
     await screenshot(path.join(SCREENSHOT_DIR, 'desktop-1440-dark.png'));
     record('Captured desktop-1440-dark.png (2× DPR, PDF Reader + Occlusion)', true);
 
-    // Mobile 390×844 White (Outliner Query + Widgets)
+    // Mobile 390×844 White (Outliner Query + Widgets + Multiline Wrap)
     await evaluate(`document.querySelector('button[aria-label="关闭 PDF 精读面板"]')?.click()`);
     await evaluate(`if (document.documentElement.dataset.theme === 'dark') document.querySelector('button[aria-label="切换主题"]')?.click()`);
     await setViewport({ width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-    await delay(450);
-    const swMobileWhite = await evaluate(`document.documentElement.scrollWidth`);
-    record('Mobile 390 White zero horizontal overflow', swMobileWhite <= 390, `sw=${swMobileWhite}`);
+    await delay(500);
+    const mobileWhiteMetrics = await evaluate(`(() => {
+      const inputs = Array.from(document.querySelectorAll('.ol-input'));
+      const clipped = inputs.filter((el) => el.scrollHeight > el.clientHeight + 3).map((el) => ({
+        val: el.value.slice(0, 32),
+        sh: el.scrollHeight,
+        ch: el.clientHeight,
+      }));
+      return {
+        sw: document.documentElement.scrollWidth,
+        inputCount: inputs.length,
+        clipped,
+      };
+    })()`);
+    record(
+      'Mobile 390 White zero horizontal overflow & zero multiline textarea clipping',
+      mobileWhiteMetrics.sw <= 390 && mobileWhiteMetrics.inputCount >= 4 && mobileWhiteMetrics.clipped.length === 0,
+      JSON.stringify(mobileWhiteMetrics),
+    );
     await screenshot(path.join(SCREENSHOT_DIR, 'mobile-390-white.png'));
     record('Captured mobile-390-white.png (2× DPR)', true);
 
-    // Mobile 390×844 Dark (PDF Reader + Occlusion)
+    // Mobile 390×844 Dark (PDF Reader + Single-Line Page Badge + Occlusion)
     await evaluate(`if (document.documentElement.dataset.theme !== 'dark') document.querySelector('button[aria-label="切换主题"]')?.click()`);
     await evaluate(`document.querySelector('button[aria-label="打开 PDF 精读面板"]')?.click()`);
     await waitUntil(`Boolean(document.querySelector('.pdf-reader-panel, .pdf-side-panel'))`, 'mobile pdf panel', 8000);
     await delay(400);
-    const swMobileDark = await evaluate(`document.documentElement.scrollWidth`);
-    record('Mobile 390 Dark zero horizontal overflow', swMobileDark <= 390, `sw=${swMobileDark}`);
+    const mobileDarkMetrics = await evaluate(`(() => {
+      const pill = document.querySelector('.pdf-page-pill');
+      const rect = pill ? pill.getBoundingClientRect() : null;
+      return {
+        sw: document.documentElement.scrollWidth,
+        pillHeight: rect ? Math.round(rect.height) : 999,
+        pillText: pill ? pill.textContent?.trim() : '',
+      };
+    })()`);
+    record(
+      'Mobile 390 Dark zero overflow & single-line PDF page pill',
+      mobileDarkMetrics.sw <= 390 && mobileDarkMetrics.pillHeight <= 30 && mobileDarkMetrics.pillText === '1 / 2',
+      JSON.stringify(mobileDarkMetrics),
+    );
     await screenshot(path.join(SCREENSHOT_DIR, 'mobile-390-dark.png'));
     record('Captured mobile-390-dark.png (2× DPR)', true);
 

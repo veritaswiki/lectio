@@ -35,21 +35,28 @@ function findDoubleBraceTokens(text: string): Array<{ raw: string; inner: string
   let i = 0;
   while (i < text.length - 3) {
     if (text[i] === '{' && text[i + 1] === '{') {
-      let depth = 1;
+      let outerDepth = 1;
+      let innerSingleDepth = 0;
       let j = i + 2;
-      while (j < text.length - 1 && depth > 0) {
+      while (j < text.length && outerDepth > 0) {
         if (text[j] === '{' && text[j + 1] === '{') {
-          depth += 1;
+          outerDepth += 1;
           j += 2;
-        } else if (text[j] === '}' && text[j + 1] === '}') {
-          depth -= 1;
-          if (depth === 0) break;
+        } else if (text[j] === '{') {
+          innerSingleDepth += 1;
+          j += 1;
+        } else if (text[j] === '}' && innerSingleDepth > 0) {
+          innerSingleDepth -= 1;
+          j += 1;
+        } else if (text[j] === '}' && text[j + 1] === '}' && innerSingleDepth === 0) {
+          outerDepth -= 1;
+          if (outerDepth === 0) break;
           j += 2;
         } else {
           j += 1;
         }
       }
-      if (depth === 0) {
+      if (outerDepth === 0 && j + 1 < text.length) {
         const raw = text.slice(i, j + 2);
         const inner = text.slice(i + 2, j).trim();
         found.push({ raw, inner, index: i, length: raw.length });
@@ -184,13 +191,26 @@ function directChildrenOf(parentId: string, allNodes: readonly OutlinerNode[]): 
  * Build a table matrix from a `{{[[table]]}}` block's nested children.
  * First child row becomes headers; subsequent child rows become body rows.
  */
+function splitPipeRow(raw: string): string[] {
+  const trimmed = raw.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return trimmed.split('|').map((cell) => cell.trim());
+}
+
+function isMarkdownDividerRow(cells: readonly string[]): boolean {
+  return cells.length >= 2 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+}
+
 export function buildTableMatrix(parentId: string, allNodes: readonly OutlinerNode[]): TableWidgetMatrix {
   const rowNodes = directChildrenOf(parentId, allNodes);
   if (rowNodes.length === 0) return { headers: [], rows: [] };
 
   const extractRowCells = (rowNode: OutlinerNode): string[] => {
+    const firstChildren = directChildrenOf(rowNode.id, allNodes);
+    if (firstChildren.length === 0 && rowNode.text.includes('|')) {
+      return splitPipeRow(rowNode.text);
+    }
     const cells: string[] = [rowNode.text.trim()];
-    let cur = directChildrenOf(rowNode.id, allNodes);
+    let cur = firstChildren;
     while (cur.length > 0) {
       if (cur.length === 1) {
         cells.push(cur[0]!.text.trim());
@@ -203,7 +223,9 @@ export function buildTableMatrix(parentId: string, allNodes: readonly OutlinerNo
     return cells;
   };
 
-  const matrix = rowNodes.map(extractRowCells);
+  const rawMatrix = rowNodes.map(extractRowCells);
+  const matrix = rawMatrix.filter((row, idx) => !(idx === 1 && isMarkdownDividerRow(row)));
+  if (matrix.length === 0) return { headers: [], rows: [] };
   const colCount = matrix.reduce((m, r) => Math.max(m, r.length), 0);
   const padRow = (r: string[]) => Array.from({ length: colCount }, (_, i) => r[i] ?? '');
   return {

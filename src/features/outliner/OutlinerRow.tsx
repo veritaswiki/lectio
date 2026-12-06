@@ -78,12 +78,17 @@ export function OutlinerRow({
     if (!el) return;
     const fit = () => {
       el.style.height = '0px';
-      el.style.height = `${Math.max(26, el.scrollHeight)}px`;
+      el.style.height = `${Math.max(28, el.scrollHeight)}px`;
     };
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(el);
-    return () => ro.disconnect();
+    if (el.parentElement) ro.observe(el.parentElement);
+    window.addEventListener('resize', fit);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', fit);
+    };
   }, [node.text, focused]);
 
   const attr = parseRoamAttributeLine(node.text);
