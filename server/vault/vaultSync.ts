@@ -10,6 +10,7 @@ import type {
   VaultStatus,
   VaultSyncResult,
   VocabWord,
+  WhiteboardDetail,
 } from '../../shared/types.ts';
 import type { StoreContext } from '../db/context.ts';
 import { uid, type JoinedCardRow } from '../db/rows.ts';
@@ -19,6 +20,7 @@ import { buildLinkIndex, buildTopicBreadcrumb } from '../domains/linksAndSearch.
 import { createNote, getNote, listNotes, updateNote } from '../domains/notesService.ts';
 import { createTopic, getTopic, listTopics, updateTopic } from '../domains/topicsService.ts';
 import { listVocabWords } from '../domains/vocabService.ts';
+import { getWhiteboard, listWhiteboards } from '../domains/whiteboardService.ts';
 import type { RwkvCardMeta } from '../scheduler/types.ts';
 import { cleanImportedTitle } from './clipperAndConverters.ts';
 import {
@@ -27,11 +29,15 @@ import {
   extractFrontmatterId,
   formatNoteMarkdownContent,
   formatTopicMarkdownContent,
+  formatWhiteboardCanvasContent,
+  parseWhiteboardCanvasContent,
   parseExternalVaultMarkdown,
   sanitizeDeterministicVaultId,
   sanitizeVaultSegment,
   syncVaultAssets,
   VAULT_STATE_FILENAME,
+  VAULT_WHITEBOARDS_DIR,
+  walkVaultCanvasFiles,
   walkVaultFiles,
 } from './vaultFormat.ts';
 import {
@@ -49,7 +55,7 @@ import {
   type VaultManifestEntry,
 } from './vaultStatus.ts';
 
-export { ensureVaultDirs, formatTopicMarkdownContent, sanitizeVaultSegment, walkVaultFiles };
+export { ensureVaultDirs, formatTopicMarkdownContent, formatWhiteboardCanvasContent, sanitizeVaultSegment, walkVaultCanvasFiles, walkVaultFiles };
 
 export function syncVaultPushData(
   ctx: StoreContext,
@@ -59,6 +65,7 @@ export function syncVaultPushData(
     notes: AtomicNote[];
     cards: JoinedCardRow[];
     vocab: VocabWord[];
+    whiteboards?: WhiteboardDetail[];
   },
   extraRemoveRelPaths: string[] = [],
 ): {
@@ -177,10 +184,32 @@ export function syncVaultPushData(
 
   const manifestJson = JSON.stringify({ version: 1, entries: nextEntries }, null, 2);
   writeVaultTextIfChanged(path.join(ctx.vaultDir, VAULT_STATE_FILENAME), manifestJson, ctx.vaultCache);
+  const canvasPaths: string[] = [];
+  if (data.whiteboards && data.whiteboards.length > 0) {
+    fs.mkdirSync(path.join(ctx.vaultDir, VAULT_WHITEBOARDS_DIR), { recursive: true });
+    const sortedBoards = data.whiteboards
+      .slice()
+      .sort((a, b) => a.board.created_at - b.board.created_at || a.board.id.localeCompare(b.board.id));
+    for (const wb of sortedBoards) {
+      const relCanvas = claimUniquePath(
+        VAULT_WHITEBOARDS_DIR,
+        sanitizeVaultSegment(wb.board.title, 'Whiteboard'),
+        '.canvas',
+        usedFileLower,
+        fileCounters,
+      );
+      const canvasJson = formatWhiteboardCanvasContent(wb);
+      const res = writeVaultTextIfChanged(path.join(ctx.vaultDir, relCanvas), canvasJson, ctx.vaultCache);
+      if (res.wrote) writtenFiles++;
+      canvasPaths.push(relCanvas);
+    }
+  }
+
   const allRelPaths = [
     ...contextRes.contextPaths,
     ...overviewRes.overviewPaths,
     ...Object.keys(nextEntries),
+    ...canvasPaths,
   ];
   ctx.mirrorFileCount = allRelPaths.length;
   ctx.lastVaultSyncedAt = Date.now();
@@ -194,6 +223,15 @@ export function syncVaultPush(ctx: StoreContext, extraRemoveRelPaths: string[] =
      FROM cards c LEFT JOIN topics t ON t.id = c.topic_id LEFT JOIN notes n ON n.id = c.note_id
      ORDER BY c.numeric_id ASC`,
   );
+  let whiteboards: WhiteboardDetail[] = [];
+  try {
+    const listed = listWhiteboards(ctx).boards;
+    if (listed.length > 0) {
+      whiteboards = listed.map((b) => getWhiteboard(ctx, b.id));
+    }
+  } catch {
+    whiteboards = [];
+  }
   return syncVaultPushData(
     ctx,
     {
@@ -202,6 +240,7 @@ export function syncVaultPush(ctx: StoreContext, extraRemoveRelPaths: string[] =
       notes: listNotes(ctx, linkIndex),
       cards,
       vocab: listVocabWords(ctx, null),
+      ...(whiteboards.length > 0 ? { whiteboards } : {}),
     },
     extraRemoveRelPaths,
   );
@@ -524,4 +563,57 @@ export function getVaultStatus(ctx: StoreContext): VaultStatus {
 
 export function readVaultFilePreview(ctx: StoreContext, rawRelPath: string): VaultFilePreview {
   return buildVaultFilePreview(ctx, rawRelPath, syncVaultPush);
+}
+
+export function exportWhiteboardsToVault(
+  ctx: StoreContext,
+  boards?: WhiteboardDetail[],
+): { writtenFiles: number; canvasPaths: string[] } {
+  if (ensureVaultDirs(ctx.vaultDir)) ctx.vaultCache.clear();
+  const details =
+    boards ??
+    listWhiteboards(ctx).boards.map((summary) => getWhiteboard(ctx, summary.id));
+  if (details.length === 0) return { writtenFiles: 0, canvasPaths: [] };
+
+  fs.mkdirSync(path.join(ctx.vaultDir, VAULT_WHITEBOARDS_DIR), { recursive: true });
+  const usedLower = new Set<string>();
+  const counters = new Map<string, number>();
+  const canvasPaths: string[] = [];
+  let writtenFiles = 0;
+
+  const sorted = details
+    .slice()
+    .sort((a, b) => a.board.created_at - b.board.created_at || a.board.id.localeCompare(b.board.id));
+  for (const wb of sorted) {
+    const rel = claimUniquePath(
+      VAULT_WHITEBOARDS_DIR,
+      sanitizeVaultSegment(wb.board.title, 'Whiteboard'),
+      '.canvas',
+      usedLower,
+      counters,
+    );
+    const res = writeVaultTextIfChanged(
+      path.join(ctx.vaultDir, rel),
+      formatWhiteboardCanvasContent(wb),
+      ctx.vaultCache,
+    );
+    if (res.wrote) writtenFiles++;
+    canvasPaths.push(rel);
+  }
+  return { writtenFiles, canvasPaths };
+}
+
+export function readVaultWhiteboards(vaultDir: string): WhiteboardDetail[] {
+  const relPaths = walkVaultCanvasFiles(vaultDir);
+  const boards: WhiteboardDetail[] = [];
+  for (const rel of relPaths) {
+    try {
+      const raw = fs.readFileSync(path.join(vaultDir, rel), 'utf8');
+      const fallbackId = path.posix.basename(rel, '.canvas');
+      boards.push(parseWhiteboardCanvasContent(raw, fallbackId));
+    } catch {
+      // Skip malformed external canvas files cleanly
+    }
+  }
+  return boards;
 }

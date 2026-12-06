@@ -1,8 +1,13 @@
 import crypto from 'node:crypto';
 import {
   buildSyncDeltaBundle,
+  hlcCreate,
+  hlcTick,
+  isSyncEntityType,
+  materializeCausalEntities,
   mergeCausalEvents,
   type CausalSyncEvent,
+  type MaterializedCausalState,
   type SyncDeltaBundle,
   type SyncEntityType,
   type SyncOp,
@@ -58,10 +63,15 @@ export function appendCausalEvent(
     hlc_ts?: number;
   },
 ): CausalSyncEvent {
+  if (!isSyncEntityType(input.entity_type)) {
+    throw new ValidationError(`不支持的同步实体类型：${String(input.entity_type)}`);
+  }
   const deviceId = getOrCreateDeviceId(ctx);
   const now = input.hlc_ts ?? Date.now();
   const prevRow = ctx.queryGet<{ max_hlc: number }>('SELECT COALESCE(MAX(hlc_ts), 0) AS max_hlc FROM sync_events');
-  const hlc = Math.max(now, Number(prevRow?.max_hlc ?? 0) + 1);
+  const prevWall = Number(prevRow?.max_hlc ?? 0);
+  const ticked = hlcTick(hlcCreate(deviceId, prevWall, 0), now);
+  const hlc = Math.max(ticked.wallMs, prevWall + 1);
   const eventId = `ev_${hlc}_${crypto.randomBytes(4).toString('hex')}`;
 
   ctx.execRun(
@@ -205,15 +215,17 @@ export function exportCausalDelta(ctx: StoreContext, sinceHlc = 0): SyncDeltaBun
     'SELECT * FROM sync_events WHERE hlc_ts > ? ORDER BY hlc_ts ASC, event_id ASC',
     sinceHlc,
   );
-  const events: CausalSyncEvent[] = rows.map((r) => ({
-    event_id: String(r.event_id),
-    hlc_ts: Number(r.hlc_ts),
-    device_id: String(r.device_id),
-    entity_type: r.entity_type as SyncEntityType,
-    entity_id: String(r.entity_id),
-    op: r.op as SyncOp,
-    payload: safeParseJson<Record<string, unknown>>(r.payload_json, {}),
-  }));
+  const events: CausalSyncEvent[] = rows
+    .filter((r) => isSyncEntityType(r.entity_type))
+    .map((r) => ({
+      event_id: String(r.event_id),
+      hlc_ts: Number(r.hlc_ts),
+      device_id: String(r.device_id),
+      entity_type: r.entity_type as SyncEntityType,
+      entity_id: String(r.entity_id),
+      op: r.op as SyncOp,
+      payload: safeParseJson<Record<string, unknown>>(r.payload_json, {}),
+    }));
   return buildSyncDeltaBundle(deviceId, events, sinceHlc);
 }
 
@@ -366,4 +378,9 @@ export async function mergeCausalDelta(
     replayed_engine: replayed,
     latest_hlc: merged.latest_hlc,
   };
+}
+
+export function materializeSyncState(ctx: StoreContext, sinceHlc = 0): MaterializedCausalState {
+  const bundle = exportCausalDelta(ctx, sinceHlc);
+  return materializeCausalEntities(bundle.events);
 }

@@ -12,15 +12,28 @@ interface ApiEnvelope<T> {
 export class ApiHttpError extends Error {
   readonly status: number;
   readonly code?: string;
+  readonly offline: boolean;
 
-  constructor(message: string, status: number, code?: string) {
+  constructor(message: string, status: number, code?: string, offline = false) {
     super(message);
     this.name = 'ApiHttpError';
     this.status = status;
+    this.offline = offline;
     if (code !== undefined) {
       this.code = code;
     }
   }
+}
+
+export interface ApiRequestInit extends RequestInit {
+  timeoutMs?: number;
+}
+
+export function isOfflineDegradedError(err: unknown): err is ApiHttpError {
+  return (
+    err instanceof ApiHttpError &&
+    (err.offline || err.code === 'OFFLINE_TIMEOUT' || err.code === 'OFFLINE_NETWORK')
+  );
 }
 
 let unauthorizedHandler: (() => void) | null = null;
@@ -29,7 +42,7 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler;
 }
 
-export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+export const DEFAULT_REQUEST_TIMEOUT_MS = 12_000;
 const UPLOAD_REQUEST_TIMEOUT_MS = 120_000;
 const MAX_IDEMPOTENT_RETRIES = 2;
 const RETRY_BASE_DELAYS_MS = [200, 600] as const;
@@ -85,28 +98,48 @@ function createTimeoutError(timeoutMs: number): Error {
   }
 }
 
+function resolveTimeoutMs(timeoutMs: number | undefined, fallback: number): number {
+  if (typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0) {
+    return Math.max(1, Math.floor(timeoutMs));
+  }
+  return fallback;
+}
+
+function normalizeOfflineError(
+  err: unknown,
+  path: string,
+  timeoutMs: number,
+  didTimeout: boolean,
+): Error {
+  if (didTimeout || (err instanceof Error && err.name === 'TimeoutError')) {
+    return new ApiHttpError(
+      `Offline degraded: request timed out after ${timeoutMs}ms (${path})`,
+      408,
+      'OFFLINE_TIMEOUT',
+      true,
+    );
+  }
+  if (err instanceof ApiHttpError) return err;
+  const detail = err instanceof Error && err.message ? err.message : 'Network unavailable';
+  return new ApiHttpError(
+    `Offline degraded: network error on ${path} (${detail})`,
+    0,
+    'OFFLINE_NETWORK',
+    true,
+  );
+}
+
 function composeRequestSignal(
   callerSignal: AbortSignal | null | undefined,
   timeoutMs: number,
-): { signal: AbortSignal | undefined; cleanup: () => void } {
-  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
-    if (!callerSignal) {
-      return { signal: AbortSignal.timeout(timeoutMs), cleanup: () => {} };
-    }
-    if (typeof AbortSignal.any === 'function') {
-      return {
-        signal: AbortSignal.any([callerSignal, AbortSignal.timeout(timeoutMs)]),
-        cleanup: () => {},
-      };
-    }
-  }
-
+): { signal: AbortSignal | undefined; didTimeout: () => boolean; cleanup: () => void } {
   if (typeof AbortController === 'undefined') {
-    return { signal: callerSignal ?? undefined, cleanup: () => {} };
+    return { signal: callerSignal ?? undefined, didTimeout: () => false, cleanup: () => {} };
   }
 
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let timedOut = false;
   const onCallerAbort = () => {
     controller.abort(callerSignal?.reason ?? createAbortError());
   };
@@ -116,12 +149,14 @@ function composeRequestSignal(
   } else {
     callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
     timer = setTimeout(() => {
+      timedOut = true;
       controller.abort(createTimeoutError(timeoutMs));
     }, timeoutMs);
   }
 
   return {
     signal: controller.signal,
+    didTimeout: () => timedOut,
     cleanup: () => {
       if (timer !== null) {
         clearTimeout(timer);
@@ -169,7 +204,7 @@ async function fetchWithResilience(
       throw createAbortError(callerSignal.reason);
     }
 
-    const { signal, cleanup } = composeRequestSignal(callerSignal, timeoutMs);
+    const { signal, didTimeout, cleanup } = composeRequestSignal(callerSignal, timeoutMs);
     try {
       const res = await fetch(path, {
         ...init,
@@ -186,8 +221,11 @@ async function fetchWithResilience(
       }
       return res;
     } catch (err) {
-      if (!canRetry || callerSignal?.aborted || attempt >= MAX_IDEMPOTENT_RETRIES) {
-        throw err;
+      if (callerSignal?.aborted) {
+        throw createAbortError(callerSignal.reason);
+      }
+      if (!canRetry || didTimeout() || attempt >= MAX_IDEMPOTENT_RETRIES) {
+        throw normalizeOfflineError(err, path, timeoutMs, didTimeout());
       }
       await delayWithSignal(computeRetryDelayMs(attempt), callerSignal);
     } finally {
@@ -214,7 +252,7 @@ async function parseApiResponse<T>(res: Response, path: string): Promise<T> {
 
 export const inflightGets = new Map<string, Promise<unknown>>();
 
-async function executeRequest<T>(path: string, init?: RequestInit): Promise<T> {
+async function executeRequest<T>(path: string, init?: ApiRequestInit): Promise<T> {
   const method = (init?.method ?? 'GET').toUpperCase();
   if (method !== 'GET' && path.startsWith('/api/auth/')) {
     etagResponseCache.clear();
@@ -235,13 +273,15 @@ async function executeRequest<T>(path: string, init?: RequestInit): Promise<T> {
     }
   }
 
+  const timeoutMs = resolveTimeoutMs(init?.timeoutMs, DEFAULT_REQUEST_TIMEOUT_MS);
+  const { timeoutMs: _ignoredTimeout, ...fetchInit } = init ?? {};
   const hasHeaders = Array.from(headers.keys()).length > 0;
   const requestInit: RequestInit = {
-    ...init,
+    ...fetchInit,
     ...(hasHeaders ? { headers } : {}),
   };
 
-  let res = await fetchWithResilience(path, requestInit, DEFAULT_REQUEST_TIMEOUT_MS);
+  let res = await fetchWithResilience(path, requestInit, timeoutMs);
 
   if (res.status === 304 && isCacheableGet && !callerSuppliedIfNoneMatch) {
     const hit = etagResponseCache.get(path) ?? cachedEntry;
@@ -253,8 +293,8 @@ async function executeRequest<T>(path: string, init?: RequestInit): Promise<T> {
     headers.delete('If-None-Match');
     res = await fetchWithResilience(
       path,
-      { ...init, headers },
-      DEFAULT_REQUEST_TIMEOUT_MS,
+      { ...fetchInit, headers },
+      timeoutMs,
     );
   }
 
@@ -270,10 +310,10 @@ async function executeRequest<T>(path: string, init?: RequestInit): Promise<T> {
   return data;
 }
 
-export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: ApiRequestInit): Promise<T> {
   const method = (init?.method ?? 'GET').toUpperCase();
   const isDedupableGet =
-    method === 'GET' && !init?.body && !init?.signal && !init?.headers;
+    method === 'GET' && !init?.body && !init?.signal && !init?.headers && init?.timeoutMs === undefined;
 
   if (isDedupableGet) {
     const existing = inflightGets.get(path) as Promise<T> | undefined;
