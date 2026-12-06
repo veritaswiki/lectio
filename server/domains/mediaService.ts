@@ -1,3 +1,10 @@
+import {
+  buildCasMediaDescriptor,
+  parseCasUri,
+  type CasMediaDescriptor,
+  type CasMediaDescriptorInput,
+  type CasMediaPointer,
+} from '../../shared/casMedia.ts';
 import { isSafeMediaUrl, parseTranscript } from '../../shared/mediaSync.ts';
 import type {
   Card,
@@ -86,7 +93,7 @@ export function createMediaItem(
   },
 ): MediaItem {
   const title = input.title.trim() || '未命名媒体';
-  if (input.asset_url && !isSafeMediaUrl(input.asset_url)) {
+  if (input.asset_url && !isSafeMediaUrl(input.asset_url) && !parseCasUri(input.asset_url)) {
     throw new ValidationError('媒体资产路径无效');
   }
   if (input.external_url && !isSafeMediaUrl(input.external_url)) {
@@ -352,4 +359,23 @@ export async function createAudioClipCard(
     front,
     back,
   });
+}
+
+export function resolveMediaCasPointer(
+  media: Pick<MediaItem, 'asset_url' | 'external_url'>,
+): { pointer: CasMediaPointer | null; sha256: string | null; external_url: string | null } {
+  const parsed = parseCasUri(media.asset_url);
+  return {
+    pointer: parsed?.uri ?? null,
+    sha256: parsed?.hash ?? null,
+    external_url: media.external_url ?? null,
+  };
+}
+
+export function buildMediaCasDescriptor(input: CasMediaDescriptorInput): CasMediaDescriptor {
+  try {
+    return buildCasMediaDescriptor(input);
+  } catch (err: unknown) {
+    throw new ValidationError(err instanceof Error ? err.message : '无效的 CAS 媒体描述符');
+  }
 }

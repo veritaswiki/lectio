@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AtomicNote, Extract, Topic } from '../../shared/types.ts';
+import { jsonCanvasToWhiteboard, whiteboardToJsonCanvas } from '../../shared/jsonCanvas.ts';
+import type { AtomicNote, Extract, Topic, WhiteboardDetail } from '../../shared/types.ts';
 import {
   collectLocalAssetNames,
   isSafeAssetName,
@@ -17,6 +18,7 @@ export const VAULT_SUBDIRS = [
 ] as const;
 
 export const VAULT_STATE_FILENAME = '.vault-state.json';
+export const VAULT_WHITEBOARDS_DIR = 'Whiteboards';
 
 const EXTRACTS_BLOCK_RE = /\n*<!-- symbiote:extracts:start -->[\s\S]*?<!-- symbiote:extracts:end -->\s*/g;
 const REL_ASSET_BACK_RE = /\]\((?:\.\.\/|\.\/)+assets\/([^)\s]+)\)/g;
@@ -343,6 +345,34 @@ export function walkVaultFiles(rootDir: string, subDir: string, mdOnly: boolean)
       const abs = path.join(dir, item.name);
       if (item.isDirectory()) walk(abs);
       else if (item.isFile() && (!mdOnly || item.name.toLowerCase().endsWith('.md'))) {
+        out.push(path.relative(rootDir, abs).split(path.sep).join('/'));
+      }
+    }
+  };
+  walk(base);
+  return out.sort((a, b) => a.localeCompare(b));
+}
+
+export function formatWhiteboardCanvasContent(detail: WhiteboardDetail): string {
+  const doc = whiteboardToJsonCanvas(detail);
+  return `${JSON.stringify(doc, null, 2)}\n`;
+}
+
+export function parseWhiteboardCanvasContent(rawDisk: string, fallbackId?: string): WhiteboardDetail {
+  const parsed: unknown = JSON.parse(rawDisk.replace(/^\uFEFF/, ''));
+  return jsonCanvasToWhiteboard(parsed, fallbackId);
+}
+
+export function walkVaultCanvasFiles(rootDir: string): string[] {
+  const base = path.join(rootDir, VAULT_WHITEBOARDS_DIR);
+  if (!fs.existsSync(base)) return [];
+  const out: string[] = [];
+  const walk = (dir: string) => {
+    for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (item.name.startsWith('.')) continue;
+      const abs = path.join(dir, item.name);
+      if (item.isDirectory()) walk(abs);
+      else if (item.isFile() && item.name.toLowerCase().endsWith('.canvas')) {
         out.push(path.relative(rootDir, abs).split(path.sep).join('/'));
       }
     }
