@@ -199,6 +199,7 @@ export function PinnedCardWindow({
         entry.detached && !isMobile ? 'is-detached' : 'is-docked',
         focused ? 'is-focused' : '',
         dragging ? 'is-dragging' : '',
+        infoOpen ? 'has-info' : '',
       ]
         .filter(Boolean)
         .join(' ')}

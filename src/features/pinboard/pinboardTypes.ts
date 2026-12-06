@@ -15,7 +15,7 @@ export const PINBOARD_Z_MAX = 78;
 export const PINBOARD_KILL_DATE = '2026-12-20';
 
 export const PINBOARD_FLOAT_BOUNDS = {
-  minWidth: 300,
+  minWidth: 280,
   maxWidth: 520,
   minHeight: 240,
   maxHeight: 620,
@@ -75,12 +75,13 @@ export function pinKeyOf(target: PinTarget): string {
 
 export function createDefaultDetachedRect(index: number, vw: number, vh: number): FloatRect {
   const useLeftGutter = vw >= 1240;
-  const w = useLeftGutter ? 308 : Math.min(360, Math.max(300, vw - 48));
+  const gutterMax = Math.max(280, Math.floor((vw - 820) / 2) - 16);
+  const w = useLeftGutter ? Math.min(296, gutterMax) : Math.min(340, Math.max(280, vw - 48));
   const h = Math.min(396, Math.max(260, vh - 160));
-  const offset = (index % 4) * 24;
+  const offset = (index % 4) * 20;
   const raw: FloatRect = {
-    x: useLeftGutter ? 20 + offset : Math.max(20, vw - w - 388 - offset),
-    y: Math.max(72, 78 + offset),
+    x: useLeftGutter ? 12 : Math.max(12, vw - w - 324 - offset),
+    y: Math.max(68, 76 + offset),
     w,
     h,
   };

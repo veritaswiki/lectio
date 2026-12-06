@@ -6,9 +6,9 @@
 .pin-dock-rail {
   position: fixed;
   top: 56px;
-  right: 14px;
+  right: 12px;
   bottom: 14px;
-  width: min(352px, calc(100vw - 28px));
+  width: clamp(280px, 21vw, 302px);
   z-index: var(--z-float);
   display: flex;
   flex-direction: column;
@@ -60,6 +60,9 @@
 }
 
 .pin-card.is-docked { flex: 0 0 auto; max-height: 360px; }
+.pin-card.is-docked.has-info { max-height: calc(100dvh - 120px); }
+.pin-card.has-info .pin-card-body { flex: 0 1 auto; min-height: 84px; max-height: 136px; }
+.pin-card.has-info .pin-editor { min-height: 76px; max-height: 118px; }
 .pin-card.is-detached { position: fixed; box-shadow: var(--shadow-drawer); }
 .pin-card.is-focused { border-color: color-mix(in srgb, var(--accent) 52%, var(--border)); }
 .pin-card.is-dragging { user-select: none; opacity: 0.96; }
@@ -109,6 +112,11 @@
   border-radius: var(--r-xs);
 }
 
+.pin-title-input:not(:focus) {
+  text-overflow: clip;
+  mask-image: linear-gradient(to right, currentColor calc(100% - 22px), transparent);
+  -webkit-mask-image: linear-gradient(to right, currentColor calc(100% - 22px), transparent);
+}
 .pin-title-input:focus { outline: none; background: var(--bg-sheet); }
 .pin-card-actions { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
 .pin-save-hint { font-size: 11px; color: var(--ink-3); margin-right: 4px; white-space: nowrap; }

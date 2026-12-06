@@ -176,17 +176,44 @@ async function main() {
       const dockedCount = document.querySelectorAll('.pin-card.is-docked').length;
       const detachedCount = document.querySelectorAll('.pin-card.is-detached').length;
       const detachedEl = document.querySelector('.pin-card.is-detached');
+      const dockRail = document.querySelector('.pin-dock-rail');
+      const dockedCard = document.querySelector('.pin-card.is-docked');
+      const proseEl = document.querySelector('.doc-prose');
+      const outlinkBtn = document.querySelector('.pin-info-panel .pin-link-btn');
       const z = detachedEl ? Number(getComputedStyle(detachedEl).zIndex) : 0;
       const sw = document.documentElement.scrollWidth;
-      return { dockedCount, detachedCount, z, sw };
+      const detR = detachedEl ? detachedEl.getBoundingClientRect() : null;
+      const dockR = dockRail ? dockRail.getBoundingClientRect() : null;
+      const proseR = proseEl ? proseEl.getBoundingClientRect() : null;
+      const cardR = dockedCard ? dockedCard.getBoundingClientRect() : null;
+      const linkR = outlinkBtn ? outlinkBtn.getBoundingClientRect() : null;
+      const detachedClearOfProse = Boolean(detR && proseR && detR.right <= proseR.left + 0.5);
+      const dockClearOfProse = Boolean(dockR && proseR && dockR.left >= proseR.right - 0.5);
+      const outlinkUnclipped = Boolean(linkR && cardR && linkR.height >= 20 && linkR.bottom <= cardR.bottom + 0.5);
+      return {
+        dockedCount,
+        detachedCount,
+        z,
+        sw,
+        detachedRight: detR ? Math.round(detR.right) : null,
+        proseLeft: proseR ? Math.round(proseR.left) : null,
+        proseRight: proseR ? Math.round(proseR.right) : null,
+        dockLeft: dockR ? Math.round(dockR.left) : null,
+        detachedClearOfProse,
+        dockClearOfProse,
+        outlinkUnclipped,
+      };
     })()`);
     record(
-      'Desktop pinboard invariants (vacuous guard + z in [70,78] + no overflow)',
+      'Desktop pinboard invariants (vacuous guard + z in [70,78] + 0px prose overlap + Card Info unclipped)',
       desktopState.dockedCount >= 1 &&
         desktopState.detachedCount === 1 &&
         desktopState.z >= 70 &&
         desktopState.z <= 78 &&
-        desktopState.sw <= 1440,
+        desktopState.sw <= 1440 &&
+        desktopState.detachedClearOfProse &&
+        desktopState.dockClearOfProse &&
+        desktopState.outlinkUnclipped,
       JSON.stringify(desktopState),
     );
 

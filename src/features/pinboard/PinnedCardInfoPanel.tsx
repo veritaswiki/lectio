@@ -149,17 +149,19 @@ export function PinnedCardInfoPanel({
         )}
       </div>
 
-      <div className="pin-info-foot">
-        <button
-          type="button"
-          className="pin-quiet-btn"
-          disabled={dailyBusy}
-          onClick={onPinDailyNote}
-        >
-          <CalendarDays size={12} strokeWidth={1.75} />
-          <span>{dailyBusy ? '打开中…' : '置顶今日日记'}</span>
-        </button>
-      </div>
+      {!note?.title.startsWith('每日日记') && (
+        <div className="pin-info-foot">
+          <button
+            type="button"
+            className="pin-quiet-btn"
+            disabled={dailyBusy}
+            onClick={onPinDailyNote}
+          >
+            <CalendarDays size={12} strokeWidth={1.75} />
+            <span>{dailyBusy ? '打开中…' : '置顶今日日记'}</span>
+          </button>
+        </div>
+      )}
     </aside>
   );
 }
