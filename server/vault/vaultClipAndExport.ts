@@ -44,20 +44,65 @@ export function archiveSourceFile(
 
 const MAX_CLIP_REDIRECTS = 5;
 
-function isPrivateOrBlockedIp(rawIp: string, allowLoopbackForTest: boolean): boolean {
-  let ip = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, '');
-  // Unwrap IPv6-mapped IPv4 addresses (e.g., ::ffff:127.0.0.1 or ::ffff:7f00:1)
-  if (ip.startsWith('::ffff:')) {
-    const tail = ip.slice('::ffff:'.length);
-    if (net.isIPv4(tail)) {
-      ip = tail;
-    } else {
-      const hexMatch = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(tail);
-      if (hexMatch) {
-        const hi = Number.parseInt(hexMatch[1]!, 16);
-        const lo = Number.parseInt(hexMatch[2]!, 16);
-        ip = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+function expandIpv6Hextets(raw: string): number[] | null {
+  const zoneIdx = raw.indexOf('%');
+  const clean = (zoneIdx >= 0 ? raw.slice(0, zoneIdx) : raw).toLowerCase();
+  if (!clean.includes(':')) return null;
+  const halves = clean.split('::');
+  if (halves.length > 2) return null;
+  const parsePart = (part: string): number[] | null => {
+    if (!part) return [];
+    const tokens = part.split(':');
+    const out: number[] = [];
+    for (let i = 0; i < tokens.length; i += 1) {
+      const tok = tokens[i]!;
+      if (tok.includes('.') && i === tokens.length - 1 && net.isIPv4(tok)) {
+        const octs = tok.split('.').map((n) => Number.parseInt(n, 10));
+        out.push(((octs[0]! << 8) | octs[1]!) & 0xffff, ((octs[2]! << 8) | octs[3]!) & 0xffff);
+      } else if (/^[0-9a-f]{1,4}$/.test(tok)) {
+        out.push(Number.parseInt(tok, 16));
+      } else {
+        return null;
       }
+    }
+    return out;
+  };
+  const left = parsePart(halves[0]!);
+  const right = halves.length === 2 ? parsePart(halves[1]!) : [];
+  if (!left || !right) return null;
+  if (halves.length === 1) return left.length === 8 ? left : null;
+  const missing = 8 - left.length - right.length;
+  if (missing < 1) return null;
+  return [...left, ...new Array<number>(missing).fill(0), ...right];
+}
+
+export function isPrivateOrBlockedIp(rawIp: string, allowLoopbackForTest: boolean): boolean {
+  let ip = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  const pctIdx = ip.indexOf('%');
+  if (pctIdx >= 0) ip = ip.slice(0, pctIdx);
+
+  // Unwrap IPv6-mapped / IPv4-compatible / 6to4 / NAT64 IPv6 addresses
+  const hextets = expandIpv6Hextets(ip);
+  if (hextets) {
+    const isAllZeroPrefix = hextets.slice(0, 5).every((h) => h === 0);
+    const isV4Mapped = isAllZeroPrefix && hextets[5] === 0xffff;
+    const isV4Compat = isAllZeroPrefix && hextets[5] === 0 && (hextets[6] !== 0 || hextets[7]! > 1);
+    const is6to4 = hextets[0] === 0x2002;
+    const isNat64 = hextets[0] === 0x0064 && hextets[1] === 0xff9b && hextets[2] === 0 && hextets[3] === 0;
+    if (isV4Mapped || isV4Compat) {
+      ip = `${(hextets[6]! >> 8) & 0xff}.${hextets[6]! & 0xff}.${(hextets[7]! >> 8) & 0xff}.${hextets[7]! & 0xff}`;
+    } else if (is6to4) {
+      ip = `${(hextets[1]! >> 8) & 0xff}.${hextets[1]! & 0xff}.${(hextets[2]! >> 8) & 0xff}.${hextets[2]! & 0xff}`;
+    } else if (isNat64) {
+      ip = `${(hextets[6]! >> 8) & 0xff}.${hextets[6]! & 0xff}.${(hextets[7]! >> 8) & 0xff}.${hextets[7]! & 0xff}`;
+    } else if (hextets.every((h) => h === 0)) {
+      return true; // :: unspecified
+    } else if (isAllZeroPrefix && hextets[5] === 0 && hextets[6] === 0 && hextets[7] === 1) {
+      return !allowLoopbackForTest; // ::1 loopback
+    } else if ((hextets[0]! & 0xffc0) === 0xfe80 || (hextets[0]! & 0xfe00) === 0xfc00 || (hextets[0]! & 0xff00) === 0xff00) {
+      return true; // Link-local fe80::/10, ULA fc00::/7, Multicast ff00::/8
+    } else {
+      return false;
     }
   }
 
@@ -96,6 +141,9 @@ export function assertSafeExternalUrl(rawUrl: string, allowLoopbackForTest = fal
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new ValidationError('仅支持抓取 http:// 或 https:// 网页链接');
   }
+  if (parsed.username || parsed.password) {
+    throw new ValidationError('出于安全限制（SSRF 防护），禁止在网址中携带认证凭据');
+  }
   const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   const isLoopback = host === 'localhost' || host === '::1' || /^127\./.test(host);
   if (isLoopback && allowLoopbackForTest) return parsed;
@@ -124,6 +172,9 @@ async function assertResolvedHostSafe(parsed: URL, allowLoopbackForTest: boolean
   if (host === 'localhost' && allowLoopbackForTest) return;
   try {
     const records = await dns.lookup(host, { all: true, verbatim: true });
+    if (records.length === 0) {
+      throw new ValidationError('出于安全限制（SSRF 防护），目标域名未返回有效解析记录');
+    }
     for (const rec of records) {
       if (isPrivateOrBlockedIp(rec.address, allowLoopbackForTest)) {
         throw new ValidationError('出于安全限制（SSRF 防护），目标域名解析至内网或本地地址');
@@ -131,7 +182,7 @@ async function assertResolvedHostSafe(parsed: URL, allowLoopbackForTest: boolean
     }
   } catch (err) {
     if (err instanceof ValidationError) throw err;
-    // Allow fetch to surface normal network failure if DNS cannot be pre-resolved
+    throw new ValidationError('出于安全限制（SSRF 防护），目标域名解析失败，已中止抓取');
   }
 }
 
@@ -188,6 +239,7 @@ export async function importVaultUrl(
 
       if (res.status >= 300 && res.status < 400) {
         const location = res.headers.get('location');
+        await res.body?.cancel().catch(() => {});
         if (!location) break;
         if (hop === MAX_CLIP_REDIRECTS) {
           throw new ValidationError('网页重定向次数过多，已中止抓取');
