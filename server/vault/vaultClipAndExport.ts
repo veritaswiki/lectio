@@ -77,30 +77,43 @@ function expandIpv6Hextets(raw: string): number[] | null {
 }
 
 export function isPrivateOrBlockedIp(rawIp: string, allowLoopbackForTest: boolean): boolean {
-  let ip = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  let ip = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   const pctIdx = ip.indexOf('%');
   if (pctIdx >= 0) ip = ip.slice(0, pctIdx);
 
-  // Unwrap IPv6-mapped / IPv4-compatible / 6to4 / NAT64 IPv6 addresses
+  // Unwrap IPv6-mapped / IPv4-compatible / IPv4-translated / 6to4 / NAT64 / Teredo addresses
   const hextets = expandIpv6Hextets(ip);
   if (hextets) {
     const isAllZeroPrefix = hextets.slice(0, 5).every((h) => h === 0);
     const isV4Mapped = isAllZeroPrefix && hextets[5] === 0xffff;
     const isV4Compat = isAllZeroPrefix && hextets[5] === 0 && (hextets[6] !== 0 || hextets[7]! > 1);
+    const isV4Translated =
+      hextets[0] === 0 && hextets[1] === 0 && hextets[2] === 0 && hextets[3] === 0 &&
+      hextets[4] === 0xffff && hextets[5] === 0;
     const is6to4 = hextets[0] === 0x2002;
     const isNat64 = hextets[0] === 0x0064 && hextets[1] === 0xff9b && hextets[2] === 0 && hextets[3] === 0;
-    if (isV4Mapped || isV4Compat) {
+    const isNat64Local = hextets[0] === 0x0064 && hextets[1] === 0xff9b && hextets[2] === 0x0001;
+    const isTeredo = hextets[0] === 0x2001 && hextets[1] === 0x0000;
+    if (isV4Mapped || isV4Compat || isV4Translated) {
       ip = `${(hextets[6]! >> 8) & 0xff}.${hextets[6]! & 0xff}.${(hextets[7]! >> 8) & 0xff}.${hextets[7]! & 0xff}`;
     } else if (is6to4) {
       ip = `${(hextets[1]! >> 8) & 0xff}.${hextets[1]! & 0xff}.${(hextets[2]! >> 8) & 0xff}.${hextets[2]! & 0xff}`;
     } else if (isNat64) {
       ip = `${(hextets[6]! >> 8) & 0xff}.${hextets[6]! & 0xff}.${(hextets[7]! >> 8) & 0xff}.${hextets[7]! & 0xff}`;
+    } else if (isNat64Local || isTeredo) {
+      return true; // RFC 8215 local-use NAT64 & Teredo tunneling
     } else if (hextets.every((h) => h === 0)) {
       return true; // :: unspecified
     } else if (isAllZeroPrefix && hextets[5] === 0 && hextets[6] === 0 && hextets[7] === 1) {
       return !allowLoopbackForTest; // ::1 loopback
-    } else if ((hextets[0]! & 0xffc0) === 0xfe80 || (hextets[0]! & 0xfe00) === 0xfc00 || (hextets[0]! & 0xff00) === 0xff00) {
-      return true; // Link-local fe80::/10, ULA fc00::/7, Multicast ff00::/8
+    } else if (
+      (hextets[0]! & 0xffc0) === 0xfe80 ||
+      (hextets[0]! & 0xffc0) === 0xfec0 ||
+      (hextets[0]! & 0xfe00) === 0xfc00 ||
+      (hextets[0]! & 0xff00) === 0xff00 ||
+      (hextets[0] === 0x2001 && hextets[1] === 0x0db8)
+    ) {
+      return true; // Link-local fe80::/10, Site-local fec0::/10, ULA fc00::/7, Multicast ff00::/8, Doc 2001:db8::/32
     } else {
       return false;
     }
@@ -111,13 +124,17 @@ export function isPrivateOrBlockedIp(rawIp: string, allowLoopbackForTest: boolea
 
   if (net.isIPv4(ip)) {
     const parts = ip.split('.').map((n) => Number.parseInt(n, 10));
-    const [a = 0, b = 0] = parts;
+    const [a = 0, b = 0, c = 0] = parts;
     if (a === 0) return true; // 0.0.0.0/8
     if (a === 10) return true; // 10.0.0.0/8
     if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
     if (a === 169 && b === 254) return true; // Link-local / Cloud metadata 169.254.0.0/16
     if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+    if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // 192.0.0.0/24 & TEST-NET-1
     if (a === 192 && b === 168) return true; // 192.168.0.0/16
+    if (a === 198 && (b === 18 || b === 19)) return true; // Benchmarking 198.18.0.0/15
+    if (a === 198 && b === 51 && c === 100) return true; // TEST-NET-2
+    if (a === 203 && b === 0 && c === 113) return true; // TEST-NET-3
     if (a >= 224) return true; // Multicast / Reserved
     return false;
   }
@@ -144,7 +161,7 @@ export function assertSafeExternalUrl(rawUrl: string, allowLoopbackForTest = fal
   if (parsed.username || parsed.password) {
     throw new ValidationError('出于安全限制（SSRF 防护），禁止在网址中携带认证凭据');
   }
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   const isLoopback = host === 'localhost' || host === '::1' || /^127\./.test(host);
   if (isLoopback && allowLoopbackForTest) return parsed;
 
@@ -152,6 +169,8 @@ export function assertSafeExternalUrl(rawUrl: string, allowLoopbackForTest = fal
     isLoopback ||
     host.endsWith('.localhost') ||
     host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host === 'metadata.goog' ||
     host === '0.0.0.0' ||
     host === '::' ||
     isPrivateOrBlockedIp(host, allowLoopbackForTest);

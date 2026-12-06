@@ -28,7 +28,7 @@ packaging/android/ Native Kotlin Android shell (app.lectio.wiki & self-hosted se
 
 ## Benchmarks
 
-All invariants below are anchored at baseline commit `a7504c6` (`Schema v23`) and enforced mechanically by CI and local verification gates:
+All invariants below are enforced mechanically by CI and local verification gates. For the full reproducible FSRS-6/SM-2/RWKV-7 calibration scorecard, Kleppmann local-first chaos fuzz, and 100+ SSRF bypass matrix, see [BENCHMARKS.md](BENCHMARKS.md) (`benchmarks/scorecard-p1-3.json`):
 
 | Dimension | Baseline (`a7504c6`) | Verification Gate |
 |---|---|---|
@@ -78,6 +78,7 @@ npm run check && npm test && npm run test:engine
 
 ## Docs
 
+- [BENCHMARKS.md](BENCHMARKS.md) — Living technical paper: FSRS-6/SM-2/RWKV-7 calibration scorecard (LogLoss/RMSE/AUC + 95% Bootstrap CI), Kleppmann local-first chaos fuzz, and 100+ SSRF matrix.
 - [DESIGN.md](DESIGN.md) — VeritasWiki v2.0 three-theme visual system (Crisp White, Stone-Paper, Carbon Noir) and typography contract.
 - [docs/architecture/ARCHITECTURE_MAP.md](docs/architecture/ARCHITECTURE_MAP.md) — Enforced layer DAG, SSOT ownership map, and 100x SQLite query invariants.
 - [docs/architecture/ADR.md](docs/architecture/ADR.md) — Architecture Decision Records.

@@ -1,0 +1,517 @@
+{
+  "schema_version": "lectio.calibration.scorecard.v1",
+  "benchmark_id": "p1-3-spaced-repetition-calibration",
+  "git_commit": "d3c52d9b9d9700cc0b1acdbf40cd0e9f86721292",
+  "generated_at": "2026-12-06T10:42:55.677Z",
+  "seed": 20261206,
+  "duration_ms": 2278,
+  "environment": {
+    "node_version": "v22.22.0",
+    "python_version": "Python 3.12.3",
+    "platform": "linux",
+    "arch": "x64",
+    "cpu_model": "Intel Xeon Processor (Skylake, IBRS)",
+    "cpu_cores": 32,
+    "total_memory_gb": 62.79
+  },
+  "dataset": {
+    "source": "synthetic_powerlaw_replay_v1",
+    "synthetic": true,
+    "card_count": 400,
+    "total_review_events": 5579,
+    "evaluated_reviews": 5179,
+    "empirical_recall_rate": 0.849971,
+    "calibration_bins": 20,
+    "bootstrap_resamples": 400
+  },
+  "models": {
+    "fsrs_6": {
+      "status": "active",
+      "backend": "ts-fsrs@6.0.0",
+      "log_loss": 0.439249,
+      "rmse_bins": 0.060297,
+      "auc_roc": 0.614982,
+      "brier_score": 0.128584,
+      "ci_95": {
+        "resamples": 400,
+        "log_loss_ci95": [
+          0.41719,
+          0.462808
+        ],
+        "rmse_bins_ci95": [
+          0.053452,
+          0.070417
+        ],
+        "auc_roc_ci95": [
+          0.595524,
+          0.635668
+        ]
+      },
+      "reliability_bins": [
+        {
+          "bin": 10,
+          "range": [
+            0.5,
+            0.55
+          ],
+          "count": 4,
+          "mean_pred": 0.538599,
+          "mean_obs": 1
+        },
+        {
+          "bin": 11,
+          "range": [
+            0.55,
+            0.6
+          ],
+          "count": 46,
+          "mean_pred": 0.578579,
+          "mean_obs": 0.695652
+        },
+        {
+          "bin": 12,
+          "range": [
+            0.6,
+            0.65
+          ],
+          "count": 98,
+          "mean_pred": 0.62764,
+          "mean_obs": 0.785714
+        },
+        {
+          "bin": 13,
+          "range": [
+            0.65,
+            0.7
+          ],
+          "count": 165,
+          "mean_pred": 0.678207,
+          "mean_obs": 0.763636
+        },
+        {
+          "bin": 14,
+          "range": [
+            0.7,
+            0.75
+          ],
+          "count": 311,
+          "mean_pred": 0.728041,
+          "mean_obs": 0.778135
+        },
+        {
+          "bin": 15,
+          "range": [
+            0.75,
+            0.8
+          ],
+          "count": 411,
+          "mean_pred": 0.774556,
+          "mean_obs": 0.790754
+        },
+        {
+          "bin": 16,
+          "range": [
+            0.8,
+            0.85
+          ],
+          "count": 586,
+          "mean_pred": 0.825892,
+          "mean_obs": 0.800341
+        },
+        {
+          "bin": 17,
+          "range": [
+            0.85,
+            0.9
+          ],
+          "count": 770,
+          "mean_pred": 0.875558,
+          "mean_obs": 0.833766
+        },
+        {
+          "bin": 18,
+          "range": [
+            0.9,
+            0.95
+          ],
+          "count": 1165,
+          "mean_pred": 0.92735,
+          "mean_obs": 0.867811
+        },
+        {
+          "bin": 19,
+          "range": [
+            0.95,
+            1
+          ],
+          "count": 1623,
+          "mean_pred": 0.973628,
+          "mean_obs": 0.908195
+        }
+      ]
+    },
+    "sm_2": {
+      "status": "active",
+      "backend": "sm2-classic-exp",
+      "log_loss": 0.887978,
+      "rmse_bins": 0.299606,
+      "auc_roc": 0.585465,
+      "brier_score": 0.215129,
+      "ci_95": {
+        "resamples": 400,
+        "log_loss_ci95": [
+          0.833929,
+          0.942335
+        ],
+        "rmse_bins_ci95": [
+          0.288559,
+          0.31331
+        ],
+        "auc_roc_ci95": [
+          0.563877,
+          0.606627
+        ]
+      },
+      "reliability_bins": [
+        {
+          "bin": 0,
+          "range": [
+            0,
+            0.05
+          ],
+          "count": 320,
+          "mean_pred": 0.013519,
+          "mean_obs": 0.796875
+        },
+        {
+          "bin": 1,
+          "range": [
+            0.05,
+            0.1
+          ],
+          "count": 87,
+          "mean_pred": 0.076068,
+          "mean_obs": 0.793103
+        },
+        {
+          "bin": 2,
+          "range": [
+            0.1,
+            0.15
+          ],
+          "count": 74,
+          "mean_pred": 0.126554,
+          "mean_obs": 0.905405
+        },
+        {
+          "bin": 3,
+          "range": [
+            0.15,
+            0.2
+          ],
+          "count": 73,
+          "mean_pred": 0.17354,
+          "mean_obs": 0.726027
+        },
+        {
+          "bin": 4,
+          "range": [
+            0.2,
+            0.25
+          ],
+          "count": 61,
+          "mean_pred": 0.226985,
+          "mean_obs": 0.852459
+        },
+        {
+          "bin": 5,
+          "range": [
+            0.25,
+            0.3
+          ],
+          "count": 99,
+          "mean_pred": 0.273753,
+          "mean_obs": 0.787879
+        },
+        {
+          "bin": 6,
+          "range": [
+            0.3,
+            0.35
+          ],
+          "count": 84,
+          "mean_pred": 0.324033,
+          "mean_obs": 0.880952
+        },
+        {
+          "bin": 7,
+          "range": [
+            0.35,
+            0.4
+          ],
+          "count": 83,
+          "mean_pred": 0.377143,
+          "mean_obs": 0.795181
+        },
+        {
+          "bin": 8,
+          "range": [
+            0.4,
+            0.45
+          ],
+          "count": 112,
+          "mean_pred": 0.425997,
+          "mean_obs": 0.794643
+        },
+        {
+          "bin": 9,
+          "range": [
+            0.45,
+            0.5
+          ],
+          "count": 110,
+          "mean_pred": 0.476682,
+          "mean_obs": 0.809091
+        },
+        {
+          "bin": 10,
+          "range": [
+            0.5,
+            0.55
+          ],
+          "count": 113,
+          "mean_pred": 0.523943,
+          "mean_obs": 0.840708
+        },
+        {
+          "bin": 11,
+          "range": [
+            0.55,
+            0.6
+          ],
+          "count": 112,
+          "mean_pred": 0.574481,
+          "mean_obs": 0.8125
+        },
+        {
+          "bin": 12,
+          "range": [
+            0.6,
+            0.65
+          ],
+          "count": 133,
+          "mean_pred": 0.626916,
+          "mean_obs": 0.781955
+        },
+        {
+          "bin": 13,
+          "range": [
+            0.65,
+            0.7
+          ],
+          "count": 170,
+          "mean_pred": 0.676444,
+          "mean_obs": 0.782353
+        },
+        {
+          "bin": 14,
+          "range": [
+            0.7,
+            0.75
+          ],
+          "count": 229,
+          "mean_pred": 0.72763,
+          "mean_obs": 0.772926
+        },
+        {
+          "bin": 15,
+          "range": [
+            0.75,
+            0.8
+          ],
+          "count": 260,
+          "mean_pred": 0.777423,
+          "mean_obs": 0.834615
+        },
+        {
+          "bin": 16,
+          "range": [
+            0.8,
+            0.85
+          ],
+          "count": 299,
+          "mean_pred": 0.826093,
+          "mean_obs": 0.859532
+        },
+        {
+          "bin": 17,
+          "range": [
+            0.85,
+            0.9
+          ],
+          "count": 441,
+          "mean_pred": 0.87665,
+          "mean_obs": 0.868481
+        },
+        {
+          "bin": 18,
+          "range": [
+            0.9,
+            0.95
+          ],
+          "count": 754,
+          "mean_pred": 0.926895,
+          "mean_obs": 0.852785
+        },
+        {
+          "bin": 19,
+          "range": [
+            0.95,
+            1
+          ],
+          "count": 1565,
+          "mean_pred": 0.981055,
+          "mean_obs": 0.900958
+        }
+      ]
+    },
+    "rwkv_7": {
+      "status": "rwkv_fallback",
+      "rwkv_fallback": true,
+      "fallback_engine": "fsrs-6",
+      "fallback_reason": "No local RWKV-7 .safetensors weights present in engine/models/ (expected automatic fallback)",
+      "model_path": null,
+      "log_loss": 0.439249,
+      "rmse_bins": 0.060297,
+      "auc_roc": 0.614982,
+      "brier_score": 0.128584,
+      "ci_95": {
+        "resamples": 400,
+        "log_loss_ci95": [
+          0.41719,
+          0.462808
+        ],
+        "rmse_bins_ci95": [
+          0.053452,
+          0.070417
+        ],
+        "auc_roc_ci95": [
+          0.595524,
+          0.635668
+        ]
+      },
+      "reliability_bins": [
+        {
+          "bin": 10,
+          "range": [
+            0.5,
+            0.55
+          ],
+          "count": 4,
+          "mean_pred": 0.538599,
+          "mean_obs": 1
+        },
+        {
+          "bin": 11,
+          "range": [
+            0.55,
+            0.6
+          ],
+          "count": 46,
+          "mean_pred": 0.578579,
+          "mean_obs": 0.695652
+        },
+        {
+          "bin": 12,
+          "range": [
+            0.6,
+            0.65
+          ],
+          "count": 98,
+          "mean_pred": 0.62764,
+          "mean_obs": 0.785714
+        },
+        {
+          "bin": 13,
+          "range": [
+            0.65,
+            0.7
+          ],
+          "count": 165,
+          "mean_pred": 0.678207,
+          "mean_obs": 0.763636
+        },
+        {
+          "bin": 14,
+          "range": [
+            0.7,
+            0.75
+          ],
+          "count": 311,
+          "mean_pred": 0.728041,
+          "mean_obs": 0.778135
+        },
+        {
+          "bin": 15,
+          "range": [
+            0.75,
+            0.8
+          ],
+          "count": 411,
+          "mean_pred": 0.774556,
+          "mean_obs": 0.790754
+        },
+        {
+          "bin": 16,
+          "range": [
+            0.8,
+            0.85
+          ],
+          "count": 586,
+          "mean_pred": 0.825892,
+          "mean_obs": 0.800341
+        },
+        {
+          "bin": 17,
+          "range": [
+            0.85,
+            0.9
+          ],
+          "count": 770,
+          "mean_pred": 0.875558,
+          "mean_obs": 0.833766
+        },
+        {
+          "bin": 18,
+          "range": [
+            0.9,
+            0.95
+          ],
+          "count": 1165,
+          "mean_pred": 0.92735,
+          "mean_obs": 0.867811
+        },
+        {
+          "bin": 19,
+          "range": [
+            0.95,
+            1
+          ],
+          "count": 1623,
+          "mean_pred": 0.973628,
+          "mean_obs": 0.908195
+        }
+      ]
+    }
+  },
+  "deltas": {
+    "fsrs_6_vs_sm_2": {
+      "log_loss_delta": -0.448729,
+      "rmse_bins_delta": -0.239309,
+      "auc_roc_delta": 0.029517,
+      "fsrs_6_beats_sm_2_on_log_loss": true,
+      "fsrs_6_beats_sm_2_on_rmse_bins": true,
+      "fsrs_6_beats_sm_2_on_auc_roc": true
+    }
+  }
+}
