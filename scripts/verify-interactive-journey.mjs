@@ -1,14 +1,10 @@
 #!/usr/bin/env node
 /**
- * Lectio R1 Real Headless Chrome Multi-Step Interactive Journey Gate
+ * Lectio R2 Real Headless Chrome Multi-Step Interactive Journey Gate
  *
- * Verifies Formal Invariants I1–I5 + layout/CLS/orphan hygiene on an isolated ephemeral server:
- *  - Desktop 1440x900 & Mobile 390x844 (2x DPR)
- *  - 1x / 2x / 3x rapid clicks on prose -> 0 edit hijacks, native selection preserved, header non-ghosted
- *  - Explicit E shortcut enters edit, Escape exits edit
- *  - Outliner mode preserves real topic paragraphs (>= 5 rows) & leaf bullet click keeps rows >= 1
- *  - Daily Notes has 0 raw syntax leaks, 0 textarea hijack on load/click, 0 review queue inflation
- *  - CLS < 0.10, zero horizontal viewport overflow, strict ORPHAN_BEFORE === ORPHAN_AFTER
+ * Verifies Formal Invariants I1–I5 + R2 3-Lens Unified Workbench, Outliner Rich Markdown,
+ * Living Daily Stream read-only aggregation, Drawer continuity, Mobile 390px rail collapse,
+ * CLS < 0.10, zero horizontal viewport overflow, and strict ORPHAN_BEFORE === ORPHAN_AFTER.
  */
 
 import { execSync } from 'node:child_process';
@@ -138,7 +134,26 @@ async function main() {
       await delay(250);
     }
 
-    await capturePng(page, outDir, '01-r1-desktop-reading-initial.png');
+    await capturePng(page, outDir, '01-r2-desktop-light-reading.png');
+
+    // Desktop Dark mode verification & capture
+    const darkReady = await evalJs(page, `(() => {
+      const btn = document.querySelector('button[aria-label="切换主题"]');
+      if (!btn) return false;
+      btn.click();
+      return true;
+    })()`);
+    await delay(280);
+    const darkThemeAttr = await evalJs(page, `document.documentElement.getAttribute('data-theme') || ''`);
+    await capturePng(page, outDir, '02-r2-desktop-dark-reading.png');
+    if (darkReady) {
+      await evalJs(page, `document.querySelector('button[aria-label="切换主题"]')?.click()`);
+      await delay(220);
+    }
+    report.desktop.darkThemeAttr = darkThemeAttr;
+    if (!darkReady || darkThemeAttr !== 'dark') {
+      failures.push(`Theme toggle FAIL: expected data-theme="dark", got "${darkThemeAttr}"`);
+    }
     const reviewCountBefore = await evalJs(page, `(() => {
       const btn = Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').includes('复习'));
       const m = /\\d+/.exec(btn?.textContent || '');
@@ -220,12 +235,19 @@ async function main() {
       const textareas = document.querySelectorAll('.ol-input').length;
       const bodyText = document.body.innerText || '';
       const rawLeaks = ${JSON.stringify(RAW_SYNTAX_TOKENS)}.filter(t => bodyText.includes(t));
+      const displays = Array.from(document.querySelectorAll('.ol-rich-display'));
+      const richMdCount = document.querySelectorAll('.ol-md-heading, .ol-md-strong, .ol-md-em, .ol-md-code, .ol-md-link, .ol-md-cloze').length;
+      const rawMdLeaks = displays
+        .map(el => (el.textContent || '').trim())
+        .filter(t => /^#{1,6}\\s+/.test(t) || /\\*\\*[^*\\n]+\\*\\*/.test(t));
       const leafBtn = rows.find(r => !r.querySelector('.ol-collapse-btn'))?.querySelector('.ol-bullet-btn');
       const leafRect = leafBtn ? leafBtn.getBoundingClientRect() : null;
       return {
         rowCount: rows.length,
         textareas,
         rawLeaks,
+        richMdCount,
+        rawMdLeaksCount: rawMdLeaks.length,
         hasNestedModeToggle: Boolean(document.querySelector('.ol-toolbar [aria-label="切换大纲或长文模式"]')),
         leafPos: leafRect ? { x: Math.round(leafRect.left + leafRect.width / 2), y: Math.round(leafRect.top + leafRect.height / 2) } : null,
       };
@@ -238,21 +260,38 @@ async function main() {
       rowCount: document.querySelectorAll('.ol-row').length,
       textareas: document.querySelectorAll('.ol-input').length,
     })`);
-    await capturePng(page, outDir, '04-r1-desktop-outliner-real-doc-and-leaf-click.png');
+    await capturePng(page, outDir, '03-r2-desktop-outliner-rich.png');
     report.desktop.outliner = { clickedOutliner, outlinerBefore, outlinerAfterLeaf };
     if (!clickedOutliner) failures.push('I5 FAIL: could not toggle Outliner mode in Reading view');
     if (outlinerBefore.rowCount < 5) failures.push(`I5 FAIL: Reading Outliner has only ${outlinerBefore.rowCount} rows (expected >= 5 real article blocks)`);
     if (outlinerBefore.textareas !== 0) failures.push(`I1 FAIL: Outliner mounted ${outlinerBefore.textareas} raw textareas on load`);
     if (outlinerBefore.hasNestedModeToggle) failures.push('I5 FAIL: redundant nested Outliner/Prose toggle rendered inside topic Outliner');
+    if (outlinerBefore.richMdCount < 1) failures.push('R2 FAIL: Outliner Browse display rendered 0 rich Markdown nodes');
+    if (outlinerBefore.rawMdLeaksCount > 0) failures.push(`R2 FAIL: Outliner Browse display leaked raw ** / ## markers in ${outlinerBefore.rawMdLeaksCount} rows`);
     if (outlinerAfterLeaf.rowCount < 1) failures.push('I2 FAIL: clicking leaf bullet collapsed Outliner to 0 rows black hole');
     if (outlinerBefore.rawLeaks.length > 0) failures.push(`I4 FAIL: Outliner raw syntax leaked: ${outlinerBefore.rawLeaks.join(', ')}`);
 
-    // Daily Notes: 0 raw syntax leaks (I4), 0 review queue inflation (I3), 0 textarea hijack (I1)
+    // R2 3-Lens Library Drawer continuity: open drawer in Reading, switch to Daily, verify drawer remains intact
+    await evalJs(page, `document.querySelector('button[aria-label="资料库抽屉"]')?.click()`);
+    await delay(300);
+    const drawerOpenBeforeDaily = await evalJs(page, `Boolean(document.querySelector('.knowledge-drawer'))`);
+
+    // Daily Notes: 0 raw syntax leaks (I4), 0 review queue inflation (I3), 0 textarea hijack (I1), Living Daily Digest (R2)
     await evalJs(page, `(() => {
       const btn = Array.from(document.querySelectorAll('nav button, header button')).find(b => (b.textContent || '').trim() === '日记');
       if (btn) btn.click();
     })()`);
-    await delay(900);
+    await delay(950);
+
+    const drawerContinuity = await evalJs(page, `({
+      drawerOpenAfterDaily: Boolean(document.querySelector('.knowledge-drawer')),
+      drawerToggleInDaily: Boolean(document.querySelector('button[aria-label="资料库抽屉"]')),
+    })`);
+    // Close drawer before clicking Daily content & taking Daily Stream screenshot
+    if (drawerContinuity.drawerOpenAfterDaily) {
+      await evalJs(page, `document.querySelector('button[aria-label="资料库抽屉"]')?.click()`);
+      await delay(250);
+    }
 
     const dailyRowPos = await evalJs(page, `(() => {
       const el = document.querySelector('.daily-stream .ol-rich-display');
@@ -273,18 +312,30 @@ async function main() {
       const reviewCountAfterDaily = m ? Number(m[0]) : 0;
       const topTitle = document.querySelector('.daily-doc-title')?.textContent?.trim() || '';
       const activeSidebarTitle = document.querySelector('.daily-item.is-active .daily-item-title')?.textContent?.trim() || '';
+      const digestEl = document.querySelector('.daily-living-digest');
+      const digestItemsCount = document.querySelectorAll('.daily-digest-item').length;
       return {
         rawLeaks,
         reviewCountAfterDaily,
         textareasAfterClick: document.querySelectorAll('.daily-stream .ol-input').length,
         topTitle,
         activeSidebarTitle,
+        hasLivingDigest: Boolean(digestEl),
+        digestItemsCount,
+        drawerOpenBeforeDaily: ${JSON.stringify(drawerOpenBeforeDaily)},
+        drawerOpenAfterDaily: ${JSON.stringify(drawerContinuity.drawerOpenAfterDaily)},
+        drawerToggleInDaily: ${JSON.stringify(drawerContinuity.drawerToggleInDaily)},
         docOverflowX: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
       };
     })()`);
-    await capturePng(page, outDir, '05-r1-desktop-daily-clean-no-pollution.png');
+    await capturePng(page, outDir, '04-r2-desktop-daily-stream.png');
     report.desktop.daily = dailyAudit;
 
+    if (!dailyAudit.drawerOpenBeforeDaily || !dailyAudit.drawerOpenAfterDaily || !dailyAudit.drawerToggleInDaily) {
+      failures.push(`R2 FAIL: Library drawer continuity broken across Reading->Daily (before=${dailyAudit.drawerOpenBeforeDaily}, after=${dailyAudit.drawerOpenAfterDaily}, toggle=${dailyAudit.drawerToggleInDaily})`);
+    }
+    if (!dailyAudit.hasLivingDigest) failures.push('R2 FAIL: Living Daily Stream digest panel missing');
+    if (dailyAudit.digestItemsCount < 1) failures.push(`R2 FAIL: Living Daily Stream aggregated 0 items (expected >= 1 real today item)`);
     if (dailyAudit.rawLeaks.length > 0) failures.push(`I4 FAIL: Daily leaked raw syntax: ${dailyAudit.rawLeaks.join(', ')}`);
     if (dailyAudit.reviewCountAfterDaily !== reviewCountBefore) {
       failures.push(`I3 FAIL: Daily inflated review badge from ${reviewCountBefore} to ${dailyAudit.reviewCountAfterDaily}`);
@@ -302,12 +353,18 @@ async function main() {
       mobile: true,
     });
     await delay(400);
-    await capturePng(page, outDir, '07-r1-mobile-daily.png');
+    await capturePng(page, outDir, '05-r2-mobile-390-daily.png');
     const mobileDaily = await evalJs(page, `(() => {
       const bodyText = document.body.innerText || '';
+      const rail = document.querySelector('.daily-rail');
+      const railRect = rail ? rail.getBoundingClientRect() : null;
+      const mainEl = document.querySelector('.daily-main');
+      const mainTop = mainEl ? Math.round(mainEl.getBoundingClientRect().top) : 999;
       return {
         rawLeaks: ${JSON.stringify(RAW_SYNTAX_TOKENS)}.filter(t => bodyText.includes(t)),
         docOverflowX: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+        mobileRailCollapsed: !railRect || railRect.height === 0,
+        mainTop,
       };
     })()`);
     await evalJs(page, `(() => {
@@ -315,12 +372,14 @@ async function main() {
       if (btn) btn.click();
     })()`);
     await delay(450);
-    await capturePng(page, outDir, '06-r1-mobile-reading.png');
+    await capturePng(page, outDir, '06-r2-mobile-390-reading.png');
     const mobileReading = await evalJs(page, `({
       docOverflowX: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
     })`);
     report.mobile = { daily: mobileDaily, reading: mobileReading };
     if (mobileDaily.rawLeaks.length > 0) failures.push(`I4 FAIL (mobile): ${mobileDaily.rawLeaks.join(', ')}`);
+    if (!mobileDaily.mobileRailCollapsed) failures.push('R2 FAIL (mobile): Daily rail not collapsed on 390px viewport');
+    if (mobileDaily.mainTop > 160) failures.push(`R2 FAIL (mobile): Daily main content pushed down to y=${mobileDaily.mainTop}px`);
     if (mobileDaily.docOverflowX > 0 || mobileReading.docOverflowX > 0) {
       failures.push(`Mobile horizontal overflow: daily=${mobileDaily.docOverflowX}, reading=${mobileReading.docOverflowX}`);
     }
@@ -357,11 +416,12 @@ async function main() {
   if (jsonOut) {
     console.log(JSON.stringify(report, null, 2));
   } else {
-    console.log(`Lectio R1 Interactive Journey Gate: ${report.pass ? 'PASS' : 'FAIL'}`);
+    console.log(`Lectio R2 Interactive Journey Gate: ${report.pass ? 'PASS' : 'FAIL'}`);
     console.log(`  ORPHAN_BEFORE=${report.orphanBefore} ORPHAN_AFTER=${report.orphanAfter}`);
     console.log(`  CLS=${report.cls.total} (entries=${report.cls.entries.length})`);
     console.log(`  Review badge: before=${report.desktop.reviewCountBefore} -> afterDaily=${report.desktop.daily?.reviewCountAfterDaily}`);
-    console.log(`  Outliner rows: before=${report.desktop.outliner?.outlinerBefore?.rowCount} -> afterLeafClick=${report.desktop.outliner?.outlinerAfterLeaf?.rowCount}`);
+    console.log(`  Outliner rows: before=${report.desktop.outliner?.outlinerBefore?.rowCount} (richMd=${report.desktop.outliner?.outlinerBefore?.richMdCount}, rawMdLeaks=${report.desktop.outliner?.outlinerBefore?.rawMdLeaksCount}) -> afterLeafClick=${report.desktop.outliner?.outlinerAfterLeaf?.rowCount}`);
+    console.log(`  Daily Living Digest: items=${report.desktop.daily?.digestItemsCount}, drawerContinuity=${report.desktop.daily?.drawerOpenBeforeDaily}->${report.desktop.daily?.drawerOpenAfterDaily}, mobileRailCollapsed=${report.mobile.daily?.mobileRailCollapsed}`);
     if (failures.length > 0) {
       for (const f of failures) console.error(`  [FAIL] ${f}`);
     }

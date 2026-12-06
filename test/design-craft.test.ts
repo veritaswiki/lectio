@@ -46,14 +46,10 @@ test('safeLabel and truncate gracefully handle empty and 50+ char titles', () =>
 test('CSS design engineering invariants hold across src/styles', () => {
   const stylesDir = path.resolve(process.cwd(), 'src/styles');
   const topLevelCssFiles = fs.readdirSync(stylesDir).filter((f) => f.endsWith('.css')).sort();
-  assert.deepEqual(topLevelCssFiles, ['app.css', 'reading.css', 'tokens.css', 'view-transitions.css']);
-
-  const modulesDir = path.join(stylesDir, 'modules');
-  assert.ok(fs.existsSync(modulesDir) && fs.statSync(modulesDir).isDirectory(), 'src/styles/modules directory must exist');
-  const moduleCssFiles = fs.readdirSync(modulesDir).filter((f) => f.endsWith('.css')).sort();
-  assert.ok(moduleCssFiles.length > 0, 'src/styles/modules must contain modular .css files');
+  assert.deepEqual(topLevelCssFiles, ['overlays.css', 'reading.css', 'shell.css', 'tokens.css', 'workbench.css']);
 
   const allCssFiles = walkCssFiles(stylesDir);
+  assert.ok(allCssFiles.length <= 5, `src/styles must stay converged to <= 5 CSS files, got ${allCssFiles.length}`);
   const allCss = allCssFiles.map((f) => fs.readFileSync(f, 'utf8')).join('\n');
   const cssNoComments = allCss.replace(/\/\*[\s\S]*?\*\//g, '');
 

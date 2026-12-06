@@ -11,6 +11,7 @@ export interface PinnedCardLayerProps {
   notes: readonly AtomicNote[];
   extracts: readonly Extract[];
   topics: readonly Topic[];
+  suppressMobileBar?: boolean;
   onOpenTopic: (topicId: string) => void;
   onOpenNote: (noteId: string) => void;
   onOpenWhiteboard?: (boardId: string) => void;
@@ -23,6 +24,7 @@ export function PinnedCardLayer({
   notes,
   extracts,
   topics,
+  suppressMobileBar = false,
   onOpenTopic,
   onOpenNote,
   onOpenWhiteboard,
@@ -83,6 +85,7 @@ export function PinnedCardLayer({
   };
 
   if (isMobile) {
+    if (suppressMobileBar) return null;
     return (
       <>
         <div className="pin-mobile-bar" role="region" aria-label="移动端置顶卡片入口">

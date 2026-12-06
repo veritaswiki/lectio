@@ -296,7 +296,7 @@ export function PdfReaderPanel({
           <div className="pdf-side-sec">
             <div className="pdf-side-head mono">
               <Layers size={12} strokeWidth={1.75} />
-              <span>矩形框选 → ImageOcclusion + ((uid))</span>
+              <span>矩形框选 → 图像遮挡制卡与出处锚点</span>
             </div>
             <input
               type="text"

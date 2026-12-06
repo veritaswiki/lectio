@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type RefObject } from 'react';
 import { deriveChildExtractTitle } from '../../../shared/knowledgeTree.ts';
 import { plainText } from '../../../shared/parser.ts';
+import { formatClozeToken } from '../../../shared/syntaxBuilders.ts';
 import type { Extract, Topic } from '../../../shared/types.ts';
 import { api, type TopicPatch } from '../../api/client.ts';
 import { extractSentenceFromBlockRange } from '../../lib/domTextMap.ts';
@@ -218,9 +219,10 @@ export function useReadingOverlays({
   const startClozeFromSelection = useCallback(() => {
     if (!selection) return;
     const raw = blocks[selection.blockIndex] ?? selection.text;
+    const clozeToken = formatClozeToken(selection.text);
     const draft = raw.includes(selection.text)
-      ? raw.replace(selection.text, `{{c1::${selection.text}}}`)
-      : `{{c1::${selection.text}}}`;
+      ? raw.replace(selection.text, clozeToken)
+      : clozeToken;
     setCardComposer({
       mode: 'cloze',
       blockIndex: selection.blockIndex,

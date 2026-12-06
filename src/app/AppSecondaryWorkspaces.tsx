@@ -121,8 +121,11 @@ export function AppSecondaryWorkspaces({
           <Suspense fallback={<CardLibrarySkeleton />}>
             <DailyOutlinerView
               notes={snap.notes}
+              extracts={snap.extracts}
               topics={snap.topics}
               cards={store.cards}
+              onOpenTopic={openTopicById}
+              onOpenNote={openNoteWithMargin}
               onStartScopedReview={(scope) => {
                 store.setReviewScope(scope);
                 store.setMode('memory');

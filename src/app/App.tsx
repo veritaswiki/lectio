@@ -282,10 +282,10 @@ export function App() {
   const drawerPresence = usePresence(showChrome && effectiveDrawerOpen, DURATION_MS.fast);
   const chordPresence = usePresence(chordPending, DURATION_MS.exit);
 
-  // Lazily hydrate full cards list once the user enters Memory workspace or opens the Library drawer
+  // Lazily hydrate full cards list once the user enters Memory/Daily workspace or opens the Library drawer
   useEffect(() => {
     if (
-      (store.mode === 'memory' || effectiveDrawerOpen) &&
+      (store.mode === 'memory' || store.mode === 'daily' || effectiveDrawerOpen) &&
       !store.cardsLoaded &&
       !store.cardsLoading
     ) {
@@ -402,7 +402,7 @@ export function App() {
       extracts={snap.extracts}
       cards={store.cards}
       queue={snap.reading_queue}
-      activeTopicId={store.mode === 'read' ? store.activeTopic?.id ?? null : null}
+      activeTopicId={store.activeTopic?.id ?? null}
       activeCardId={store.mode === 'read' ? store.activeCard?.id ?? null : null}
       activeHookTopicId={store.activeHookTopicId}
       trashCount={store.trashCount}
@@ -632,6 +632,7 @@ export function App() {
         notes={snap.notes}
         extracts={snap.extracts}
         topics={snap.topics}
+        suppressMobileBar={effectiveDrawerOpen}
         onOpenTopic={openTopicById}
         onOpenNote={openNoteWithMargin}
         onOpenWhiteboard={openWhiteboardById}

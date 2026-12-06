@@ -100,7 +100,7 @@ export function CardEditDialog({ card, onClose, onSaved, toast }: CardEditDialog
         <div className="mem-edit-stack">
           <div className="field-stack">
             <label htmlFor={frontId}>
-              {isOcclusion ? '正面 / 图像遮罩图谱' : `正面 / 挖空模板（支持 {{c1::答案}} 与 Markdown）`}
+              {isOcclusion ? '正面 / 图像遮罩图谱' : '正面 / 挖空卡片内容（支持 Markdown 与快捷挖空）'}
             </label>
             {isOcclusion ? (
               <div id={frontId} className="muted-sm" role="note">

@@ -23,14 +23,14 @@ const MODULES_DIR = path.join(STYLES_DIR, 'modules');
 const SRC_DIR = path.join(ROOT, 'src');
 
 const EXPECTED_TOP_LEVEL_STYLE_ENTRIES = [
-  'app.css',
-  'modules',
+  'overlays.css',
   'reading.css',
+  'shell.css',
   'tokens.css',
-  'view-transitions.css',
+  'workbench.css',
 ];
 const MAX_SINGLE_CSS_FILE_LINES = 1_000;
-const MAX_TOTAL_CSS_LINES = 13_800;
+const MAX_TOTAL_CSS_LINES = 5_000;
 
 /** Strip CSS block comments while preserving line count. */
 function stripCssComments(text) {
@@ -120,17 +120,8 @@ if (
   );
 }
 
-if (!fs.existsSync(MODULES_DIR) || !fs.statSync(MODULES_DIR).isDirectory()) {
-  failures.push('Expected directory src/styles/modules/ to exist');
-} else {
-  const moduleEntries = fs.readdirSync(MODULES_DIR, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
-  const nonCssModules = moduleEntries.filter((e) => !e.isFile() || !e.name.endsWith('.css')).map((e) => e.name);
-  if (nonCssModules.length > 0) {
-    failures.push(`src/styles/modules/ must contain only .css files, found non-CSS entries: [${nonCssModules.join(', ')}]`);
-  }
-  if (moduleEntries.length === 0) {
-    failures.push('Expected modular .css files inside src/styles/modules/, found none');
-  }
+if (fs.existsSync(MODULES_DIR)) {
+  failures.push('Legacy src/styles/modules/ directory must stay removed after R2 Delete-Half convergence');
 }
 
 // Recursively discover all .css files under src/styles/

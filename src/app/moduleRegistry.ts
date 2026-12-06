@@ -46,7 +46,7 @@ export const WORKSPACE_MODULES: readonly WorkspaceModuleSpec[] = [
     hashAliases: ['daily', 'journal', 'outliner'],
     summary: '今日日记、无限嵌套缩放大纲、长文与大纲双向无损切换、Key:: Val 属性同步与分支定向复习',
     benchmarks: ['Bullet Zoom', 'Prose↔Outliner', '缩进导引线折叠', 'Shift+Click Pinboard'],
-    migratedCapabilities: ['显式 FSM', ';; 模板触发', '分支复习'],
+    migratedCapabilities: ['显式 FSM', '快捷模板触发', '分支复习'],
     Icon: CalendarDays,
   },
   {

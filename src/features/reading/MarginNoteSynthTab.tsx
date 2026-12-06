@@ -260,7 +260,7 @@ export function MarginNoteSynthTab({
               }
             }
           }}
-          placeholder={'用自己的话重写结论：\n核心概念 :: 精确定义\n关键问题 >> 核心机制\n或用 {{挖空}} 随时生卡…'}
+          placeholder={'用自己的话重写核心结论，支持概念定义、问答拆解与选中关键词一键挖空生卡…'}
         />
       </div>
 

@@ -407,7 +407,7 @@ export function CardReaderEditorPane({
         <section className="card-read-section">
           <label htmlFor={frontInputId} className="card-read-section-label">
             {isCloze
-              ? '挖空源码（直接编辑 {{c1::答案::提示}}）'
+              ? '挖空卡片正文（支持快捷挖空与提示）'
               : card.kind === 'vocab'
                 ? '词条与原句语境（正面）'
                 : '问题 / 提示（正面）'}
@@ -421,7 +421,7 @@ export function CardReaderEditorPane({
             onChange={(event) => onChangeFront(event.target.value)}
             placeholder={
               isCloze
-                ? '输入完整句子，用 {{c1::关键词}} 标记挖空…'
+                ? '输入完整句子并选中关键词生成挖空…'
                 : '输入卡片正面问题或上下文…'
             }
           />

@@ -136,7 +136,7 @@ export function VocabPopoverFooter({
             type="button"
             className={`btn vocab-cloze-btn${clozeDone ? ' is-done' : ''}`}
             disabled={busy || clozeBusy}
-            title="一键基于当前点击语境原句生成 {{c1::词::释义}} 挖空卡"
+            title="一键基于当前点击语境原句生成词义挖空卡"
             onClick={onCreateContextualCloze}
           >
             {clozeDone ? <Check size={12} strokeWidth={2} /> : <Sparkles size={12} strokeWidth={1.8} />}

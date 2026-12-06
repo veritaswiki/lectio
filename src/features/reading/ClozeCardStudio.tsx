@@ -385,7 +385,7 @@ export function ClozeCardStudio({
                 handleSave();
               }
             }}
-            placeholder="选中任意关键词后点击「+ 挖空」或按 ⌥Z，例：遗忘曲线由 {{c1::稳定度 S::参数}} 决定。"
+            placeholder="选中任意关键词后点击「+ 挖空」或按 ⌥Z，快速创建主动回忆卡片。"
             aria-label="编辑挖空卡片内容"
           />
         </>
