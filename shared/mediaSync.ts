@@ -158,3 +158,53 @@ Instead of finishing one dense paper in a single sitting, you slice key insights
 00:00:11,200 --> 00:00:17,000
 Every phrase you highlight in context strengthens your comprehension and feeds the spaced repetition stream.
 你在语境中划出的每一个短语都会强化理解，并直接喂入间隔重复记忆流。`;
+
+export interface InlineTimestampMatch {
+  raw: string;
+  label: string;
+  sec: number;
+  index: number;
+  length: number;
+}
+
+/**
+ * Extract clickable `[MM:SS]` or `[HH:MM:SS]` timestamp tokens from an outliner block.
+ */
+export function parseInlineTimestamps(text: string): InlineTimestampMatch[] {
+  const results: InlineTimestampMatch[] = [];
+  const re = /\[(\d{1,2}:\d{2}(?::\d{2})?)\]/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const label = m[1]!;
+    const sec = parseTimestampSec(label);
+    results.push({
+      raw: m[0]!,
+      label,
+      sec,
+      index: m.index,
+      length: m[0]!.length,
+    });
+  }
+  return results;
+}
+
+/**
+ * Find the outliner block whose `[MM:SS]` timestamp is active at `currentSec`.
+ */
+export function findNearestBlockForTimestamp(
+  blocks: ReadonlyArray<{ id: string; text: string }>,
+  currentSec: number,
+): string | null {
+  let bestId: string | null = null;
+  let bestSec = -1;
+  for (const blk of blocks) {
+    const matches = parseInlineTimestamps(blk.text);
+    for (const m of matches) {
+      if (m.sec <= currentSec && m.sec >= bestSec) {
+        bestSec = m.sec;
+        bestId = blk.id;
+      }
+    }
+  }
+  return bestId;
+}

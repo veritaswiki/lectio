@@ -49,6 +49,9 @@ const CardReaderView = lazy(loadCardReaderView);
 const OutlinerWorkspace = lazy(() =>
   import('../outliner/OutlinerWorkspace.tsx').then((m) => ({ default: m.OutlinerWorkspace })),
 );
+const PdfReaderPanel = lazy(() =>
+  import('./PdfReaderPanel.tsx').then((m) => ({ default: m.PdfReaderPanel })),
+);
 
 export interface ReadingAtelierProps {
   topic: Topic | null;
@@ -162,6 +165,7 @@ export function ReadingAtelier({
   const [editRequest, setEditRequest] = useState<{ blockIndex: number; seq: number } | null>(null);
   const [focusDimMode, setFocusDimMode] = useState(false);
   const [outlinerMode, setOutlinerMode] = useState(false);
+  const [pdfMode, setPdfMode] = useState(false);
   const [isTouchOrCompact, setIsTouchOrCompact] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia(TOUCH_OR_COMPACT_MQ).matches
@@ -435,6 +439,8 @@ export function ReadingAtelier({
                   focusDimMode={focusDimMode}
                   outlinerMode={outlinerMode}
                   onToggleOutlinerMode={() => setOutlinerMode((v) => !v)}
+                  pdfMode={pdfMode}
+                  onTogglePdfMode={() => setPdfMode((v) => !v)}
                   onClearFocusDim={() => setFocusDimMode(false)}
                   marginOpen={marginOpen}
                   showTouchMarginToggle={showRightEdgeMarginToggle && isTouchOrCompact}
@@ -471,6 +477,17 @@ export function ReadingAtelier({
                     .join(' ')}
                   onPointerDown={prefetchInteractiveOverlays}
                 >
+                  {pdfMode && (
+                    <Suspense fallback={<div className="doc-loading">正在懒加载 PDF 精读模块…</div>}>
+                      <PdfReaderPanel
+                        docId={topic.id}
+                        docTitle={topic.title}
+                        onRefreshSnapshot={onRefreshSnapshot}
+                        toast={toast}
+                      />
+                    </Suspense>
+                  )}
+
                   {topic.body_loaded === false && !doc.bodyDraft ? (
                     <div className="doc-loading">正在加载正文…</div>
                   ) : outlinerMode ? (

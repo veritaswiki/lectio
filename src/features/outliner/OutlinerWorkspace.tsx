@@ -430,6 +430,8 @@ export function OutlinerWorkspace({
                 refCount={refCounts[item.node.id] ?? 0}
                 versionLabel={versionLabel}
                 localBlocksById={localBlocksById}
+                allNodes={state.nodes}
+                onStartScopedReview={onStartScopedReview}
                 onFocus={(id) => dispatch({ type: 'FOCUS_NODE', nodeId: id })}
                 onChangeText={(nodeId, text, caretOffset) =>
                   dispatch({ type: 'UPDATE_TEXT', nodeId, text, caretOffset })

@@ -1,4 +1,5 @@
 import type { DistillationDraft } from '../../shared/semantic.ts';
+import type { StructuredQueryAst } from '../../shared/structuredQuery.ts';
 import type {
   Card,
   CardKind,
@@ -10,6 +11,7 @@ import type {
   MemoryAnalyticsPayload,
   OcclusionMask,
   OcclusionMode,
+  OutlinerNode,
   ReviewRating,
   ReviewSubmissionResult,
   SavedSubset,
@@ -175,6 +177,21 @@ export const memoryApi = {
       '/api/subset/query',
       input,
     ),
+
+  queryStructuredSubset: (input: { query: string; limit?: number }) =>
+    postJson<{
+      target: 'query';
+      query: string;
+      ast: StructuredQueryAst;
+      blocks: Array<{
+        block: OutlinerNode;
+        linked_card_ids: string[];
+        has_due_card: boolean;
+        min_recall: number | null;
+      }>;
+      cards: Card[];
+      count: number;
+    }>('/api/subset/query', input),
 
   listSavedSubsets: () => request<SavedSubset[]>('/api/subsets'),
 

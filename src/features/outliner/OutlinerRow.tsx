@@ -10,10 +10,12 @@ import {
 } from 'react';
 import { formatTextNamespaces, parseBlockRefs } from '../../../shared/blockRefs.ts';
 import type { OutlinerTreeItem } from '../../../shared/outliner.ts';
-import { parseRoamAttributeLine } from '../../../shared/parser.ts';
+import { parseBlockWidgets, parseRoamAttributeLine } from '../../../shared/parser.ts';
 import type { NamespaceDisplayMode, OutlinerNode } from '../../../shared/types.ts';
 import type { ToastFn } from '../../ui/Toast.tsx';
+import type { ReviewScope } from '../../app/workspaceTypes.ts';
 import { OutlinerBlockEmbed, OutlinerRefChip } from './OutlinerBlockEmbed.tsx';
+import { OutlinerBlockWidgets } from './OutlinerBlockWidgets.tsx';
 
 export interface OutlinerRowProps {
   item: OutlinerTreeItem;
@@ -24,6 +26,8 @@ export interface OutlinerRowProps {
   refCount: number;
   versionLabel: string | null;
   localBlocksById: ReadonlyMap<string, OutlinerNode>;
+  allNodes?: readonly OutlinerNode[];
+  onStartScopedReview?: (scope: ReviewScope) => void;
   onFocus: (nodeId: string) => void;
   onChangeText: (nodeId: string, text: string, caretOffset?: number) => void;
   onKeyCommand: (
@@ -48,6 +52,8 @@ export function OutlinerRow({
   refCount,
   versionLabel,
   localBlocksById,
+  allNodes,
+  onStartScopedReview,
   onFocus,
   onChangeText,
   onKeyCommand,
@@ -81,6 +87,7 @@ export function OutlinerRow({
   }, [node.text, focused]);
 
   const attr = parseRoamAttributeLine(node.text);
+  const widgets = useMemo(() => parseBlockWidgets(node.text), [node.text]);
   const refTokens = useMemo(() => parseBlockRefs(node.text), [node.text]);
   const embedTokens = useMemo(
     () => refTokens.filter((t) => t.refType === 'embed'),
@@ -244,6 +251,18 @@ export function OutlinerRow({
                 />
               ))}
             </div>
+          )}
+
+          {widgets.length > 0 && (
+            <OutlinerBlockWidgets
+              node={node}
+              widgets={widgets}
+              allNodes={allNodes ?? Array.from(localBlocksById.values())}
+              onChangeText={(id, nextText) => onChangeText(id, nextText)}
+              onFocusBlock={onFocus}
+              onStartScopedReview={onStartScopedReview}
+              toast={toast}
+            />
           )}
         </div>
 

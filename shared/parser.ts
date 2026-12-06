@@ -21,6 +21,8 @@ export const ROAM_COMPONENT_PREFIXES = [
   'word-count',
   'attr-table',
   'mermaid',
+  'video',
+  'audio',
 ] as const;
 
 const ROAM_PREFIX_ALTERNATION = ROAM_COMPONENT_PREFIXES.join('|');
@@ -586,3 +588,16 @@ export function detectEditTemplateTrigger(
     triggerIndex: match.index + offset,
   };
 }
+
+export { evaluateSafeCalc, type CalcResult } from './calcEval.ts';
+export {
+  buildKanbanColumns,
+  buildTableMatrix,
+  countSubtreeWords,
+  parseBlockWidgets,
+  toggleTodoToken,
+  updateSliderTokenValue,
+  type BlockWidgetDescriptor,
+  type KanbanWidgetColumn,
+  type TableWidgetMatrix,
+} from './blockWidgets.ts';
