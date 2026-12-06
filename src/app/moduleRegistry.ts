@@ -2,6 +2,7 @@ import {
   BookOpen,
   BrainCircuit,
   Languages,
+  LayoutGrid,
   Settings,
 } from 'lucide-react';
 import type { WorkspaceMode } from './workspaceTypes.ts';
@@ -33,6 +34,19 @@ export const WORKSPACE_MODULES: readonly WorkspaceModuleSpec[] = [
     benchmarks: ['渐进阅读内核', '多模式精读训练', '离线全文检索', '语境分级标词'],
     migratedCapabilities: ['仿生阅读 & 文本模糊', '语境完形 & RSVP 速读', '概念组 & 默认收纳点', '神经联想扩散复习'],
     Icon: BookOpen,
+  },
+  {
+    id: 'whiteboard',
+    label: '空间白板',
+    navLabel: '白板',
+    englishHint: 'Whiteboard',
+    chordKey: 'w',
+    chordLabel: 'G W',
+    hashAliases: ['whiteboard', 'board', 'canvas'],
+    summary: '无限空间白板、一卡多板引用、自动扩展分组、贝塞尔连线与按白板/分组 FSRS/RWKV 定向复习',
+    benchmarks: ['无限画布', '7色粉彩卡片', '嵌套子白板', '白板定向复习'],
+    migratedCapabilities: ['视口剔除', '显式 FSM', '批量原子保存'],
+    Icon: LayoutGrid,
   },
   {
     id: 'memory',

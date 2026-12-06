@@ -11,6 +11,7 @@ export interface FloatingLearningDockProps {
 
 const FLOW_STAGES: readonly { id: WorkspaceMode; label: string }[] = [
   { id: 'read', label: '精读' },
+  { id: 'whiteboard', label: '白板' },
   { id: 'memory', label: '复习' },
   { id: 'lexicon', label: '词库' },
 ];

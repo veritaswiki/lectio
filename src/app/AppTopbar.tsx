@@ -17,6 +17,7 @@ import type { OpenDocTab, WorkspaceMode } from './useStore.ts';
 
 const MODE_LABELS: Record<WorkspaceMode, string> = {
   read: MODULE_BY_ID.read.label,
+  whiteboard: MODULE_BY_ID.whiteboard.label,
   memory: MODULE_BY_ID.memory.label,
   lexicon: MODULE_BY_ID.lexicon.label,
   system: MODULE_BY_ID.system.label,
@@ -24,6 +25,7 @@ const MODE_LABELS: Record<WorkspaceMode, string> = {
 
 const PRIMARY_STAGES: readonly { id: WorkspaceMode; label: string }[] = [
   { id: 'read', label: '精读' },
+  { id: 'whiteboard', label: '白板' },
   { id: 'memory', label: '复习' },
   { id: 'lexicon', label: '词库' },
 ];

@@ -10,3 +10,4 @@ export * from './types/media.ts';
 export * from './types/workspace.ts';
 export * from './types/auth.ts';
 export * from './vaultTypes.ts';
+export * from './types/whiteboard.ts';

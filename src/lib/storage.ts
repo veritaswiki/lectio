@@ -28,6 +28,8 @@ export const STORAGE_KEYS = {
   dailyPlanPrefix: 'symbiote:sm18-plan:',
   pinboardState: 'symbiote.v2.pinboard.v1',
   ffPinboard: 'lectio:ff:pinboard',
+  ffWhiteboard: 'lectio:ff:whiteboard',
+  activeWhiteboardId: 'symbiote.v2.activeWhiteboardId',
 } as const;
 
 export type StorageKey = (typeof STORAGE_KEYS)[keyof typeof STORAGE_KEYS];

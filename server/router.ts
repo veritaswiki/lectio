@@ -63,6 +63,7 @@ import { ROUTE_PATHS } from './http/routePaths.ts';
 import { handleSafetyAndFontRoutes } from './http/safetyAndFontRoutes.ts';
 import { handleV2Routes } from './http/v2Routes.ts';
 import { handleVaultAndExportRoutes } from './http/vaultRoutes.ts';
+import { handleWhiteboardRoutes } from './http/whiteboardRoutes.ts';
 import type { SymbioteStore } from './store.ts';
 
 function parseStreamParams(url: URL) {
@@ -447,6 +448,7 @@ async function dispatchStoreRoutes(
   return (
     (await handleSystemAndAssetRoutes(store, req, res, method, pathname, url, cacheScope)) ||
     (await handleSafetyAndFontRoutes(store, req, res, method, pathname, url)) ||
+    (await handleWhiteboardRoutes(store, req, res, method, pathname, url)) ||
     (await handleV2Routes(store, req, res, method, pathname, url)) ||
     (await handleAdvancedRoutes(store, req, res, method, pathname, url)) ||
     (await handleVocabAndNoteRoutes(store, req, res, method, pathname, url)) ||

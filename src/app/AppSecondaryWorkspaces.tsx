@@ -10,6 +10,8 @@ import type { useStore } from './useStore.ts';
 import type { PaletteTab } from './CommandPalette.tsx';
 import type { WorkspaceMode } from './workspaceTypes.ts';
 
+const loadWhiteboardView = () =>
+  import('../features/whiteboard/WhiteboardView.tsx').then((m) => ({ default: m.WhiteboardView }));
 const loadMemoryView = () =>
   import('../features/memory/MemoryView.tsx').then((m) => ({ default: m.MemoryView }));
 const loadLexiconStudio = () =>
@@ -17,11 +19,13 @@ const loadLexiconStudio = () =>
 const loadSystemView = () =>
   import('../features/system/SystemView.tsx').then((m) => ({ default: m.SystemView }));
 
+const WhiteboardView = lazy(loadWhiteboardView);
 const MemoryView = lazy(loadMemoryView);
 const LexiconStudio = lazy(loadLexiconStudio);
 const SystemView = lazy(loadSystemView);
 
 const WORKSPACE_PREFETCHERS: Partial<Record<WorkspaceMode, () => Promise<unknown>>> = {
+  whiteboard: loadWhiteboardView,
   memory: loadMemoryView,
   lexicon: loadLexiconStudio,
   system: loadSystemView,
@@ -60,6 +64,7 @@ export interface AppSecondaryWorkspacesProps {
   readingPrefs: ReadingPrefs;
   updateReadingPrefs: (patch: Partial<ReadingPrefs>) => void;
   resetReadingPrefs: () => void;
+  activeWhiteboardId?: string | null;
   openTopicById: (id: string) => void;
   openNoteWithMargin: (id: string) => void;
   openSystemSection: (section: 'appearance' | 'engine') => void;
@@ -80,6 +85,7 @@ export function AppSecondaryWorkspaces({
   readingPrefs,
   updateReadingPrefs,
   resetReadingPrefs,
+  activeWhiteboardId,
   openTopicById,
   openNoteWithMargin,
   openSystemSection,
@@ -90,6 +96,29 @@ export function AppSecondaryWorkspaces({
 }: AppSecondaryWorkspacesProps) {
   return (
     <>
+      {store.mode === 'whiteboard' && (
+        <ErrorBoundary label="空间白板">
+          <Suspense fallback={<div className="wb-loading">正在加载空间白板…</div>}>
+            <WhiteboardView
+              initialBoardId={activeWhiteboardId}
+              topics={snap.topics}
+              notes={snap.notes}
+              extracts={snap.extracts}
+              cards={store.cards}
+              targetRetention={store.retention}
+              onOpenTopic={openTopicById}
+              onStartScopedReview={(scope) => {
+                store.setReviewScope(scope);
+                store.setMode('memory');
+                toast(`已锁定白板复习范围：${scope.title}`);
+              }}
+              onRefreshSnapshot={store.refreshSnapshot}
+              toast={toast}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+
       {store.mode === 'memory' && (
         <ErrorBoundary label="复习记忆">
           <Suspense

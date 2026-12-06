@@ -13,6 +13,7 @@ export interface PinnedCardLayerProps {
   topics: readonly Topic[];
   onOpenTopic: (topicId: string) => void;
   onOpenNote: (noteId: string) => void;
+  onOpenWhiteboard?: (boardId: string) => void;
   onRefreshSnapshot: () => Promise<unknown>;
   toast: ToastFn;
 }
@@ -24,6 +25,7 @@ export function PinnedCardLayer({
   topics,
   onOpenTopic,
   onOpenNote,
+  onOpenWhiteboard,
   onRefreshSnapshot,
   toast,
 }: PinnedCardLayerProps) {
@@ -72,6 +74,7 @@ export function PinnedCardLayer({
         onCloseInfo={pinboard.closeInfo}
         onOpenTopic={onOpenTopic}
         onOpenNote={onOpenNote}
+        onOpenWhiteboard={onOpenWhiteboard}
         onPinDailyNote={() => void pinboard.pinDailyNote()}
         onRefreshSnapshot={onRefreshSnapshot}
         toast={toast}
