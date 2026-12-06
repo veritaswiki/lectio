@@ -213,16 +213,56 @@ export async function handleAdvancedRoutes(
     return true;
   }
 
+  const outlinerBlockRefsMatch = /^\/api\/outliner\/block\/([^/]+)\/refs$/.exec(pathname);
+  if (method === 'GET' && outlinerBlockRefsMatch) {
+    const blockId = decodePathParam(outlinerBlockRefsMatch[1]!);
+    sendJson(res, 200, { ok: true, data: store.getBlockRefs(blockId) });
+    return true;
+  }
+
+  if (method === 'POST' && pathname === '/api/outliner/references/link') {
+    const body = assertJsonObject(await readJsonBody(req));
+    const data = await store.linkUnlinkedMention({
+      targetTitle: requireString(body, 'targetTitle', 'targetTitle'),
+      docId: requireString(body, 'docId', 'docId'),
+      blockId: optionalString(body, 'blockId') ?? null,
+    });
+    sendJson(res, 200, { ok: true, data });
+    return true;
+  }
+
+  const outlinerRefCountsMatch = /^\/api\/outliner\/([^/]+)\/ref-counts$/.exec(pathname);
+  if (method === 'GET' && outlinerRefCountsMatch) {
+    const docId = decodePathParam(outlinerRefCountsMatch[1]!);
+    sendJson(res, 200, { ok: true, data: store.getBlockRefCountsForDoc(docId) });
+    return true;
+  }
+
+  const outlinerDocRefsMatch = /^\/api\/outliner\/([^/]+)\/references$/.exec(pathname);
+  if (method === 'GET' && outlinerDocRefsMatch) {
+    const docId = decodePathParam(outlinerDocRefsMatch[1]!);
+    sendJson(res, 200, { ok: true, data: store.getDocReferences(docId) });
+    return true;
+  }
+
   const outlinerBlockMatch = /^\/api\/outliner\/block\/([^/]+)$/.exec(pathname);
-  if (method === 'GET' && outlinerBlockMatch) {
+  if (outlinerBlockMatch) {
     const blockId = decodePathParam(outlinerBlockMatch[1]!);
-    const block = store.getOutlinerBlock(blockId);
-    if (!block) {
-      sendJson(res, 404, { ok: false, error: 'block not found' });
+    if (method === 'GET') {
+      const block = store.getOutlinerBlock(blockId);
+      if (!block) {
+        sendJson(res, 404, { ok: false, error: 'block not found' });
+        return true;
+      }
+      sendJson(res, 200, { ok: true, data: block });
       return true;
     }
-    sendJson(res, 200, { ok: true, data: block });
-    return true;
+    if (method === 'PATCH') {
+      const body = assertJsonObject(await readJsonBody(req));
+      const updated = await store.updateOutlinerBlockText(blockId, requireString(body, 'text', 'text'));
+      sendJson(res, 200, { ok: true, data: updated });
+      return true;
+    }
   }
 
   const outlinerDocMatch = /^\/api\/outliner\/([^/]+)$/.exec(pathname);

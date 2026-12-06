@@ -81,6 +81,65 @@ export interface OutlinerNode {
   updated_at: number;
 }
 
+export type BlockRefType = 'ref' | 'embed';
+export type NamespaceDisplayMode = 'full' | 'leaf' | 'compact';
+
+export interface BlockRefEntry {
+  source_block_id: string;
+  source_doc_id: string;
+  source_doc_title: string;
+  source_doc_kind: 'note' | 'topic';
+  source_text: string;
+  target_block_id: string;
+  ref_type: BlockRefType;
+  created_at: number;
+}
+
+export interface BlockRefsSummary {
+  block_id: string;
+  ref_count: number;
+  embed_count: number;
+  total_count: number;
+  incoming: BlockRefEntry[];
+  outgoing: Array<{
+    target_block_id: string;
+    ref_type: BlockRefType;
+    target_text: string | null;
+    target_doc_id: string | null;
+  }>;
+}
+
+export interface DocLinkedRefItem {
+  block_id: string;
+  doc_id: string;
+  doc_title: string;
+  doc_kind: 'note' | 'topic';
+  text: string;
+  tags: string[];
+  updated_at: number;
+  ref_kind: 'wiki' | 'block_ref' | 'embed';
+}
+
+export interface DocUnlinkedMentionItem {
+  block_id: string | null;
+  doc_id: string;
+  doc_title: string;
+  doc_kind: 'note' | 'topic';
+  text: string;
+  snippet: string;
+  tags: string[];
+  fsrs_retention_pct: number | null;
+  card_count: number;
+  updated_at: number;
+}
+
+export interface DocReferencesResult {
+  doc_id: string;
+  doc_title: string;
+  linked: DocLinkedRefItem[];
+  unlinked: DocUnlinkedMentionItem[];
+}
+
 export interface TagSchemaColumn {
   key: string;
   label: string;

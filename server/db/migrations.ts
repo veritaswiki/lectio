@@ -12,6 +12,7 @@ import {
   migrateToV20,
   migrateToV21,
   migrateToV22,
+  migrateToV23,
 } from './migrationsLate.ts';
 import { uid, type ExtractBlockIndexRow, type TableColumnRow, type TopicBodyRow, type UserVersionRow } from './rows.ts';
 
@@ -26,9 +27,11 @@ export {
   migrateToV19,
   migrateToV20,
   migrateToV21,
+  migrateToV22,
+  migrateToV23,
 };
 
-export const SCHEMA_VERSION = 22;
+export const SCHEMA_VERSION = 23;
 
 export interface SchemaMigration {
   version: number;
@@ -479,6 +482,13 @@ export const MIGRATIONS: readonly SchemaMigration[] = [
     name: 'Wave H2 无限空间白板 4 张正交表（whiteboards / items / sections / edges）',
     up: (db) => {
       migrateToV22(db);
+    },
+  },
+  {
+    version: 23,
+    name: 'Wave H3.5/R2 块引用与活嵌入倒排索引表（block_refs）',
+    up: (db) => {
+      migrateToV23(db);
     },
   },
 ];

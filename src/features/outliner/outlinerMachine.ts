@@ -9,6 +9,7 @@ import {
   parseMarkdownToOutliner,
   serializeOutlinerToMarkdown,
 } from '../../../shared/outliner.ts';
+import { detectBlockRefTrigger, nextNamespaceDisplayMode } from '../../../shared/blockRefs.ts';
 import { detectEditTemplateTrigger } from '../../../shared/parser.ts';
 import type { OutlinerNode } from '../../../shared/types.ts';
 import {
@@ -40,8 +41,11 @@ export function createInitialOutlinerState(
     zoomRootId: null,
     focusedNodeId: nodes[0]?.id ?? null,
     focusMode: false,
+    namespaceMode: 'full',
     saveState: 'idle',
     templatePicker: null,
+    blockRefPicker: null,
+    blockVersions: {},
     undoStack: [],
   };
 }
@@ -63,6 +67,7 @@ export function outlinerReducer(state: OutlinerState, action: OutlinerAction): O
         focusedNodeId: nodes[0]?.id ?? null,
         saveState: 'idle',
         templatePicker: null,
+        blockRefPicker: null,
         undoStack: state.docId === action.docId ? state.undoStack : [],
       };
     }
@@ -102,6 +107,7 @@ export function outlinerReducer(state: OutlinerState, action: OutlinerAction): O
       const beforeCaret =
         action.caretOffset != null ? action.text.slice(0, action.caretOffset) : action.text;
       const trigger = detectEditTemplateTrigger(beforeCaret);
+      const refTrigger = trigger ? null : detectBlockRefTrigger(beforeCaret);
       return {
         ...state,
         nodes: nextNodes,
@@ -109,6 +115,9 @@ export function outlinerReducer(state: OutlinerState, action: OutlinerAction): O
         saveState: 'dirty',
         templatePicker: trigger
           ? { nodeId: action.nodeId, query: trigger.query, triggerIndex: trigger.triggerIndex }
+          : null,
+        blockRefPicker: refTrigger
+          ? { nodeId: action.nodeId, query: refTrigger.query, triggerIndex: refTrigger.triggerIndex }
           : null,
       };
     }
@@ -136,6 +145,73 @@ export function outlinerReducer(state: OutlinerState, action: OutlinerAction): O
 
     case 'CLOSE_TEMPLATE_PICKER':
       return state.templatePicker ? { ...state, templatePicker: null } : state;
+
+    case 'INSERT_BLOCK_REF': {
+      const target = state.nodes.find((n) => n.id === action.nodeId);
+      if (!target) return { ...state, blockRefPicker: null };
+      const start =
+        state.blockRefPicker?.nodeId === action.nodeId
+          ? state.blockRefPicker.triggerIndex
+          : target.text.lastIndexOf('((');
+      const prefix = start >= 0 ? target.text.slice(0, start) : target.text;
+      const token = action.asEmbed
+        ? `{{[[embed]]: ((${action.targetBlockId}))}}`
+        : `((${action.targetBlockId}))`;
+      const nextText = `${prefix}${token}`;
+      const nextNodes = state.nodes.map((n) =>
+        n.id === action.nodeId ? { ...n, text: nextText, updated_at: Date.now() } : n,
+      );
+      return {
+        ...state,
+        nodes: nextNodes,
+        proseDraft: serializeOutlinerToMarkdown(nextNodes),
+        blockRefPicker: null,
+        saveState: 'dirty',
+        undoStack: pushUndo(state.undoStack, state.nodes),
+      };
+    }
+
+    case 'CLOSE_BLOCK_REF_PICKER':
+      return state.blockRefPicker ? { ...state, blockRefPicker: null } : state;
+
+    case 'CYCLE_NAMESPACE_MODE':
+      return { ...state, namespaceMode: nextNamespaceDisplayMode(state.namespaceMode) };
+
+    case 'CYCLE_BLOCK_VERSION': {
+      const target = state.nodes.find((n) => n.id === action.nodeId);
+      if (!target) return state;
+      const track = state.blockVersions[action.nodeId];
+      if (!track || track.versions.length === 0) {
+        const nextTrack = { versions: [target.text, ''], index: 1 };
+        const nextNodes = state.nodes.map((n) =>
+          n.id === action.nodeId ? { ...n, text: '', updated_at: Date.now() } : n,
+        );
+        return {
+          ...state,
+          nodes: nextNodes,
+          proseDraft: serializeOutlinerToMarkdown(nextNodes),
+          blockVersions: { ...state.blockVersions, [action.nodeId]: nextTrack },
+          saveState: 'dirty',
+        };
+      }
+      const updatedVersions = [...track.versions];
+      updatedVersions[track.index] = target.text;
+      const nextIndex = (track.index + 1) % updatedVersions.length;
+      const nextText = updatedVersions[nextIndex] ?? '';
+      const nextNodes = state.nodes.map((n) =>
+        n.id === action.nodeId ? { ...n, text: nextText, updated_at: Date.now() } : n,
+      );
+      return {
+        ...state,
+        nodes: nextNodes,
+        proseDraft: serializeOutlinerToMarkdown(nextNodes),
+        blockVersions: {
+          ...state.blockVersions,
+          [action.nodeId]: { versions: updatedVersions, index: nextIndex },
+        },
+        saveState: 'dirty',
+      };
+    }
 
     case 'INSERT_AFTER': {
       const { nodes: nextNodes, createdId } = insertNodeAfter(

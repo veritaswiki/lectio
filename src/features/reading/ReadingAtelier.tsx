@@ -23,6 +23,7 @@ import { DURATION_MS, usePresence } from '../../ui/motion.ts';
 import { prefetchKatexIfMath } from '../../ui/RichRenderers.tsx';
 import type { ToastFn } from '../../ui/Toast.tsx';
 import { BlockCanvas } from '../editor/BlockCanvas.tsx';
+import { DocReferencesSection } from '../outliner/DocReferencesSection.tsx';
 import { ReadingHeaderBar } from './ReadingHeaderBar.tsx';
 import { ReadingEmptyState, ReadingProgressTrack } from './ReadingStageChrome.tsx';
 import type { MarginTab } from './ReadingMargin.tsx';
@@ -518,6 +519,13 @@ export function ReadingAtelier({
                       onUploadError={(msg) => toast(msg, true)}
                     />
                   )}
+
+                  <DocReferencesSection
+                    docId={topic.id}
+                    docTitle={topic.title}
+                    onRefreshSnapshot={onRefreshSnapshot}
+                    toast={toast}
+                  />
 
                   <footer className="doc-tail">
                     <span className="mono">全文 {doc.blocks.length} 段 · {doc.metrics.chars} 字</span>

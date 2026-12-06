@@ -1,13 +1,29 @@
 import { ChevronDown, ChevronRight, Pin } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
+import { formatTextNamespaces, parseBlockRefs } from '../../../shared/blockRefs.ts';
 import type { OutlinerTreeItem } from '../../../shared/outliner.ts';
 import { parseRoamAttributeLine } from '../../../shared/parser.ts';
+import type { NamespaceDisplayMode, OutlinerNode } from '../../../shared/types.ts';
+import type { ToastFn } from '../../ui/Toast.tsx';
+import { OutlinerBlockEmbed, OutlinerRefChip } from './OutlinerBlockEmbed.tsx';
 
 export interface OutlinerRowProps {
   item: OutlinerTreeItem;
   ancestorIds: readonly string[];
   focused: boolean;
   focusMode: boolean;
+  namespaceMode: NamespaceDisplayMode;
+  refCount: number;
+  versionLabel: string | null;
+  localBlocksById: ReadonlyMap<string, OutlinerNode>;
   onFocus: (nodeId: string) => void;
   onChangeText: (nodeId: string, text: string, caretOffset?: number) => void;
   onKeyCommand: (
@@ -18,6 +34,9 @@ export interface OutlinerRowProps {
   onToggleCollapse: (nodeId: string) => void;
   onZoom: (nodeId: string) => void;
   onShiftPin: (nodeId: string, text: string) => void;
+  onOpenBlockRefs: (nodeId: string) => void;
+  onLocalBlockUpdated?: (blockId: string, text: string) => void;
+  toast?: ToastFn;
 }
 
 export function OutlinerRow({
@@ -25,12 +44,19 @@ export function OutlinerRow({
   ancestorIds,
   focused,
   focusMode,
+  namespaceMode,
+  refCount,
+  versionLabel,
+  localBlocksById,
   onFocus,
   onChangeText,
   onKeyCommand,
   onToggleCollapse,
   onZoom,
   onShiftPin,
+  onOpenBlockRefs,
+  onLocalBlockUpdated,
+  toast,
 }: OutlinerRowProps) {
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const { node, depth, hasChildren, childrenCount } = item;
@@ -52,9 +78,49 @@ export function OutlinerRow({
     const ro = new ResizeObserver(fit);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [node.text]);
+  }, [node.text, focused]);
 
   const attr = parseRoamAttributeLine(node.text);
+  const refTokens = useMemo(() => parseBlockRefs(node.text), [node.text]);
+  const embedTokens = useMemo(
+    () => refTokens.filter((t) => t.refType === 'embed'),
+    [refTokens],
+  );
+  const hasRichDisplay =
+    refTokens.length > 0 || (namespaceMode !== 'full' && node.text.includes('/'));
+
+  const renderedPreview = useMemo<ReactNode[] | null>(() => {
+    if (focused || !hasRichDisplay) return null;
+    const parts: ReactNode[] = [];
+    let cursor = 0;
+    refTokens.forEach((tok, idx) => {
+      if (tok.index > cursor) {
+        const plain = formatTextNamespaces(node.text.slice(cursor, tok.index), namespaceMode);
+        parts.push(<span key={`t-${idx}`}>{plain}</span>);
+      }
+      if (tok.refType === 'ref') {
+        parts.push(
+          <OutlinerRefChip
+            key={`ref-${tok.targetId}-${idx}`}
+            targetId={tok.targetId}
+            localBlocksById={localBlocksById}
+            onJumpToLocalBlock={onZoom}
+            toast={toast}
+          />,
+        );
+      }
+      cursor = tok.index + tok.length;
+    });
+    if (cursor < node.text.length) {
+      parts.push(
+        <span key="t-tail">
+          {formatTextNamespaces(node.text.slice(cursor), namespaceMode)}
+        </span>,
+      );
+    }
+    return parts;
+  }, [focused, hasRichDisplay, localBlocksById, namespaceMode, node.text, onZoom, refTokens, toast]);
+
   const handleBulletClick = (e: MouseEvent<HTMLButtonElement>) => {
     if (e.shiftKey) {
       e.preventDefault();
@@ -77,7 +143,6 @@ export function OutlinerRow({
         .join(' ')}
       data-node-id={node.id}
     >
-      {/* 1px clickable vertical indent guide lines — clicking collapses that ancestor branch */}
       {depth > 0 && (
         <div className="ol-guides" aria-hidden="true">
           {ancestorIds.map((ancId, idx) => (
@@ -133,19 +198,54 @@ export function OutlinerRow({
       </div>
 
       <div className="ol-content">
-        <textarea
-          ref={inputRef}
-          rows={1}
-          className="ol-input"
-          value={node.text}
-          placeholder="输入想法、Key:: Val 属性，或键入 ;; 插入模板…"
-          aria-label="大纲节点内容"
-          onFocus={() => onFocus(node.id)}
-          onChange={(e) =>
-            onChangeText(node.id, e.target.value, e.target.selectionStart ?? undefined)
-          }
-          onKeyDown={(e) => onKeyCommand(e, node.id, node.text)}
-        />
+        <div className="ol-main-col">
+          {renderedPreview !== null ? (
+            <div
+              className="ol-rich-display"
+              role="button"
+              tabIndex={0}
+              onClick={() => onFocus(node.id)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onFocus(node.id);
+                }
+              }}
+            >
+              {renderedPreview}
+            </div>
+          ) : (
+            <textarea
+              ref={inputRef}
+              rows={1}
+              className="ol-input"
+              value={node.text}
+              placeholder="输入想法、(( 块引用、Key:: Val 属性，或 ;; 插入模板…"
+              aria-label="大纲节点内容"
+              onFocus={() => onFocus(node.id)}
+              onChange={(e) =>
+                onChangeText(node.id, e.target.value, e.target.selectionStart ?? undefined)
+              }
+              onKeyDown={(e) => onKeyCommand(e, node.id, node.text)}
+            />
+          )}
+
+          {embedTokens.length > 0 && (
+            <div className="ol-embed-list">
+              {embedTokens.map((tok, idx) => (
+                <OutlinerBlockEmbed
+                  key={`${node.id}-emb-${tok.targetId}-${idx}`}
+                  sourceBlockId={node.id}
+                  targetId={tok.targetId}
+                  embedChain={[node.id]}
+                  localBlocksById={localBlocksById}
+                  onLocalBlockUpdated={onLocalBlockUpdated}
+                  toast={toast}
+                />
+              ))}
+            </div>
+          )}
+        </div>
 
         {attr !== null && (
           <span
@@ -161,6 +261,12 @@ export function OutlinerRow({
           </span>
         )}
 
+        {versionLabel !== null && (
+          <span className="ol-version-pill mono tabular-nums" title="Ctrl+, 切换块级多版本">
+            {versionLabel}
+          </span>
+        )}
+
         {node.collapsed && childrenCount > 0 && (
           <button
             type="button"
@@ -169,6 +275,21 @@ export function OutlinerRow({
             onClick={() => onToggleCollapse(node.id)}
           >
             +{childrenCount}
+          </button>
+        )}
+
+        {refCount > 0 && (
+          <button
+            type="button"
+            className="ol-ref-count-badge mono tabular-nums"
+            title={`被引用 ${refCount} 次 · 点击在 Pinboard 打开全部引用处`}
+            aria-label={`打开此块的 ${refCount} 处引用`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenBlockRefs(node.id);
+            }}
+          >
+            {refCount}
           </button>
         )}
 

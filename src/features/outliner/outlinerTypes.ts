@@ -6,7 +6,7 @@
  * Default Kill Date: 2026-12-27
  */
 
-import type { OutlinerNode } from '../../../shared/types.ts';
+import type { AtomicNote, NamespaceDisplayMode, OutlinerNode } from '../../../shared/types.ts';
 import { readStorageString, STORAGE_KEYS } from '../../lib/storage.ts';
 
 export const OUTLINER_KILL_DATE = '2026-12-27';
@@ -77,6 +77,17 @@ export interface OutlinerTemplatePickerState {
   triggerIndex: number;
 }
 
+export interface OutlinerBlockRefPickerState {
+  nodeId: string;
+  query: string;
+  triggerIndex: number;
+}
+
+export interface BlockVersionTrack {
+  versions: string[];
+  index: number;
+}
+
 export interface OutlinerState {
   docId: string;
   viewMode: OutlinerViewMode;
@@ -85,8 +96,11 @@ export interface OutlinerState {
   zoomRootId: string | null;
   focusedNodeId: string | null;
   focusMode: boolean;
+  namespaceMode: NamespaceDisplayMode;
   saveState: OutlinerSaveState;
   templatePicker: OutlinerTemplatePickerState | null;
+  blockRefPicker: OutlinerBlockRefPickerState | null;
+  blockVersions: Record<string, BlockVersionTrack>;
   undoStack: OutlinerNode[][];
 }
 
@@ -97,6 +111,10 @@ export type OutlinerAction =
   | { type: 'UPDATE_TEXT'; nodeId: string; text: string; caretOffset?: number }
   | { type: 'APPLY_TEMPLATE'; nodeId: string; template: OutlinerTemplateItem }
   | { type: 'CLOSE_TEMPLATE_PICKER' }
+  | { type: 'INSERT_BLOCK_REF'; nodeId: string; targetBlockId: string; asEmbed?: boolean }
+  | { type: 'CLOSE_BLOCK_REF_PICKER' }
+  | { type: 'CYCLE_NAMESPACE_MODE' }
+  | { type: 'CYCLE_BLOCK_VERSION'; nodeId: string }
   | { type: 'INSERT_AFTER'; nodeId: string; newId?: string }
   | { type: 'DELETE_EMPTY_NODE'; nodeId: string }
   | { type: 'INDENT_NODE'; nodeId: string }
@@ -117,10 +135,39 @@ export function isOutlinerFeatureEnabled(): boolean {
   return norm !== '0' && norm !== 'false' && norm !== 'off';
 }
 
-export function filterOutlinerTemplates(query: string): OutlinerTemplateItem[] {
+/**
+ * Extract user-defined `roam/templates` slots from notes titled or tagged `roam/templates`.
+ */
+export function extractRoamTemplatesFromNotes(notes: readonly AtomicNote[]): OutlinerTemplateItem[] {
+  const out: OutlinerTemplateItem[] = [];
+  for (const n of notes) {
+    const titleLower = n.title.trim().toLowerCase();
+    const isTplNote =
+      titleLower === 'roam/templates' ||
+      titleLower.startsWith('roam/templates/') ||
+      String(n.tags || '').split(',').map((s) => s.trim().toLowerCase()).includes('roam/templates');
+    if (!isTplNote) continue;
+    const rawLines = n.body.split(/\r?\n/).filter((l) => l.trim().length > 0);
+    if (rawLines.length === 0) continue;
+    const label = titleLower === 'roam/templates' ? 'roam/templates 自定义模板' : n.title.replace(/^roam\/templates\//i, '');
+    out.push({
+      id: `roam-tpl-${n.id}`,
+      label: `roam/templates · ${label}`,
+      keywords: `roam templates ${n.title} ${String(n.tags || '')}`,
+      lines: rawLines.map((l) => l.replace(/^\s*-\s+/, '')),
+    });
+  }
+  return out;
+}
+
+export function filterOutlinerTemplates(
+  query: string,
+  extraTemplates: readonly OutlinerTemplateItem[] = [],
+): OutlinerTemplateItem[] {
+  const all = [...extraTemplates, ...OUTLINER_TEMPLATES];
   const q = query.trim().toLowerCase();
-  if (!q) return [...OUTLINER_TEMPLATES];
-  return OUTLINER_TEMPLATES.filter(
+  if (!q) return all;
+  return all.filter(
     (item) =>
       item.label.toLowerCase().includes(q) ||
       item.keywords.toLowerCase().includes(q) ||
