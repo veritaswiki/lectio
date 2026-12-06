@@ -75,7 +75,6 @@
 }
 
 .code-copy-btn:hover { color: var(--ink-1); background: var(--bg-hover); }
-
 .code-block-pre {
   margin: 0;
   padding: 12px 14px;
@@ -92,7 +91,6 @@
 .tok-num { color: var(--ochre); }
 .tok-cmt { color: var(--ink-3); font-style: italic; }
 .tok-fn { color: var(--cobalt); }
-
 .mermaid-svg-stage {
   padding: 14px;
   display: flex;
@@ -101,13 +99,7 @@
   color: var(--ink-1);
 }
 
-.audio-clip-player {
-  display: inline-flex;
-  align-items: center;
-  margin: 4px 6px 4px 0;
-  vertical-align: middle;
-}
-
+.audio-clip-player { display: inline-flex; align-items: center; margin: 4px 6px 4px 0; vertical-align: middle; }
 .audio-clip-btn { display: inline-flex; align-items: center; gap: 6px; }
 
 /* Leech Triage Dialog */
@@ -122,17 +114,9 @@
 }
 
 .leech-box-label { font-size: 11px; letter-spacing: 0.04em; color: var(--ink-3); }
-
-.leech-origin-front {
-  margin: 0;
-  font-size: var(--text-sm);
-  color: var(--ink-1);
-  overflow-wrap: anywhere;
-}
-
+.leech-origin-front { margin: 0; font-size: var(--text-sm); color: var(--ink-1); overflow-wrap: anywhere; }
 .leech-origin-back { margin: 0; }
 .leech-strategy-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-
 .leech-strategy-card {
   display: flex;
   flex-direction: column;
@@ -152,7 +136,6 @@
 .leech-strategy-card span { font-size: var(--text-xs); color: var(--ink-3); }
 .leech-strategy-card.is-active { border-color: var(--accent); background: var(--accent-soft); color: var(--ink-1); }
 .leech-split-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-
 .leech-split-card,
 .leech-rewrite-form {
   display: flex;
@@ -205,7 +188,6 @@
 
 .semantic-dup-head > div { display: flex; flex-direction: column; gap: 2px; }
 .semantic-dup-list { display: flex; flex-direction: column; gap: 8px; }
-
 .semantic-dup-row {
   display: flex;
   align-items: center;
@@ -242,24 +224,11 @@
 }
 
 .semantic-dup-text.is-secondary { color: var(--ink-2); }
-
-.semantic-dup-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 0 0 auto;
-}
+.semantic-dup-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
 
 /* Saved Smart Subsets in PlannerStudio */
 .subset-save-input { max-width: 260px; }
-
-.saved-subset-main {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
+.saved-subset-main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .saved-subset-main strong {
   font-size: var(--text-sm);
   color: var(--ink-1);
@@ -270,7 +239,6 @@
 
 /* Vault Multi-Source Importer */
 .vault-import-grid { display: flex; flex-direction: column; gap: 10px; }
-
 .vault-import-controls {
   display: grid;
   grid-template-columns: minmax(200px, 1fr) minmax(200px, 1fr);
@@ -320,13 +288,7 @@
 }
 
 .distill-draft-front { font-size: var(--text-xs); color: var(--ink-1); overflow-wrap: anywhere; }
-
-.distill-draft-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
+.distill-draft-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 
 /* Causal Sync Merge Box */
 .sync-merge-box {
@@ -373,7 +335,6 @@
 
 .chord-hud[data-state='open'] { animation: ui-dialog-in var(--dur-fast) var(--ease-out) both; }
 .chord-hud[data-state='closing'] { animation: ui-dialog-out var(--dur-exit) var(--ease-exit) both; }
-
 .chord-hud kbd {
   display: inline-flex;
   align-items: center;
@@ -398,7 +359,6 @@
 }
 
 .mem-typecheck-input { width: 100%; height: 36px; font-size: var(--text-sm); }
-
 .mem-diff-box {
   margin-top: 12px;
   padding: 10px 12px;
@@ -437,4 +397,3 @@
 }
 
 .btn.is-on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
-

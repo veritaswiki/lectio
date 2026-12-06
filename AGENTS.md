@@ -4,6 +4,7 @@ Lectio is a local-first Incremental Reading & RWKV Real-Time Spaced Repetition W
 
 ## Verification Gates (Run Before Finishing)
 - Full static & type gates: `npm run check` (`check:css` + `check:arch` + `check:l1` + `tsc --noEmit`)
+- Production build: `npm run build` (`tsc --noEmit && vite build`)
 - Frontend & server test suite: `npm test`
 - Python RWKV engine suite: `python3 -B -m unittest discover -s engine/tests -v` (keep `__pycache__` clean)
 
@@ -16,8 +17,14 @@ Lectio is a local-first Incremental Reading & RWKV Real-Time Spaced Repetition W
 - **Python `engine/` (`engine/pyproject.toml`)**: Python 3.11+ typing (`from __future__ import annotations`, `collections.abc`, `X | None`), Ruff `ALL` + `ty` baseline; `eval`/`exec`, `shell=True`, and bare `except:` are forbidden.
 
 ## Architecture, CSS & Privacy Budgets
-- **CSS (`npm run check:css`)**: `src/styles/` single file `<= 1,000L`, total `<= 13,800L`, `0` `!important`, `<= 4` `font-family` declarations, `0` `<input type="range">`, `0` duplicate top-level selectors.
-- **Architecture (`npm run check:arch`)**: `0` circular deps, strict DAG layers, TS files `<= 800L` (except `shared/types.ts`), `0` raw `.db.prepare()` outside LRU caches, `0` stray `console.*`, `0` PII/private host paths.
+- **CSS (`npm run check:css`)**: `src/styles/` single file `<= 1,000L`, total `<= 13,800L` (never raise ceiling; subtract dead/redundant rules first), `0` `!important`, `<= 4` `font-family` declarations, `0` `<input type="range">`, `0` duplicate top-level selectors.
+- **Architecture (`npm run check:arch`)**: `0` circular deps, strict DAG layers, TS/TSX files `<= 700L` (0 allowlist exemptions), `0` raw `.db.prepare()` outside LRU caches, `0` stray `console.*`, `0` PII/private host paths.
+
+## Engineering & Visual Craft Contracts (`know-suxi`)
+- **Isolated Worktree Discipline**: Feature waves must run in dedicated `git worktree` branches; never commit experimental work directly to `main` or touch live `symbiote.service` / production SQLite.
+- **Explicit State Machines & Feature Flags**: Complex multi-mode UI lifecycles must use explicit finite state machines (never boolean flag explosions), idempotent write/undo paths, and Kill-Date annotated Feature Flags for experimental capabilities.
+- **Vacuous Truth Guard**: Tests and E2E assertions must explicitly guard non-empty sample counts (`items.length > 0`) so empty datasets never silently pass.
+- **2× DPR Dual-Viewport Blind Review Gate**: Non-trivial UI changes must produce real Chromium 2× DPR screenshots across Desktop Light/Dark and Mobile (390px/360px) + extreme `break-ui` data for high-tier visual blind review before PR sign-off.
 
 ## Core Product Invariants
 - **Local-First Zero-Login Boundary**: Single-user local mode must run with zero login/auth wall, zero forced account UI, and zero leakage of hosted multi-tenant auth defaults (`shared/runtimeMode.ts`, `test/local-mode-isolation.test.ts`).

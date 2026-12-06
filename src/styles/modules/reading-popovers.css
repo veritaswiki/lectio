@@ -25,7 +25,6 @@
 }
 
 .float-menu-list { max-height: 260px; overflow-y: auto; padding: 4px; }
-
 .float-menu-item {
   width: 100%;
   display: flex;
@@ -37,7 +36,6 @@
 }
 
 .float-menu-item.is-on { background: var(--bg-hover); }
-
 .float-menu-icon {
   width: 24px;
   height: 24px;
@@ -51,26 +49,13 @@
   flex: 0 0 auto;
 }
 
-.float-menu-body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
+.float-menu-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .float-menu-body strong { font-size: var(--text-sm); font-weight: 500; }
 .float-menu-body small { font-size: var(--text-xs); color: var(--ink-3); }
 .float-menu-kbd { font-size: var(--text-xs); color: var(--ink-3); }
 .wiki-kind { font-size: var(--text-xs); color: var(--ink-3); flex: 0 0 auto; }
 .wiki-kind.is-accent { color: var(--accent); font-weight: 500; }
-
-.float-menu-empty {
-  padding: 14px;
-  text-align: center;
-  font-size: var(--text-sm);
-  color: var(--ink-3);
-}
-
+.float-menu-empty { padding: 14px; text-align: center; font-size: var(--text-sm); color: var(--ink-3); }
 .selection-bar {
   position: fixed;
   left: var(--pop-x, 12px);
@@ -116,13 +101,7 @@
   font-weight: 600;
 }
 
-.selection-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  gap: 2px;
-}
-
+.selection-actions { display: flex; align-items: center; flex-wrap: nowrap; gap: 2px; }
 .selection-actions button {
   padding: 4px 8px;
   border-radius: var(--r-sm);
@@ -133,7 +112,6 @@
 }
 
 .selection-actions button:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
-
 .selection-more-btn {
   display: inline-grid;
   place-items: center;
@@ -143,14 +121,7 @@
 }
 
 .selection-more-btn.is-on { background: color-mix(in srgb, currentColor 16%, transparent); }
-
-.selection-sep {
-  width: 1px;
-  height: 14px;
-  background: color-mix(in srgb, currentColor 18%, transparent);
-  margin: 0 3px;
-}
-
+.selection-sep { width: 1px; height: 14px; background: color-mix(in srgb, currentColor 18%, transparent); margin: 0 3px; }
 .selection-overflow {
   display: flex;
   flex-direction: column;
@@ -175,7 +146,6 @@
 
 .selection-overflow button:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
 .selection-kbd { font-size: 0.6875rem; opacity: 0.65; font-variant-numeric: tabular-nums; }
-
 .vocab-pop {
   position: fixed;
   left: var(--pop-x, 20px);
@@ -208,7 +178,6 @@
 
 .vocab-pop-head:active { cursor: grabbing; }
 .vocab-pop-grip { display: inline-flex; align-items: center; padding-top: 5px; color: var(--ink-3); flex: 0 0 auto; }
-
 .vocab-pop-title {
   flex: 1;
   min-width: 0;
@@ -221,7 +190,6 @@
 .vocab-pop-word { display: inline-flex; align-items: center; flex-wrap: nowrap; gap: 6px; max-width: 100%; }
 .vocab-pop-word strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vocab-pop-subrow { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
-
 .vocab-pop-audio-group {
   display: inline-flex;
   align-items: center;
@@ -252,16 +220,8 @@
 .vocab-pop-status.status-known { color: var(--jade); }
 .vocab-pop-status.status-new { color: var(--accent); }
 .vocab-pop-status.status-ignored { color: var(--ink-3); }
-
-.vocab-pop-nav {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
+.vocab-pop-nav { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; }
 .vocab-pos { font-size: var(--text-xs); color: var(--ink-3); }
-
 .vocab-pos-picker {
   display: flex;
   flex-wrap: wrap;
@@ -282,7 +242,6 @@
 }
 
 .vocab-pos-clear:hover { background: var(--bg-hover); color: var(--ink-1); }
-
 .vocab-pos-badge {
   --pos-col: var(--ink-3);
   display: inline-flex;
@@ -320,7 +279,6 @@ button.vocab-pos-badge:hover:not(:disabled) {
 .vocab-pos-badge.is-pos-conj { --pos-col: var(--pos-conj, #E11D48); }
 .vocab-pos-badge.is-pos-pron { --pos-col: var(--pos-pron, #4F46E5); }
 .vocab-pos-badge.is-pos-other { --pos-col: var(--ink-3); }
-
 .vocab-dict {
   display: flex;
   flex-direction: column;
@@ -364,14 +322,7 @@ button.vocab-pos-badge:hover:not(:disabled) {
 
 .vocab-phonetic-btn:hover { border-color: var(--accent); color: var(--accent); }
 .vocab-phonetic-plain { color: var(--ink-2); font-size: 11px; }
-
-.vocab-dict-meta-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-}
-
+.vocab-dict-meta-right { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
 .vocab-dict-loading {
   display: inline-flex;
   align-items: center;
@@ -381,14 +332,7 @@ button.vocab-pos-badge:hover:not(:disabled) {
 }
 
 .vocab-dict-sources { font-size: 10px; color: var(--ink-3); letter-spacing: 0.02em; }
-
-.vocab-pos-tabs {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
+.vocab-pos-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
 .vocab-pos-tab {
   height: 22px;
   padding: 0 8px;
@@ -406,7 +350,6 @@ button.vocab-pos-badge:hover:not(:disabled) {
 .vocab-senses { display: flex; flex-direction: column; gap: 7px; }
 .vocab-sense-row { display: flex; align-items: flex-start; gap: 7px; }
 .vocab-sense-row > .vocab-pos-badge { flex: 0 0 auto; min-width: 34px; margin-top: 1px; }
-
 .vocab-sense-glosses {
   flex: 1;
   min-width: 0;
@@ -433,7 +376,6 @@ button.vocab-pos-badge:hover:not(:disabled) {
 .vocab-gloss-chip:hover { border-color: var(--accent); color: var(--accent); }
 .vocab-gloss-chip.is-on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .vocab-gloss-src { font-size: 10px; color: var(--ink-3); opacity: 0.85; }
-
 .vocab-inflections {
   display: flex;
   flex-wrap: wrap;
@@ -445,7 +387,6 @@ button.vocab-pos-badge:hover:not(:disabled) {
 }
 
 .vocab-inflection-item { white-space: nowrap; }
-
 .vocab-morph {
   display: block;
   padding: 4px 8px;
@@ -473,7 +414,6 @@ button.vocab-pos-badge:hover:not(:disabled) {
 
 .vocab-sentence-copy { color: var(--ink-2); }
 .vocab-sentence-actions { display: inline-flex; align-items: center; gap: 10px; }
-
 .vocab-sent-hit {
   background: var(--ochre-soft);
   color: var(--ink-1);
@@ -484,7 +424,6 @@ button.vocab-pos-badge:hover:not(:disabled) {
 
 .vocab-meaning { min-height: 60px; font-size: var(--text-sm); }
 .vocab-levels { display: flex; gap: 4px; }
-
 .lv-pill {
   flex: 1;
   height: 28px;
@@ -504,7 +443,6 @@ button.vocab-pos-badge:hover:not(:disabled) {
 .lv-pill.lv-4.is-on { background: var(--vocab-lv4); border-color: var(--vocab-lv4-line); color: var(--vocab-lv4-line); }
 .lv-pill.lv-known.is-on { background: var(--jade-soft); border-color: var(--jade); color: var(--jade); }
 .lv-pill.lv-ignored.is-on { background: var(--bg-hover); border-color: var(--border-strong); }
-
 .vocab-foot {
   display: flex;
   flex-direction: column;
@@ -515,7 +453,6 @@ button.vocab-pos-badge:hover:not(:disabled) {
 
 .vocab-hint { font-size: 11px; color: var(--ink-3); text-align: right; }
 .vocab-foot-btns { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
-
 .vocab-cloze-btn {
   display: inline-flex;
   align-items: center;
@@ -535,4 +472,3 @@ button.vocab-pos-badge:hover:not(:disabled) {
   background: var(--jade-soft);
   color: var(--jade);
 }
-

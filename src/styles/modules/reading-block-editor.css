@@ -27,18 +27,10 @@
 .doc-title-input,
 .card-read-prose,
 .serif { font-family: var(--font-reading, var(--font-serif)); }
-
-.doc-loading,
-.doc-tail {
-  padding: 36px 0 12px;
-  text-align: center;
-  color: var(--ink-3);
-  font-size: var(--text-sm);
-}
+.doc-loading, .doc-tail { padding: 36px 0 12px; text-align: center; color: var(--ink-3); font-size: var(--text-sm); }
 
 /* ── Single-DOM Unified Block Editor (.blk & .blk-body) ─────────── */
 .prose { display: flex; flex-direction: column; }
-
 .blk {
   position: relative;
   padding: 4px 10px;
@@ -55,7 +47,6 @@
 .blk:hover { background: color-mix(in srgb, var(--ink-1) 2.2%, transparent); }
 .blk.is-current { background: transparent; box-shadow: none; }
 .blk.is-reader-focus { background: var(--bg-surface); }
-
 .blk.is-readpoint {
   background: transparent;
   box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
@@ -67,10 +58,8 @@
 
 /* Crucial: .blk-body MUST NOT change box-model metrics between read & edit */
 .blk-body { display: block; }
-
 .blk-body:focus,
 .blk-body:focus-visible { outline: none; box-shadow: none; }
-
 .blk-gutter {
   position: absolute;
   left: -58px;
@@ -102,7 +91,6 @@
 .blk-gutter-drag:hover { background: var(--bg-hover); color: var(--ink-1); }
 .blk-gutter-btn.is-active { color: var(--accent); }
 .blk-gutter-drag { cursor: grab; letter-spacing: -1px; }
-
 .blk-sec-num {
   position: absolute;
   right: 100%;
@@ -122,21 +110,13 @@
 .blk :is(h1, h2, h3) { margin: 0; color: var(--ink-1); letter-spacing: -0.015em; }
 .blk h1 { font-size: 1.32em; font-weight: 600; line-height: 1.36; }
 .blk h2 { font-size: 1.16em; font-weight: 600; line-height: 1.4; }
-
-.blk h3 {
-  font-size: 1.03em;
-  font-weight: 600;
-  line-height: 1.45;
-  color: var(--ink-2);
-}
-
+.blk h3 { font-size: 1.03em; font-weight: 600; line-height: 1.45; color: var(--ink-2); }
 .blk p { margin: 0; text-align: left; overflow-wrap: break-word; }
 
 .blk ul,
 .blk ol { margin: 0; padding-left: 1.55em; }
 .blk li { margin: 0.22em 0; }
 .blk li::marker { color: var(--ink-3); }
-
 .blk blockquote {
   margin: 0;
   padding: 5px 0 5px 18px;
@@ -159,14 +139,7 @@
 .blk-callout.tone-tip { background: var(--jade-soft); border-color: rgba(19, 94, 75, 0.24); }
 .blk-callout-body { flex: 1; min-width: 0; }
 .blk-todo { display: flex; flex-direction: column; gap: 5px; }
-
-.blk-todo-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding-left: calc(var(--todo-depth, 0) * 18px);
-}
-
+.blk-todo-item { display: flex; align-items: flex-start; gap: 8px; padding-left: calc(var(--todo-depth, 0) * 18px); }
 .todo-box {
   margin-top: 0.35em;
   width: 16px;
@@ -183,7 +156,6 @@
 
 .todo-box.is-on { background: var(--jade); border-color: var(--jade); }
 .blk-todo-item.is-checked .blk-todo-text { color: var(--ink-3); text-decoration: line-through; }
-
 .blk pre {
   margin: 0;
   padding: 14px 16px;
@@ -195,38 +167,13 @@
   overflow-x: auto;
 }
 
-.blk code {
-  padding: 1px 5px;
-  border-radius: 3px;
-  background: var(--bg-surface);
-  font-size: 0.86em;
-}
-
+.blk code { padding: 1px 5px; border-radius: 3px; background: var(--bg-surface); font-size: 0.86em; }
 .blk pre code { padding: 0; background: transparent; font-size: inherit; }
-
-.blk hr {
-  border: 0;
-  height: 1px;
-  background: var(--border);
-  margin: 0.8em 0;
-}
-
-.blk figure {
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
+.blk hr { border: 0; height: 1px; background: var(--border); margin: 0.8em 0; }
+.blk figure { margin: 0; display: flex; flex-direction: column; gap: 6px; }
 .blk figure img { border-radius: var(--r-sm); border: 1px solid var(--border); }
 .blk figcaption { font-size: 0.78em; color: var(--ink-3); }
-
-.blk table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.88em;
-  line-height: 1.5;
-}
+.blk table { width: 100%; border-collapse: collapse; font-size: 0.88em; line-height: 1.5; }
 
 .blk th,
 .blk td { padding: 7px 10px; border-bottom: 1px solid var(--border); text-align: left; }
@@ -250,7 +197,6 @@
 }
 
 .wiki-mark:hover { background: var(--accent-soft); border-bottom-color: var(--accent); }
-
 .extract-hl {
   background: color-mix(in srgb, var(--ochre) 9%, transparent);
   border-bottom: 1.5px solid color-mix(in srgb, var(--ochre) 42%, transparent);
@@ -354,4 +300,3 @@
   text-underline-offset: 3px;
   text-decoration-color: var(--pos-pron, #4F46E5);
 }
-
