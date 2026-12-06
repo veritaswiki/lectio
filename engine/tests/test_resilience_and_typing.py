@@ -709,5 +709,101 @@ class TestIdempotentCheckpointRecovery(unittest.TestCase):
             engine.close()
 
 
+
+class TestModelFluencyAndValidatorInvariants(unittest.TestCase):
+    def test_rt_fluency_multiplier_and_calibration_bounds(self) -> None:
+        from engine.model import (
+            apply_rt_fluency_calibration,
+            compute_rt_fluency_multiplier,
+        )
+
+        bad_rts: list[Any] = [
+            None,
+            True,
+            False,
+            0,
+            -500,
+            299.9,
+            120_000.1,
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            "3000",
+        ]
+        for rating in (1, 2, 3, 4):
+            for bad in bad_rts:
+                self.assertEqual(compute_rt_fluency_multiplier(bad, 4000, rating), 1.0)
+                self.assertEqual(compute_rt_fluency_multiplier(4000, bad, rating), 1.0)
+
+        # Boolean rating must be rejected cleanly to 1.0
+        self.assertEqual(compute_rt_fluency_multiplier(1500, 4000, True), 1.0)
+        # Rating 1 (Again) never boosts or dampens
+        self.assertEqual(compute_rt_fluency_multiplier(1000, 4000, 1), 1.0)
+        self.assertEqual(compute_rt_fluency_multiplier(12000, 4000, 1), 1.0)
+        # Rating 2 (Hard) never boosts, only gently dampens >= 0.92
+        self.assertEqual(compute_rt_fluency_multiplier(1000, 4000, 2), 1.0)
+        hard_slow = compute_rt_fluency_multiplier(12000, 4000, 2)
+        self.assertGreaterEqual(hard_slow, 0.92)
+        self.assertLess(hard_slow, 1.0)
+        # Rating 3/4 strictly bounded in [0.88, 1.12] and monotonic
+        fast_good = compute_rt_fluency_multiplier(1000, 4000, 3)
+        normal_good = compute_rt_fluency_multiplier(4000, 4000, 3)
+        slow_good = compute_rt_fluency_multiplier(12000, 4000, 3)
+        self.assertEqual(normal_good, 1.0)
+        self.assertTrue(0.88 <= slow_good < normal_good < fast_good <= 1.12)
+
+        # apply_rt_fluency_calibration boundary checks
+        self.assertEqual(apply_rt_fluency_calibration(0.0, 1000, 4000, 3), 0.01)
+        self.assertEqual(apply_rt_fluency_calibration(-5.0, 1000, 4000, 3), 0.01)
+        with self.assertRaises(TypeError):
+            apply_rt_fluency_calibration(True, 1000, 4000, 3)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            apply_rt_fluency_calibration(float("nan"), 1000, 4000, 3)
+        with self.assertRaises(ValueError):
+            apply_rt_fluency_calibration(float("inf"), 1000, 4000, 3)
+
+    def test_retention_and_horizon_validators_reject_malformed_inputs(self) -> None:
+        from engine.model import (
+            _validate_horizons_sec,
+            _validate_target_retention,
+            _validate_target_retentions,
+        )
+
+        self.assertAlmostEqual(_validate_target_retention(0.9), 0.9)
+        self.assertEqual(_validate_target_retentions([0.8, 0.95]), [0.8, 0.95])
+        self.assertEqual(_validate_horizons_sec([0, 60.0, 86400]), [0.0, 60.0, 86400.0])
+
+        for bad_type in (True, False, "0.9", None):
+            with self.assertRaises(TypeError):
+                _validate_target_retention(bad_type)
+        for bad_val in (0.0, 1.0, -0.1, 1.5, float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                _validate_target_retention(bad_val)
+        with self.assertRaises(TypeError):
+            _validate_target_retentions("0.9")  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            _validate_horizons_sec("60")  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            _validate_horizons_sec([True])
+        with self.assertRaises(ValueError):
+            _validate_horizons_sec([-1.0])
+        with self.assertRaises(ValueError):
+            _validate_horizons_sec([float("nan")])
+
+    def test_model_reexports_all_public_symbols(self) -> None:
+        import engine.model as model_mod
+
+        for sym in (
+            "RwkvSrsEngine",
+            "DEFAULT_CURVE_HORIZONS_SEC",
+            "DEFAULT_TARGET_RETENTIONS",
+            "compute_rt_fluency_multiplier",
+            "apply_rt_fluency_calibration",
+            "_validate_target_retention",
+            "_validate_target_retentions",
+            "_validate_horizons_sec",
+        ):
+            self.assertTrue(hasattr(model_mod, sym), f"engine.model missing {sym}")
+
 if __name__ == "__main__":
     unittest.main()

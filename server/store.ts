@@ -23,25 +23,12 @@ import {
   bootAndHydrateEngine, health, rebuildEngine, saveEngineCheckpoint, switchEngine,
 } from './domains/engineService.ts';
 import {
-  exportFullBundleJson,
-  importExternalBundle,
-} from './domains/externalTransferService.ts';
-import {
   blockOrdOf, createExtract, deleteExtract, listExtracts, promoteExtractToTopic, updateExtract,
 } from './domains/extractsService.ts';
 import {
   deleteFont, getFontFile, listFonts, uploadFont,
 } from './domains/fontsService.ts';
 import { searchAll, type LinkIndex } from './domains/linksAndSearch.ts';
-import {
-  addMediaClip,
-  addPdfAnnotation,
-  createAudioClipCard,
-  createMediaItem,
-  deleteMediaItem,
-  listMediaItems,
-  updateMediaItem,
-} from './domains/mediaService.ts';
 import {
   getCardRatingPreview,
   getMemoryAnalytics,
@@ -50,63 +37,12 @@ import {
   createNote, deleteNote, getNoteRevisions, listNotes, updateNote,
 } from './domains/notesService.ts';
 import {
-  advanceCards,
-  batchMutateTopics,
-  createOcclusionCards,
-  getDrillCards,
-  querySubset,
-  runAutoQueueOptimization,
-} from './domains/occlusionAndBatchService.ts';
-import {
-  createTagSchema,
-  deleteTagRow,
-  deleteTagSchema,
-  generateCardsFromTagSchema,
-  getOutlinerBlock,
-  getOutlinerDoc,
-  listTagRows,
-  listTagSchemas,
-  saveOutlinerDoc,
-  searchOutlinerBlocks,
-  upsertTagRow,
-} from './domains/outlinerAndTagTablesService.ts';
-import {
-  createExamPlan,
-  createIncrementalTask,
-  createSleepLog,
-  deleteExamPlan,
-  deleteIncrementalTask,
-  deleteSleepLog,
-  getCircadianProfile,
-  getOrCreateDailyNote,
-  getReadingActivityAnalytics,
-  listExamProjections,
-  listIncrementalTasks,
-  listSleepLogs,
-  updateIncrementalTask,
-} from './domains/plannerService.ts';
-import {
   exportRevlogCsv, getCardCurve, getStreamPayload, submitReview, undoReview,
 } from './domains/reviewsService.ts';
 import {
   countTrash, emptyTrash, getUndoHistory, listRevisions, listTrash,
   purgeTrashItem, redoLastAction, restoreRevision, restoreTrashItem, undoLastAction,
 } from './domains/safetyService.ts';
-import {
-  exportCausalDelta,
-  getDistillationDrafts,
-  getSemanticInsights,
-  getSyncStatus,
-  mergeCausalDelta,
-  updateEngineScaleConfig,
-} from './domains/semanticAndSyncService.ts';
-import {
-  createSavedSubset,
-  deleteSavedSubset,
-  getSavedSubsetCards,
-  listSavedSubsets,
-  triageLeechCard,
-} from './domains/subsetsAndLeechService.ts';
 import {
   advanceTopic, completeTopicDone, createTopic, deleteTopic, duplicateTopic, executeBranchAction,
   getReadingQueue, getTopic, getTopicBranchStats, listTopics, moveTopic, runReadingMercy,
@@ -129,6 +65,7 @@ import {
   importVaultChapters, importVaultFiles, importVaultText, importVaultUrl, planVaultChapters,
 } from './vault/vaultIoService.ts';
 import { getVaultStatus, readVaultFilePreview, syncVaultNow, syncVaultPush } from './vault/vaultSync.ts';
+import { SymbioteStoreExtensions } from './storeExtensions.ts';
 
 export interface SymbioteStoreOptions {
   /** 是否允许启用 Python RWKV 侧车；false 时强制纯 TypeScript FSRS-6，预留多用户 RWKV 接口。 */
@@ -138,8 +75,7 @@ export interface SymbioteStoreOptions {
 /**
  * Symbiote 核心存储与领域门面：组合 StoreContext 与各领域服务，完整保留公开 API。
  */
-export class SymbioteStore {
-  private readonly ctx: StoreContext;
+export class SymbioteStore extends SymbioteStoreExtensions {
   private readonly allowRwkv: boolean;
   private readyPromise: Promise<void> | null = null;
 
@@ -155,7 +91,7 @@ export class SymbioteStore {
   readonly rwkv: RwkvSidecarAdapter;
 
   constructor(dataDir?: string, options?: SymbioteStoreOptions) {
-    this.ctx = new StoreContext(dataDir);
+    super(new StoreContext(dataDir));
     this.allowRwkv = options?.allowRwkv !== false;
     const syncUnifiedVault = () => {
       if (!this.ctx.isPullingVault) {
@@ -547,161 +483,6 @@ export class SymbioteStore {
   }
 
   // --- Phase 1-3 Advanced Features ---
-  async createOcclusionCards(input: Parameters<typeof createOcclusionCards>[1]) {
-    return createOcclusionCards(this.ctx, input);
-  }
-  batchMutateTopics(input: Parameters<typeof batchMutateTopics>[1]) {
-    return batchMutateTopics(this.ctx, input);
-  }
-  runAutoQueueOptimization(opts?: Parameters<typeof runAutoQueueOptimization>[1]) {
-    return runAutoQueueOptimization(this.ctx, opts);
-  }
-  async advanceCards(input: Parameters<typeof advanceCards>[1]) {
-    return advanceCards(this.ctx, input);
-  }
-  async getDrillCards(
-    mode: Parameters<typeof getDrillCards>[1],
-    opts?: Parameters<typeof getDrillCards>[2],
-  ) {
-    return getDrillCards(this.ctx, mode, opts);
-  }
-  async querySubset(input: Parameters<typeof querySubset>[1]) {
-    return querySubset(this.ctx, input);
-  }
-  listMediaItems(kind?: Parameters<typeof listMediaItems>[1]) {
-    return listMediaItems(this.ctx, kind);
-  }
-  createMediaItem(input: Parameters<typeof createMediaItem>[1]) {
-    return createMediaItem(this.ctx, input);
-  }
-  updateMediaItem(id: string, patch: Parameters<typeof updateMediaItem>[2]) {
-    return updateMediaItem(this.ctx, id, patch);
-  }
-  addMediaClip(mediaId: string, input: Parameters<typeof addMediaClip>[2]) {
-    return addMediaClip(this.ctx, mediaId, input);
-  }
-  deleteMediaItem(id: string) {
-    return deleteMediaItem(this.ctx, id);
-  }
-  getOutlinerDoc(docId: string) {
-    return getOutlinerDoc(this.ctx, docId);
-  }
-  async saveOutlinerDoc(docId: string, nodes: Parameters<typeof saveOutlinerDoc>[2]) {
-    return saveOutlinerDoc(this.ctx, docId, nodes);
-  }
-  getOutlinerBlock(blockId: string) {
-    return getOutlinerBlock(this.ctx, blockId);
-  }
-  searchOutlinerBlocks(query?: string) {
-    return searchOutlinerBlocks(this.ctx, query);
-  }
-  listTagSchemas() {
-    return listTagSchemas(this.ctx);
-  }
-  createTagSchema(input: Parameters<typeof createTagSchema>[1]) {
-    return createTagSchema(this.ctx, input);
-  }
-  deleteTagSchema(id: string) {
-    return deleteTagSchema(this.ctx, id);
-  }
-  listTagRows(schemaId: string) {
-    return listTagRows(this.ctx, schemaId);
-  }
-  upsertTagRow(schemaId: string, input: Parameters<typeof upsertTagRow>[2]) {
-    return upsertTagRow(this.ctx, schemaId, input);
-  }
-  deleteTagRow(rowId: string) {
-    return deleteTagRow(this.ctx, rowId);
-  }
-  async generateCardsFromTagSchema(schemaId: string) {
-    return generateCardsFromTagSchema(this.ctx, schemaId);
-  }
-  async listExamProjections() {
-    return listExamProjections(this.ctx);
-  }
-  async createExamPlan(input: Parameters<typeof createExamPlan>[1]) {
-    return createExamPlan(this.ctx, input);
-  }
-  deleteExamPlan(id: string) {
-    return deleteExamPlan(this.ctx, id);
-  }
-  async getOrCreateDailyNote(dateStr?: string) {
-    return getOrCreateDailyNote(this.ctx, dateStr);
-  }
-  listSleepLogs() {
-    return listSleepLogs(this.ctx);
-  }
-  createSleepLog(input: Parameters<typeof createSleepLog>[1]) {
-    return createSleepLog(this.ctx, input);
-  }
-  deleteSleepLog(id: string) {
-    return deleteSleepLog(this.ctx, id);
-  }
-  getCircadianProfile() {
-    return getCircadianProfile(this.ctx);
-  }
-  getReadingActivityAnalytics(daysCount?: number) {
-    return getReadingActivityAnalytics(this.ctx, daysCount);
-  }
-  listIncrementalTasks() {
-    return listIncrementalTasks(this.ctx);
-  }
-  createIncrementalTask(input: Parameters<typeof createIncrementalTask>[1]) {
-    return createIncrementalTask(this.ctx, input);
-  }
-  updateIncrementalTask(id: string, patch: Parameters<typeof updateIncrementalTask>[2]) {
-    return updateIncrementalTask(this.ctx, id, patch);
-  }
-  deleteIncrementalTask(id: string) {
-    return deleteIncrementalTask(this.ctx, id);
-  }
-
-  // ── V2 Iteration: Smart Subsets, Leech Triage, Importers, Semantic, Causal Sync, PDF/Audio ─
-  listSavedSubsets() {
-    return listSavedSubsets(this.ctx);
-  }
-  createSavedSubset(input: Parameters<typeof createSavedSubset>[1]) {
-    return createSavedSubset(this.ctx, input);
-  }
-  deleteSavedSubset(id: string) {
-    return deleteSavedSubset(this.ctx, id);
-  }
-  getSavedSubsetCards(id: string) {
-    return getSavedSubsetCards(this.ctx, id);
-  }
-  triageLeechCard(cardId: string, input: Parameters<typeof triageLeechCard>[2]) {
-    return triageLeechCard(this.ctx, cardId, input);
-  }
-  importExternalBundle(input: Parameters<typeof importExternalBundle>[1]) {
-    return importExternalBundle(this.ctx, input);
-  }
-  exportFullBundleJson() {
-    return exportFullBundleJson(this.ctx);
-  }
-  getSemanticInsights(opts?: Parameters<typeof getSemanticInsights>[1]) {
-    return getSemanticInsights(this.ctx, opts);
-  }
-  getDistillationDrafts(text: string) {
-    return getDistillationDrafts(text);
-  }
-  getSyncStatus() {
-    return getSyncStatus(this.ctx);
-  }
-  updateEngineScaleConfig(input: Parameters<typeof updateEngineScaleConfig>[1]) {
-    return updateEngineScaleConfig(this.ctx, input);
-  }
-  exportCausalDelta(sinceHlc?: number) {
-    return exportCausalDelta(this.ctx, sinceHlc);
-  }
-  mergeCausalDelta(bundle: Parameters<typeof mergeCausalDelta>[1]) {
-    return mergeCausalDelta(this.ctx, bundle);
-  }
-  addPdfAnnotation(mediaId: string, input: Parameters<typeof addPdfAnnotation>[2]) {
-    return addPdfAnnotation(this.ctx, mediaId, input);
-  }
-  createAudioClipCard(mediaId: string, input: Parameters<typeof createAudioClipCard>[2]) {
-    return createAudioClipCard(this.ctx, mediaId, input);
-  }
 
   // ── Safety Suite: Trash, Entity Revisions, Global Undo/Redo, Custom Fonts ──
   listTrash(): { items: TrashItem[]; count: number } {

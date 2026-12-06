@@ -3,19 +3,23 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-import math
 from pathlib import Path
 import threading
 import time
 from typing import Any
 
-from engine.checkpoint import (
-    EngineSidecarState,
-    companion_paths,
-    load_curves_binary,
-    load_sidecar_state,
-    save_curves_binary,
-    save_sidecar_state,
+from engine.fluency import (
+    _is_valid_rt_ms,
+    _validate_horizons_sec,
+    _validate_target_retention,
+    _validate_target_retentions,
+    apply_rt_fluency_calibration,
+    compute_rt_fluency_multiplier,
+)
+from engine.persistence import (
+    load_engine_checkpoint,
+    rebuild_engine_state,
+    save_engine_checkpoint,
 )
 from engine.rows import (
     SECONDS_PER_DAY,
@@ -38,6 +42,18 @@ from engine.runtime import (
     get_default_runtime,
 )
 
+__all__ = [
+    "DEFAULT_CURVE_HORIZONS_SEC",
+    "DEFAULT_TARGET_RETENTIONS",
+    "RwkvSrsEngine",
+    "_is_valid_rt_ms",
+    "_validate_horizons_sec",
+    "_validate_target_retention",
+    "_validate_target_retentions",
+    "apply_rt_fluency_calibration",
+    "compute_rt_fluency_multiplier",
+]
+
 DEFAULT_CURVE_HORIZONS_SEC: list[float] = [
     60.0,
     3600.0,
@@ -47,124 +63,6 @@ DEFAULT_CURVE_HORIZONS_SEC: list[float] = [
     7776000.0,
 ]
 DEFAULT_TARGET_RETENTIONS: list[float] = [0.95, 0.90, 0.85, 0.80]
-
-_RT_MIN_MS = 300.0
-_RT_MAX_MS = 120_000.0
-_RT_MIN_RATIO = 0.35
-_RT_MAX_RATIO = 3.0
-_RT_FLUENT_RATIO = 0.78
-_RT_EFFORTFUL_RATIO = 1.55
-_RT_MIN_MULTIPLIER = 0.88
-_RT_MAX_MULTIPLIER = 1.12
-_RT_HARD_MIN_MULTIPLIER = 0.92
-_LOG_FLUENT_SPAN = math.log(_RT_FLUENT_RATIO / _RT_MIN_RATIO)
-_LOG_EFFORTFUL_SPAN = math.log(_RT_MAX_RATIO / _RT_EFFORTFUL_RATIO)
-
-
-def _is_valid_rt_ms(value: Any) -> bool:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return False
-    fval = float(value)
-    return math.isfinite(fval) and _RT_MIN_MS <= fval <= _RT_MAX_MS
-
-
-def compute_rt_fluency_multiplier(
-    duration_ms: float | int | None,
-    median_rt_ms: float | int | None,
-    rating: int,
-) -> float:
-    """Compute bounded ACT-R x Bjork RT-Fluency stability multiplier in [0.88, 1.12].
-
-    Mirrors `shared/cognitiveScheduler.ts:computeFluencyMultiplier` bit-for-bit:
-    - Rating 3 (Good) / 4 (Easy): fast recall (rt_ratio < 0.78) boosts smoothly up to 1.12x;
-      slow struggle (rt_ratio > 1.55) dampens smoothly down to 0.88x.
-    - Rating 2 (Hard): never boosts; slow struggle gently nudges down to 0.92x.
-    - Rating 1 (Again) or invalid RTs: exact 1.0x identity.
-    """
-    if isinstance(rating, bool) or not _is_valid_rt_ms(duration_ms) or not _is_valid_rt_ms(median_rt_ms):
-        return 1.0
-
-    rt_ratio = min(_RT_MAX_RATIO, max(_RT_MIN_RATIO, float(duration_ms) / float(median_rt_ms)))
-    mult = 1.0
-
-    if rating in (3, 4):
-        if rt_ratio < _RT_FLUENT_RATIO:
-            progress = min(1.0, max(0.0, math.log(_RT_FLUENT_RATIO / rt_ratio) / _LOG_FLUENT_SPAN))
-            mult = 1.0 + (_RT_MAX_MULTIPLIER - 1.0) * progress
-        elif rt_ratio > _RT_EFFORTFUL_RATIO:
-            progress = min(1.0, max(0.0, math.log(rt_ratio / _RT_EFFORTFUL_RATIO) / _LOG_EFFORTFUL_SPAN))
-            mult = 1.0 - (1.0 - _RT_MIN_MULTIPLIER) * progress
-    elif rating == 2 and rt_ratio > _RT_EFFORTFUL_RATIO:
-        progress = min(1.0, max(0.0, math.log(rt_ratio / _RT_EFFORTFUL_RATIO) / _LOG_EFFORTFUL_SPAN))
-        mult = 1.0 - (1.0 - _RT_HARD_MIN_MULTIPLIER) * progress
-
-    bounded = min(_RT_MAX_MULTIPLIER, max(_RT_MIN_MULTIPLIER, mult))
-    return round(bounded, 6)
-
-
-def apply_rt_fluency_calibration(
-    stability: float,
-    duration_ms: float | int | None,
-    median_rt_ms: float | int | None,
-    rating: int,
-) -> float:
-    """Apply bounded ACT-R x Bjork RT-Fluency calibration to a card stability estimate (days).
-
-    Guarantees output is finite, strictly >= 0.01 days, and bounded within [0.88x, 1.12x]
-    of positive input stability. Returns input stability unchanged on lapses or missing RTs.
-    """
-    if isinstance(stability, bool) or not isinstance(stability, (int, float)):
-        raise TypeError("stability must be a finite numeric value")
-    base = float(stability)
-    if not math.isfinite(base):
-        raise ValueError("stability must be finite")
-    if base <= 0.0:
-        return 0.01
-    multiplier = compute_rt_fluency_multiplier(duration_ms, median_rt_ms, rating)
-    if multiplier == 1.0:
-        return base
-    return round(max(0.01, base * multiplier), 8)
-
-
-def _validate_target_retention(value: Any, field_name: str = "target_retention") -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise TypeError(
-            f"{field_name} must be a numeric value in (0, 1), got {type(value).__name__}"
-        )
-    fval = float(value)
-    if not math.isfinite(fval) or not (0.0 < fval < 1.0):
-        raise ValueError(
-            f"{field_name} must be finite and strictly in (0, 1), got {value!r}"
-        )
-    return fval
-
-
-def _validate_target_retentions(
-    values: Sequence[float],
-    field_name: str = "target_retentions",
-) -> list[float]:
-    if isinstance(values, (str, bytes)):
-        raise TypeError(f"{field_name} must be a sequence of finite numeric values in (0, 1)")
-    return [_validate_target_retention(r, field_name) for r in values]
-
-
-def _validate_horizons_sec(
-    values: Sequence[float],
-    field_name: str = "horizons_sec",
-) -> list[float]:
-    if isinstance(values, (str, bytes)):
-        raise TypeError(f"{field_name} must be a sequence of finite numeric values >= 0")
-    validated: list[float] = []
-    for item in values:
-        if isinstance(item, bool) or not isinstance(item, (int, float)):
-            raise TypeError(
-                f"{field_name} items must be numeric values >= 0, got {type(item).__name__}"
-            )
-        fval = float(item)
-        if not math.isfinite(fval) or fval < 0.0:
-            raise ValueError(f"{field_name} items must be finite and >= 0, got {item!r}")
-        validated.append(fval)
-    return validated
 
 
 class RwkvSrsEngine:
@@ -649,77 +547,11 @@ class RwkvSrsEngine:
 
     def save_checkpoint(self, path: str | Path) -> dict[str, Any]:
         with self._lock:
-            t0 = time.perf_counter()
-            ckpt = Path(path).resolve()
-            ckpt.parent.mkdir(parents=True, exist_ok=True)
-            self.runtime.save_checkpoint(ckpt)
-
-            sidecar_path, curves_path = companion_paths(ckpt)
-            curves_bytes = save_curves_binary(curves_path, self.curves)
-            save_sidecar_state(
-                sidecar_path,
-                EngineSidecarState(
-                    epoch_ms=self.epoch_ms,
-                    rollover_phase_ms=self.rollover_phase_ms,
-                    cards=self.cards,
-                    last_review_ms=self.last_review_ms,
-                    card_state=self.card_state,
-                    seen_cards=self.seen_cards,
-                    history_events=self.history_events,
-                ),
-            )
-
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            return {
-                "checkpoint_path": str(ckpt),
-                "checkpoint_bytes": ckpt.stat().st_size,
-                "curves_bytes": curves_bytes,
-                "latency_ms": round(elapsed_ms, 4),
-            }
+            return save_engine_checkpoint(self, path)
 
     def load_checkpoint(self, path: str | Path) -> dict[str, Any]:
         with self._lock:
-            t0 = time.perf_counter()
-            ckpt = Path(path).resolve()
-            sidecar_path, curves_path = companion_paths(ckpt)
-
-            # Validate companion artifacts before replacing live runtime state.
-            sidecar_state = load_sidecar_state(sidecar_path) if sidecar_path.exists() else None
-            loaded_curves = load_curves_binary(curves_path) if curves_path.exists() else {}
-
-            new_rt = self.backend.load_checkpoint_session(
-                checkpoint=ckpt,
-                checkpoint_model=self.model_path,
-                cpu_mode=self.cpu_mode,
-                state_precision=self.state_precision,
-                gpu_prediction_math=self.gpu_prediction_math,
-                undo_limit=self.undo_limit,
-            )
-            self.runtime.close()
-            self.runtime = new_rt
-            self.has_gpu_predict = bool(self.runtime.gpu_available("predict"))
-            self._meta_undo_stack.clear()
-
-            if sidecar_state is not None:
-                self.epoch_ms = sidecar_state.epoch_ms
-                self.rollover_phase_ms = sidecar_state.rollover_phase_ms
-                self.cards = sidecar_state.cards
-                self.last_review_ms = sidecar_state.last_review_ms
-                self.card_state = sidecar_state.card_state
-                self.seen_cards = sidecar_state.seen_cards
-                self.history_events = sidecar_state.history_events
-
-            self.curves = loaded_curves
-            self._sorted_card_ids = None
-
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            return {
-                "checkpoint_path": str(ckpt),
-                "processed_review_count": self.runtime.processed_review_count,
-                "registered_cards": len(self.cards),
-                "cached_curves": len(self.curves),
-                "latency_ms": round(elapsed_ms, 4),
-            }
+            return load_engine_checkpoint(self, path)
 
     def rebuild(
         self,
@@ -729,104 +561,7 @@ class RwkvSrsEngine:
         mode: str = "fast",
     ) -> dict[str, Any]:
         with self._lock:
-            t0 = time.perf_counter()
-            new_cards: dict[int, CardMeta] = {}
-            for raw in cards:
-                meta = normalize_card_meta(raw)
-                new_cards[meta["card_id"]] = meta
-
-            retained_events = [
-                dict(ev) for ev in events if strict_int(ev["card_id"], "card_id") in new_cards
-            ]
-            new_last_ms: dict[int, int] = {}
-            new_card_state: dict[int, int] = {}
-            new_seen: set[int] = set()
-            new_curves: dict[int, ReviewCurve] = {}
-
-            if self.runtime.model_version == "v5o":
-                v5_rows: list[dict[str, Any]] = []
-                for idx, ev in enumerate(retained_events):
-                    cid = strict_int(ev["card_id"], "card_id")
-                    prev_st = new_card_state.get(cid)
-                    row_v5 = to_v5o_answer_row(
-                        ev,
-                        meta=new_cards[cid],
-                        is_first=cid not in new_seen,
-                        ordinal=idx,
-                        rollover_phase_ms=self.rollover_phase_ms,
-                    )
-                    v5_rows.append(dict(row_v5))
-                    new_last_ms[cid] = row_v5["review_finish_ms"]
-                    new_card_state[cid] = next_card_state(prev_st, row_v5["rating"])
-                    new_seen.add(cid)
-
-                retained_count = self.runtime.rebuild_retained_history(
-                    self.backend.make_v5o_batch(v5_rows, kind="answer"),
-                    cards=list(new_cards.values()),
-                    rollover_phase_ms=self.rollover_phase_ms,
-                    mode=mode,
-                )
-            else:
-                new_rt = self.backend.create_session(
-                    model=self.model_path,
-                    cpu_mode=self.cpu_mode,
-                    state_precision=self.state_precision,
-                    gpu_prediction_math=self.gpu_prediction_math,
-                    undo_limit=self.undo_limit,
-                    seed=self.seed,
-                )
-                try:
-                    v1_rows: list[dict[str, Any]] = []
-                    row_cids: list[int] = []
-                    for ev in retained_events:
-                        cid = strict_int(ev["card_id"], "card_id")
-                        prev_ms = new_last_ms.get(cid)
-                        prev_st = new_card_state.get(cid)
-                        row_v1 = to_v1_process_row(
-                            ev,
-                            meta=new_cards[cid],
-                            prev_ms=prev_ms,
-                            prev_state=prev_st,
-                            epoch_ms=self.epoch_ms,
-                        )
-                        v1_rows.append(dict(row_v1))
-                        row_cids.append(cid)
-                        new_last_ms[cid] = strict_int(ev["timestamp_ms"], "timestamp_ms")
-                        new_card_state[cid] = next_card_state(prev_st, row_v1["rating"])
-                        new_seen.add(cid)
-
-                    if v1_rows:
-                        res = new_rt.process_many(
-                            self.backend.make_review_batch(v1_rows),
-                            mode=mode,
-                            return_curves=True,
-                        )
-                        for cid, (_prob, curve) in zip(row_cids, res):
-                            new_curves[cid] = curve
-                except BaseException:
-                    new_rt.close()
-                    raise
-
-                self.runtime.close()
-                self.runtime = new_rt
-                self.has_gpu_predict = bool(self.runtime.gpu_available("predict"))
-                retained_count = len(v1_rows)
-
-            self.cards = new_cards
-            self._sorted_card_ids = None
-            self.last_review_ms = new_last_ms
-            self.card_state = new_card_state
-            self.seen_cards = new_seen
-            self.curves = new_curves
-            self._meta_undo_stack.clear()
-            self.history_events = retained_events
-
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            return {
-                "retained_review_count": retained_count,
-                "catalog_card_count": len(self.cards),
-                "latency_ms": round(elapsed_ms, 4),
-            }
+            return rebuild_engine_state(self, cards=cards, events=events, mode=mode)
 
     def dispatch(self, req: Mapping[str, Any]) -> dict[str, Any]:
         """Backwards-compatible RPC dispatcher delegating to `engine.protocol.dispatch_rpc`."""
