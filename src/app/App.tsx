@@ -28,7 +28,8 @@ import { useAppShortcuts } from './useAppShortcuts.ts';
 import { useAppViewport } from './useAppViewport.ts';
 import { useLayoutConfig } from './useLayoutConfig.ts';
 import { useReadingPrefs } from './useReadingPrefs.ts';
-import { useStore, type WorkspaceMode } from './useStore.ts';
+import { useStore } from './useStore.ts';
+import type { LexiconSubTab } from './workspaceTypes.ts';
 
 const EMPTY_NOTES: readonly AtomicNote[] = [];
 const EMPTY_EXTRACTS: readonly Extract[] = [];
@@ -140,6 +141,7 @@ export function App() {
   const [customizerOpen, setCustomizerOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
   const [activeWhiteboardId, setActiveWhiteboardId] = useState<string | null>(null);
+  const [lexiconSubTab, setLexiconSubTab] = useState<LexiconSubTab>('vocab');
   const [historyTarget, setHistoryTarget] = useState<RevisionHistoryTarget | null>(null);
 
   const {
@@ -254,6 +256,7 @@ export function App() {
       setTrashOpen,
       setCaptureOpen,
       setCustomizerOpen,
+      setLexiconSubTab,
       toast,
     }),
     [
@@ -548,6 +551,8 @@ export function App() {
             updateReadingPrefs={updateReadingPrefs}
             resetReadingPrefs={resetReadingPrefs}
             activeWhiteboardId={activeWhiteboardId}
+            lexiconSubTab={lexiconSubTab}
+            onLexiconSubTabChange={setLexiconSubTab}
             openTopicById={openTopicById}
             openNoteWithMargin={openNoteWithMargin}
             openSystemSection={openSystemSection}
@@ -578,7 +583,7 @@ export function App() {
           aria-live="polite"
         >
           <kbd>G</kbd>
-          <span>R 精读 · M 复习 · L 词库 · S 设置</span>
+          <span>R 精读 · D 日记 · W 白板 · M 复习 · L 词库 · S 设置</span>
         </div>
       )}
 

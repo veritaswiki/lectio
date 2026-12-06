@@ -45,6 +45,9 @@ const loadCardReaderView = () =>
   import('./CardReaderView.tsx').then((m) => ({ default: m.CardReaderView }));
 
 const CardReaderView = lazy(loadCardReaderView);
+const OutlinerWorkspace = lazy(() =>
+  import('../outliner/OutlinerWorkspace.tsx').then((m) => ({ default: m.OutlinerWorkspace })),
+);
 
 export interface ReadingAtelierProps {
   topic: Topic | null;
@@ -157,6 +160,7 @@ export function ReadingAtelier({
   const [readerFocusBlock, setReaderFocusBlock] = useState<number | null>(null);
   const [editRequest, setEditRequest] = useState<{ blockIndex: number; seq: number } | null>(null);
   const [focusDimMode, setFocusDimMode] = useState(false);
+  const [outlinerMode, setOutlinerMode] = useState(false);
   const [isTouchOrCompact, setIsTouchOrCompact] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia(TOUCH_OR_COMPACT_MQ).matches
@@ -428,6 +432,8 @@ export function ReadingAtelier({
                   busy={busy}
                   zenMode={zenMode}
                   focusDimMode={focusDimMode}
+                  outlinerMode={outlinerMode}
+                  onToggleOutlinerMode={() => setOutlinerMode((v) => !v)}
                   onClearFocusDim={() => setFocusDimMode(false)}
                   marginOpen={marginOpen}
                   showTouchMarginToggle={showRightEdgeMarginToggle && isTouchOrCompact}
@@ -466,6 +472,22 @@ export function ReadingAtelier({
                 >
                   {topic.body_loaded === false && !doc.bodyDraft ? (
                     <div className="doc-loading">正在加载正文…</div>
+                  ) : outlinerMode ? (
+                    <Suspense fallback={<div className="doc-loading">正在切换大纲视图…</div>}>
+                      <OutlinerWorkspace
+                        docId={topic.id}
+                        docTitle={topic.title}
+                        docKind="topic"
+                        initialMarkdown={doc.bodyDraft}
+                        topics={topics}
+                        notes={notes}
+                        cards={cards}
+                        onMarkdownSaved={doc.updateBody}
+                        onStartScopedReview={(scope) => onReviewBranch?.(scope.id, scope.title)}
+                        onRefreshSnapshot={onRefreshSnapshot}
+                        toast={toast}
+                      />
+                    </Suspense>
                   ) : (
                     <BlockCanvas
                       entityId={topic.id}

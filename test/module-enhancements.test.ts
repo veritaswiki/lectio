@@ -21,15 +21,17 @@ import {
 } from '../src/lib/moduleEnhancements.ts';
 
 test('moduleRegistry provides complete, collision-free module specs and hash resolution', () => {
-  assert.equal(WORKSPACE_MODULES.length, 5);
+  assert.equal(WORKSPACE_MODULES.length, 6);
   const ids = new Set(WORKSPACE_MODULES.map((m) => m.id));
   const chords = new Set(WORKSPACE_MODULES.map((m) => m.chordKey));
-  assert.equal(ids.size, 5);
-  assert.equal(chords.size, 5);
+  assert.equal(ids.size, 6);
+  assert.equal(chords.size, 6);
 
   assert.equal(MODULE_BY_ID.read.label, '阅读工作台');
   assert.equal(MODULE_BY_CHORD.m?.id, 'memory');
+  assert.equal(MODULE_BY_CHORD.d?.id, 'daily');
   assert.equal(MODULE_BY_CHORD.w?.id, 'whiteboard');
+  assert.equal(resolveWorkspaceHash('#daily'), 'daily');
   assert.equal(resolveWorkspaceHash('#whiteboard'), 'whiteboard');
   assert.equal(resolveWorkspaceHash('#review'), 'memory');
   assert.equal(resolveWorkspaceHash('#vocab'), 'lexicon');

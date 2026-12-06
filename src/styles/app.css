@@ -17,3 +17,5 @@
 @import './modules/app-settings-minimal.css';
 @import './modules/app-pinboard.css';
 @import './modules/app-whiteboard.css';
+@import './modules/app-outliner.css';
+@import './modules/app-tagdb.css';

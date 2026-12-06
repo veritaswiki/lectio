@@ -8,9 +8,66 @@ export interface ParsedClozeSpec {
   plainAnswer: string; // Joined answers for this cloze index
 }
 
+export const ROAM_COMPONENT_PREFIXES = [
+  'TODO',
+  'DONE',
+  'query',
+  'embed',
+  'table',
+  'kanban',
+  'calc',
+  'slider',
+  'pomodoro',
+  'word-count',
+  'attr-table',
+  'mermaid',
+] as const;
+
+const ROAM_PREFIX_ALTERNATION = ROAM_COMPONENT_PREFIXES.join('|');
+const ROAM_COMPONENT_INNER_RE = new RegExp(
+  `^(?:\\[\\[|(?:${ROAM_PREFIX_ALTERNATION})(?:$|[:\\s(]))`,
+  'i',
+);
+
+/**
+ * Returns true when the inner text of `{{...}}` is a Roam Research component
+ * (`{{[[...]]}}`, `{{TODO}}`, `{{DONE}}`, `{{query:...}}`, `{{embed:...}}`,
+ * `{{table}}`, `{{kanban}}`, `{{calc:...}}`, `{{slider}}`, `{{pomodoro}}`,
+ * `{{word-count}}`, `{{attr-table:...}}`, `{{mermaid}}`) rather than a cloze card.
+ */
+export function isRoamComponentToken(inner: string): boolean {
+  return ROAM_COMPONENT_INNER_RE.test(inner.trim());
+}
+
 export const ANKI_CLOZE_RE = /\{\{c(\d+)::([^}:]+)(?:::([^}]+))?\}\}/g;
-export const SIMPLE_CLOZE_RE = /\{\{(?!c\d+::)([^}:]+)(?:::([^}]+))?\}\}/g;
+export const SIMPLE_CLOZE_RE = new RegExp(
+  `\\{\\{(?!c\\d+::)(?!\\s*\\[\\[)(?!\\s*(?:${ROAM_PREFIX_ALTERNATION})(?:\\s*\\}\\}|\\s*:|\\s+|\\())([^}:]+)(?:::([^}]+))?\\}\\}`,
+  'gi',
+);
 export const WIKI_LINK_RE = /\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]+))?\]\]/g;
+
+/**
+ * Roam-style structured attribute syntax: key tightly bound to `::` followed by whitespace
+ * (e.g. `Author:: Andy Clark` or `Author:: {{Andy Clark}}`), distinct from Lectio
+ * concept flashcards (`概念 :: 定义`) which require spaces on both sides of `::`.
+ */
+export const ROAM_ATTRIBUTE_RE = /^([\w\u4e00-\u9fa5-]+)::\s+(.+)$/;
+
+/** Edit-time `;;` template selector trigger (while saved line-end `;;` stays a list recall card). */
+export const EDIT_TEMPLATE_TRIGGER_RE = /(?:^|\s);;([^\s;]*)$/;
+
+export interface ParsedRoamAttribute {
+  key: string;
+  rawValue: string;
+  plainValue: string;
+  lineIndex: number;
+  hasCloze: boolean;
+}
+
+export interface EditTemplateTriggerMatch {
+  query: string;
+  triggerIndex: number;
+}
 
 /**
  * Normalize shorthand `{{关键词}}` or `{{关键词::提示}}` into `{{c1::关键词::提示}}`
@@ -26,7 +83,8 @@ export function normalizeClozeSyntax(raw: string): string {
   }
   const hasExplicit = maxExplicit > 0;
   let autoIdx = hasExplicit ? maxExplicit + 1 : 1;
-  return raw.replace(SIMPLE_CLOZE_RE, (_match, ans: string, hint?: string) => {
+  return raw.replace(SIMPLE_CLOZE_RE, (match, ans: string, hint?: string) => {
+    if (isRoamComponentToken(ans)) return match;
     const idx = hasExplicit ? autoIdx++ : 1;
     const cleanAns = ans.trim();
     const cleanHint = hint?.trim();
@@ -63,7 +121,7 @@ export function parseClozeCards(raw: string): ParsedClozeSpec[] {
 export function clozeToPlain(text: string): string {
   return text
     .replace(ANKI_CLOZE_RE, (_m, _idx: string, ans: string) => ans)
-    .replace(SIMPLE_CLOZE_RE, (_m, ans: string) => ans);
+    .replace(SIMPLE_CLOZE_RE, (match, ans: string) => (isRoamComponentToken(ans) ? match : ans));
 }
 
 /** Format `{{c1::答案::提示}}` as `[答案]` for compact table/margin previews */
@@ -324,7 +382,11 @@ export function parseNoteInlineCards(noteId: string, body: string): ParsedInline
       }
     }
 
-    // 5. Concept card (`概念 :: 定义`)
+    // 5. Concept card (`概念 :: 定义`) — skip Roam `Key:: Val` attribute lines
+    if (ROAM_ATTRIBUTE_RE.test(line)) {
+      pushParentIfUseful();
+      continue;
+    }
     const conceptIdx = line.indexOf(' :: ');
     if (conceptIdx > 0) {
       const term = line.slice(0, conceptIdx).trim();
@@ -449,5 +511,78 @@ export function parseMarkdownImport(raw: string, fallbackTitle: string): ParsedM
     title: title || fallbackTitle,
     body: body.trim(),
     reference,
+  };
+}
+
+/**
+ * Parse a single line for Roam attribute syntax (`Key:: Value`).
+ * Returns null for Lectio concept cards (`概念 :: 定义`) because they have whitespace before `::`.
+ */
+export function parseRoamAttributeLine(
+  rawLine: string,
+  lineIndex = 0,
+): ParsedRoamAttribute | null {
+  const clean = stripBulletPrefix(rawLine.trim());
+  if (!clean) return null;
+  const match = ROAM_ATTRIBUTE_RE.exec(clean);
+  if (!match) return null;
+  const key = match[1]!.trim();
+  const rawValue = match[2]!.trim();
+  if (!key || !rawValue) return null;
+  return {
+    key,
+    rawValue,
+    plainValue: plainText(rawValue).trim(),
+    lineIndex,
+    hasCloze: parseClozeCards(rawValue).length > 0,
+  };
+}
+
+/**
+ * Extract all Roam `Key:: Value` attributes from a Markdown/Outliner document
+ * while ignoring fenced code blocks and preserving Lectio `概念 :: 定义` cards.
+ */
+export function parseRoamAttributes(markdown: string): ParsedRoamAttribute[] {
+  const attrs: ParsedRoamAttribute[] = [];
+  const lines = markdown.split(/\r?\n/);
+  let inCodeFence = false;
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i]!.trim();
+    if (trimmed.startsWith('```')) {
+      inCodeFence = !inCodeFence;
+      continue;
+    }
+    if (inCodeFence || !trimmed) continue;
+    const parsed = parseRoamAttributeLine(trimmed, i);
+    if (parsed) attrs.push(parsed);
+  }
+  return attrs;
+}
+
+/** Convert extracted Roam attributes into a plain key-value record suitable for `tag_rows`. */
+export function roamAttributesToRecord(
+  attrs: readonly ParsedRoamAttribute[],
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const attr of attrs) {
+    out[attr.key] = attr.plainValue;
+  }
+  return out;
+}
+
+/**
+ * Detect edit-time `;;` template selector trigger before the caret.
+ * Saved lines ending in `;;` with indented children remain list recall cards in `parseNoteInlineCards`.
+ */
+export function detectEditTemplateTrigger(
+  textBeforeCaret: string,
+): EditTemplateTriggerMatch | null {
+  const match = EDIT_TEMPLATE_TRIGGER_RE.exec(textBeforeCaret);
+  if (!match) return null;
+  const full = match[0]!;
+  const offset = full.startsWith(';;') ? 0 : 1;
+  return {
+    query: match[1] ?? '',
+    triggerIndex: match.index + offset,
   };
 }
