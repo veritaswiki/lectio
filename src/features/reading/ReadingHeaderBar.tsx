@@ -169,7 +169,7 @@ export function ReadingHeaderBar({
   );
 
   const enabledPosSet = new Set(readingPrefs.posEnabledTags);
-  const focusFadeActive = (isScrolledDeep || editingBlock !== null) && !infoOpen && !find.open;
+  const focusFadeActive = isScrolledDeep && !infoOpen && !find.open;
 
   const activeModes: Array<{ id: string; label: string; clear: () => void }> = [];
   if (audio.isSpeaking) activeModes.push({ id: 'tts', label: '朗读中', clear: audio.stopTts });

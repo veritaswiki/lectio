@@ -476,8 +476,6 @@ export function CardReaderView({
         <div
           className="card-read-editorial doc-prose card-read-prose"
           ref={previewRef}
-          onDoubleClick={() => setViewMode('edit')}
-          title="双击正文或点击右上角铅笔图标进入编辑"
         >
           {isCloze ? (
             <div className="card-read-flow-block is-cloze-flow">

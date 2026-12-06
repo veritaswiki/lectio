@@ -124,8 +124,8 @@
 @media (hover: hover) and (pointer: fine), (hover: none) and (pointer: none) and (min-width: 1025px) {
   .doc-bar-wrap .doc-meta-left,
   .doc-bar-wrap .doc-header-tools { transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out); }
-  .doc-bar-wrap.is-faded .doc-meta-left { opacity: 0.14; }
-  .doc-bar-wrap.is-faded .doc-header-tools { opacity: 0.26; }
+  .doc-bar-wrap.is-faded .doc-meta-left { opacity: 0.86; }
+  .doc-bar-wrap.is-faded .doc-header-tools { opacity: 0.88; }
   .doc-bar-wrap.is-faded:hover .doc-meta-left,
   .doc-bar-wrap.is-faded:hover .doc-header-tools,
   .doc-bar-wrap.is-faded:focus-within .doc-meta-left,

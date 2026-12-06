@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, LayoutDashboard, Pin } from 'lucide-react';
+import { ChevronDown, ChevronRight, LayoutDashboard, Pencil, Pin } from 'lucide-react';
 import {
   useEffect,
   useLayoutEffect,
@@ -22,6 +22,7 @@ export interface OutlinerRowProps {
   item: OutlinerTreeItem;
   ancestorIds: readonly string[];
   focused: boolean;
+  editing: boolean;
   focusMode: boolean;
   namespaceMode: NamespaceDisplayMode;
   refCount: number;
@@ -30,6 +31,8 @@ export interface OutlinerRowProps {
   allNodes?: readonly OutlinerNode[];
   onStartScopedReview?: (scope: ReviewScope) => void;
   onFocus: (nodeId: string) => void;
+  onStartEdit: (nodeId: string) => void;
+  onStopEdit: () => void;
   onChangeText: (nodeId: string, text: string, caretOffset?: number) => void;
   onKeyCommand: (
     e: KeyboardEvent<HTMLTextAreaElement>,
@@ -49,6 +52,7 @@ export function OutlinerRow({
   item,
   ancestorIds,
   focused,
+  editing,
   focusMode,
   namespaceMode,
   refCount,
@@ -57,6 +61,8 @@ export function OutlinerRow({
   allNodes,
   onStartScopedReview,
   onFocus,
+  onStartEdit,
+  onStopEdit,
   onChangeText,
   onKeyCommand,
   onToggleCollapse,
@@ -72,10 +78,10 @@ export function OutlinerRow({
   const { node, depth, hasChildren, childrenCount } = item;
 
   useEffect(() => {
-    if (focused && inputRef.current && document.activeElement !== inputRef.current) {
+    if (editing && inputRef.current && document.activeElement !== inputRef.current) {
       inputRef.current.focus();
     }
-  }, [focused]);
+  }, [editing]);
 
   useLayoutEffect(() => {
     const el = inputRef.current;
@@ -93,7 +99,7 @@ export function OutlinerRow({
       ro.disconnect();
       window.removeEventListener('resize', fit);
     };
-  }, [node.text, focused]);
+  }, [node.text, editing]);
 
   const attr = parseRoamAttributeLine(node.text);
   const widgets = useMemo(() => parseBlockWidgets(node.text), [node.text]);
@@ -102,12 +108,9 @@ export function OutlinerRow({
     () => refTokens.filter((t) => t.refType === 'embed'),
     [refTokens],
   );
-  const hasInlineLinks = node.text.includes('[[') || /(?:^|\s)#[a-zA-Z0-9_\u4e00-\u9fa5/-]+/.test(node.text);
-  const hasRichDisplay =
-    refTokens.length > 0 || hasInlineLinks || (namespaceMode !== 'full' && node.text.includes('/'));
-
   const renderedPreview = useMemo<ReactNode[] | null>(() => {
-    if (focused || !hasRichDisplay) return null;
+    // Invariant I1: Browse & Focus ALWAYS render read-only text; mount <textarea> ONLY in explicit Edit mode.
+    if (editing) return null;
     const renderPlainSegment = (seg: string, keyPrefix: string): ReactNode[] => {
       const formatted = formatTextNamespaces(seg, namespaceMode);
       const tokenRe = /\[\[([^\[\]]+)\]\]|(?<=^|[\s(（[【])#([a-zA-Z0-9_\u4e00-\u9fa5/-]{1,40})/g;
@@ -192,8 +195,11 @@ export function OutlinerRow({
     if (cursor < node.text.length) {
       parts.push(...renderPlainSegment(node.text.slice(cursor), 'tail'));
     }
+    if (parts.length === 0) {
+      parts.push(<span key="empty-ph" className="ol-empty-placeholder">空白块（按 E 编辑）</span>);
+    }
     return parts;
-  }, [focused, hasRichDisplay, localBlocksById, namespaceMode, node.id, node.text, onFocus, onZoom, pinboard, refTokens, toast]);
+  }, [editing, localBlocksById, namespaceMode, node.id, node.text, onFocus, onZoom, pinboard, refTokens, toast]);
 
   const handleBulletClick = (e: MouseEvent<HTMLButtonElement>) => {
     if (e.shiftKey) {
@@ -202,7 +208,12 @@ export function OutlinerRow({
       onShiftPin(node.id, node.text);
       return;
     }
-    onZoom(node.id);
+    // Invariant I2: single-clicking a bullet toggles collapse for branches and focuses leaves (never 0-row zoom!).
+    if (hasChildren) {
+      onToggleCollapse(node.id);
+    } else {
+      onFocus(node.id);
+    }
   };
 
   return (
@@ -260,12 +271,18 @@ export function OutlinerRow({
           type="button"
           className={`ol-bullet-btn${node.collapsed && hasChildren ? ' is-halo' : ''}`}
           title={
-            node.collapsed && hasChildren
-              ? `点击聚焦此分支（已折叠 ${childrenCount} 项）· Shift+Click 置顶到 Pinboard`
-              : '点击聚焦此分支 (Bullet Zoom) · Shift+Click 置顶到 Pinboard'
+            hasChildren
+              ? `点击折叠/展开子节点（${childrenCount} 项）· 双击聚焦分支 · Shift+Click 置顶`
+              : '点击选中此节点 · Shift+Click 置顶'
           }
-          aria-label="缩放进入此节点或按住 Shift 置顶"
+          aria-label={hasChildren ? '折叠或展开子节点' : '选中此节点'}
           onClick={handleBulletClick}
+          onDoubleClick={(e) => {
+            if (!hasChildren) return;
+            e.preventDefault();
+            e.stopPropagation();
+            onZoom(node.id);
+          }}
         >
           <span className="ol-bullet-dot" />
         </button>
@@ -276,13 +293,15 @@ export function OutlinerRow({
           {renderedPreview !== null ? (
             <div
               className="ol-rich-display"
-              role="button"
               tabIndex={0}
               onClick={() => onFocus(node.id)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
+                if (e.metaKey || e.ctrlKey || e.altKey) return;
+                const sel = window.getSelection();
+                const hasSel = Boolean(sel && !sel.isCollapsed && sel.toString().trim().length > 0);
+                if ((e.key === 'e' || e.key === 'E' || e.key === 'Enter') && !hasSel) {
                   e.preventDefault();
-                  onFocus(node.id);
+                  onStartEdit(node.id);
                 }
               }}
             >
@@ -294,9 +313,10 @@ export function OutlinerRow({
               rows={1}
               className="ol-input"
               value={node.text}
-              placeholder="输入想法、(( 块引用、Key:: Val 属性，或 ;; 插入模板…"
+              placeholder="记一条想法，输入 / 查看快捷操作…"
               aria-label="大纲节点内容"
               onFocus={() => onFocus(node.id)}
+              onBlur={() => onStopEdit()}
               onChange={(e) =>
                 onChangeText(node.id, e.target.value, e.target.selectionStart ?? undefined)
               }
@@ -377,6 +397,21 @@ export function OutlinerRow({
             }}
           >
             {refCount}
+          </button>
+        )}
+
+        {!editing && (
+          <button
+            type="button"
+            className="ol-pin-mini ol-edit-btn"
+            title="编辑此块 (按 E)"
+            aria-label="编辑此块"
+            onClick={(e) => {
+              e.stopPropagation();
+              onStartEdit(node.id);
+            }}
+          >
+            <Pencil size={11} strokeWidth={1.75} />
           </button>
         )}
 

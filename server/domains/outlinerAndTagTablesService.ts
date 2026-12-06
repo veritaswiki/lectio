@@ -13,6 +13,7 @@ import type { StoreContext } from '../db/context.ts';
 import { safeParseJson, uid } from '../db/rows.ts';
 import { NotFoundError, ValidationError } from '../errors.ts';
 import { createCardsBatch } from './cardsService.ts';
+import { syncBlocks } from './topicsBlocks.ts';
 import { updateNote } from './notesService.ts';
 import { syncBlockRefsForDoc } from './outlinerBlockRefsService.ts';
 import {
@@ -104,15 +105,32 @@ export function getOutlinerDoc(ctx: StoreContext, docId: string): OutlinerNode[]
     'SELECT * FROM outliner_blocks WHERE doc_id = ? ORDER BY ord ASC',
     docId,
   );
+  const note = ctx.queryGet<{ body: string; updated_at: number }>(
+    'SELECT body, updated_at FROM notes WHERE id = ?',
+    docId,
+  );
+  const topic = !note
+    ? ctx.queryGet<{ body: string; updated_at: number }>(
+        'SELECT body, updated_at FROM topics WHERE id = ?',
+        docId,
+      )
+    : undefined;
+
   if (existing.length > 0) {
-    return existing.map(mapOutlinerRow);
+    const maxBlockUpdated = existing.reduce(
+      (max, r) => Math.max(max, Number(r.updated_at ?? 0)),
+      0,
+    );
+    const topicStale =
+      Boolean(topic) &&
+      Number(topic!.updated_at ?? 0) > maxBlockUpdated &&
+      String(topic!.body ?? '').trim().length > 0;
+    if (!topicStale) {
+      return existing.map(mapOutlinerRow);
+    }
   }
 
-  // Bootstrap from existing Note or Topic markdown on first open
-  const note = ctx.queryGet<{ body: string }>('SELECT body FROM notes WHERE id = ?', docId);
-  const topic = !note
-    ? ctx.queryGet<{ body: string }>('SELECT body FROM topics WHERE id = ?', docId)
-    : undefined;
+  // Invariant I5: hydrate directly from canonical Note or Topic markdown
   const sourceBody = note?.body ?? topic?.body ?? '';
   const seeded = parseMarkdownToOutliner(docId, sourceBody);
   if (seeded.length === 0) {
@@ -202,6 +220,22 @@ export async function saveOutlinerDoc(
   if (note) {
     const res = await updateNote(ctx, docId, { body: markdown, reason: '大纲同步' });
     syncedCardsCount = res.synced_cards.length;
+  } else {
+    // Invariant I5: keep Topic canonical body + topic_blocks synchronized with outliner edits
+    const topic = ctx.queryGet<{ id: string }>('SELECT id FROM topics WHERE id = ?', docId);
+    if (topic) {
+      const syncNow = saved.reduce((max, n) => Math.max(max, Number(n.updated_at ?? 0)), Date.now());
+      ctx.inTransaction(() => {
+        ctx.execRun(
+          'UPDATE topics SET body = ?, updated_at = ?, last_edited_at = ? WHERE id = ?',
+          markdown,
+          syncNow,
+          syncNow,
+          docId,
+        );
+        syncBlocks(ctx, docId, markdown);
+      });
+    }
   }
   return { nodes: saved, synced_cards_count: syncedCardsCount };
 }

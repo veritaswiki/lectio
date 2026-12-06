@@ -222,13 +222,12 @@ export async function getOrCreateDailyNote(
       return { note: existing, created: false };
     }
   }
+  // Invariant I3: default daily template must NEVER contain flashcard syntax (::, <->, >>)
+  // so opening Daily Notes produces 0 synthetic FSRS flashcards.
   const template = [
-    `- 今日学习目标`,
-    `  - 完成临界记忆流复习与高优先级渐进阅读`,
-    `- 灵感与随手记`,
-    `  - 概念 :: 用双冒号或双向 <-> 直接沉淀闪卡`,
-    `- 今日复盘`,
-    `  - 最有价值的洞见 >> `,
+    `- 今日重点`,
+    `- 阅读与摘录`,
+    `- 随手记`,
   ].join('\n');
   const { note } = await createNote(ctx, {
     title,

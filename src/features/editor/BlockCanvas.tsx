@@ -16,6 +16,11 @@ import {
   splitBlockAt,
   splitBody,
 } from '../../../shared/blocks.ts';
+import {
+  INITIAL_BLOCK_INTERACTION_STATE,
+  reduceBlockInteraction,
+  type BlockInteractionState,
+} from '../../../shared/editorInteractionState.ts';
 import type { DocBlock, Extract } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
 import { extractSentenceFromBlockRange } from '../../lib/domTextMap.ts';
@@ -24,6 +29,7 @@ import { BlockRow, type OverlaySignal } from './BlockRow.tsx';
 import { caretFromPoint, closestBlock, wordAtRange } from './caret.ts';
 import { parseBlock } from './markdown.ts';
 import { SlashMenu, type SlashCommandItem } from './SlashMenu.tsx';
+import { useBlockFocusKey } from './useBlockFocusKey.ts';
 import { useBlockHistory } from './useBlockHistory.ts';
 import { useVirtualBlocks } from './useVirtualBlocks.ts';
 import { WikiSuggest, type WikiCandidate, type WikiOption } from './WikiSuggest.tsx';
@@ -100,8 +106,13 @@ export function BlockCanvas({
   const proseRef = externalProseRef ?? internalProseRef;
 
   const history = useBlockHistory(body);
+  const [interaction, setInteraction] = useState<BlockInteractionState>(
+    INITIAL_BLOCK_INTERACTION_STATE,
+  );
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [overlay, setOverlay] = useState<OverlaySignal>({ slash: null, wiki: null });
+  const focusedIndex =
+    interaction.focusedBlockId !== null ? Number(interaction.focusedBlockId) : null;
   const [slashIdx, setSlashIdx] = useState(0);
   const [wikiIdx, setWikiIdx] = useState(0);
 
@@ -115,6 +126,7 @@ export function BlockCanvas({
     if (entityRef.current !== entityId) {
       entityRef.current = entityId;
       history.reset(body);
+      setInteraction(INITIAL_BLOCK_INTERACTION_STATE);
       setEditingIndex(null);
       setOverlay({ slash: null, wiki: null });
     } else if (body !== history.text && editingIndex === null) {
@@ -237,6 +249,7 @@ export function BlockCanvas({
 
   const handleExitEdit = useCallback(() => {
     setEditingIndex(null);
+    setInteraction((prev) => reduceBlockInteraction(prev, { type: 'BLUR_COMMIT' }).state);
     setOverlay({ slash: null, wiki: null });
   }, []);
 
@@ -336,8 +349,13 @@ export function BlockCanvas({
   const handleStartEditBlock = useCallback((idx: number) => {
     caretRef.current = null;
     caretEdgeRef.current = 'end';
+    setInteraction((prev) =>
+      reduceBlockInteraction(prev, { type: 'EXPLICIT_EDIT', blockId: String(idx) }).state,
+    );
     setEditingIndex(idx);
   }, []);
+
+  useBlockFocusKey(interaction, editingIndex, handleStartEditBlock, setInteraction);
 
   const handleMouseUp = useCallback(
     (event: ReactMouseEvent<HTMLDivElement>) => {
@@ -394,9 +412,10 @@ export function BlockCanvas({
         }
       }
 
-      caretRef.current = caret;
-      caretEdgeRef.current = caret ? null : 'end';
-      setEditingIndex(idx);
+      // Invariant I1 (Browse-First): single click focuses block only; NEVER hijacks into edit mode.
+      setInteraction((prev) =>
+        reduceBlockInteraction(prev, { type: 'SINGLE_CLICK_TEXT', blockId: String(idx) }).state,
+      );
     },
     [
       docBlocks,
@@ -423,11 +442,10 @@ export function BlockCanvas({
       }
       const idx = Number(target.dataset.blockIndex);
       if (Number.isNaN(idx)) return;
-      const caret = caretFromPoint(event.clientX, event.clientY, target);
-      caretRef.current = caret;
-      caretEdgeRef.current = caret ? null : 'end';
-      window.getSelection()?.removeAllRanges();
-      setEditingIndex(idx);
+      // Invariant I1: preserve native double-click word selection; never jump into edit mode.
+      setInteraction((prev) =>
+        reduceBlockInteraction(prev, { type: 'DOUBLE_CLICK_TEXT', blockId: String(idx) }).state,
+      );
     },
     [editingIndex],
   );
@@ -463,7 +481,7 @@ export function BlockCanvas({
         isEditing={isEditing}
         isCurrent={currentBlock === i && !isEditing}
         isReadPoint={readPointOffset >= 0 && i === readPointOffset}
-        isReaderFocused={readerFocusBlock === i}
+        isReaderFocused={readerFocusBlock === i || (focusedIndex === i && !isEditing)}
         isSpeaking={speakingBlock === i}
         extractHighlights={highlightsByBlock.get(i)}
         bionicMode={bionicMode}

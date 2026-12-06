@@ -95,6 +95,7 @@ export interface OutlinerState {
   proseDraft: string;
   zoomRootId: string | null;
   focusedNodeId: string | null;
+  editingNodeId: string | null;
   focusMode: boolean;
   namespaceMode: NamespaceDisplayMode;
   saveState: OutlinerSaveState;
@@ -122,6 +123,8 @@ export type OutlinerAction =
   | { type: 'TOGGLE_COLLAPSE'; nodeId: string; collapsed?: boolean }
   | { type: 'ZOOM_TO'; nodeId: string | null }
   | { type: 'FOCUS_NODE'; nodeId: string | null }
+  | { type: 'START_EDIT_NODE'; nodeId: string }
+  | { type: 'STOP_EDIT_NODE' }
   | { type: 'MOVE_FOCUS'; delta: -1 | 1 }
   | { type: 'MOVE_SIBLING'; nodeId: string; delta: -1 | 1 }
   | { type: 'TOGGLE_FOCUS_MODE' }

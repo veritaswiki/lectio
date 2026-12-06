@@ -377,6 +377,11 @@ export function OutlinerWorkspace({
         }
       }
 
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        dispatch({ type: 'STOP_EDIT_NODE' });
+        return;
+      }
       if (e.key === 'Tab') {
         e.preventDefault();
         dispatch({ type: e.shiftKey ? 'OUTDENT_NODE' : 'INDENT_NODE', nodeId });
@@ -416,6 +421,7 @@ export function OutlinerWorkspace({
         breadcrumb={breadcrumb}
         zoomRootId={state.zoomRootId}
         viewMode={state.viewMode}
+        hideViewModeToggle={docKind === 'topic'}
         focusMode={state.focusMode}
         saveState={state.saveState}
         attrCount={detectedAttrs.length}
@@ -450,6 +456,7 @@ export function OutlinerWorkspace({
                 item={item}
                 ancestorIds={ancestorsOf(item.node.id, item.depth)}
                 focused={state.focusedNodeId === item.node.id}
+                editing={state.editingNodeId === item.node.id}
                 focusMode={state.focusMode}
                 namespaceMode={state.namespaceMode}
                 refCount={refCounts[item.node.id] ?? 0}
@@ -458,6 +465,8 @@ export function OutlinerWorkspace({
                 allNodes={state.nodes}
                 onStartScopedReview={onStartScopedReview}
                 onFocus={(id) => dispatch({ type: 'FOCUS_NODE', nodeId: id })}
+                onStartEdit={(id) => dispatch({ type: 'START_EDIT_NODE', nodeId: id })}
+                onStopEdit={() => dispatch({ type: 'STOP_EDIT_NODE' })}
                 onChangeText={(nodeId, text, caretOffset) =>
                   dispatch({ type: 'UPDATE_TEXT', nodeId, text, caretOffset })
                 }
@@ -481,7 +490,7 @@ export function OutlinerWorkspace({
         <div className="ol-template-pop" role="listbox" aria-label="块引用实时补全">
           <div className="ol-template-head">
             <Link2 size={12} strokeWidth={1.75} />
-            <span>键入 (( 检索块引用（Enter 插入引用 · ⇧Enter 插入活嵌入 · Esc 关闭）</span>
+            <span>块引用补全（Enter 插入引用 · ⇧Enter 插入活嵌入 · Esc 关闭）</span>
           </div>
           {blockRefHits.length === 0 ? (
             <div className="ol-refs-empty">未找到匹配块，继续输入关键词…</div>
@@ -506,7 +515,7 @@ export function OutlinerWorkspace({
                 <button
                   type="button"
                   className="ol-embed-insert-btn mono"
-                  title="以 {{[[embed]]: ((uid))}} 活嵌入插入"
+                  title="以活嵌入形式插入"
                   onClick={() =>
                     dispatch({
                       type: 'INSERT_BLOCK_REF',
@@ -528,7 +537,7 @@ export function OutlinerWorkspace({
         <div className="ol-template-pop" role="listbox" aria-label="模板选择">
           <div className="ol-template-head">
             <Sparkles size={12} strokeWidth={1.75} />
-            <span>键入 ;; 触发 roam/templates 模板插槽（Enter 插入 · Esc 关闭）</span>
+            <span>模板插槽（Enter 插入 · Esc 关闭）</span>
           </div>
           {templateMatches.map((tpl) => (
             <button
@@ -552,9 +561,7 @@ export function OutlinerWorkspace({
       )}
 
       <footer className="ol-footer mono">
-        <span>
-          Tab 缩进 · (( 块引 · ;; 模板 · Ctrl+, 多版本 · Ctrl+C Ctrl+L 命名空间({state.namespaceMode})
-        </span>
+        <span>按 E 编辑当前块 · Tab 缩进</span>
         <span className="ol-footer-count tabular-nums">{state.nodes.length} 块</span>
       </footer>
     </section>
