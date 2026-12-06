@@ -1,6 +1,7 @@
 import {
   Library,
   Moon,
+  Pin,
   Plus,
   Search,
   Settings,
@@ -8,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { type DragEvent, useState } from 'react';
+import { usePinboard } from '../features/pinboard/PinboardContext.tsx';
 import { fmtCompactCount } from '../ui/Formatters.ts';
 import { AnimatedIconSwap } from '../ui/motion.ts';
 import { MODULE_BY_ID } from './moduleRegistry.ts';
@@ -75,6 +77,8 @@ export function AppTopbar({
   onPrefetchCapture,
   onOpenCapture,
 }: AppTopbarProps) {
+  const pinboard = usePinboard();
+  const pinCount = pinboard?.state.items.length ?? 0;
   const [dragTabId, setDragTabId] = useState<string | null>(null);
   const [overTabId, setOverTabId] = useState<string | null>(null);
 
@@ -223,6 +227,26 @@ export function AppTopbar({
           <span className="topbar-search-label">搜索</span>
           <kbd className="topbar-kbd">⌘K</kbd>
         </button>
+
+        {pinboard?.enabled && (
+          <button
+            type="button"
+            className={`icon-btn topbar-quiet-btn pin-topbar-btn${pinCount > 0 ? ' is-on' : ''}`}
+            data-pin-topbar-trigger="true"
+            title={pinCount > 0 ? `已置顶 ${pinCount} 项 · 点击置顶今日日记` : '置顶今日日记（Quick-Look Pin）'}
+            aria-label={pinCount > 0 ? `已置顶 ${pinCount} 张卡片，点击打开今日日记` : '置顶今日日记'}
+            onClick={() => {
+              if (pinboard.state.mode === 'collapsed_mobile' && pinCount > 0) {
+                pinboard.setMobileSheetOpen(!pinboard.state.mobileSheetOpen);
+              } else {
+                void pinboard.pinDailyNote();
+              }
+            }}
+          >
+            <Pin size={14} strokeWidth={1.75} />
+            {pinCount > 0 && <span className="pin-topbar-count num">{pinCount}</span>}
+          </button>
+        )}
 
         <button
           type="button"

@@ -26,6 +26,8 @@ export interface SelectionBarProps {
   onSynthesizeNote: () => void;
   onLookupWord: (word: string) => void;
   onSplitTopic: () => void;
+  onExtractAndPin?: () => void;
+  onAppendToPinnedNote?: () => void;
 }
 
 export function SelectionBar({
@@ -40,6 +42,8 @@ export function SelectionBar({
   onSynthesizeNote,
   onLookupWord,
   onSplitTopic,
+  onExtractAndPin,
+  onAppendToPinnedNote,
 }: SelectionBarProps) {
   const barRef = useRef<HTMLDivElement | null>(null);
   const [barSize, setBarSize] = useState({ w: 280, h: 40 });
@@ -185,6 +189,28 @@ export function SelectionBar({
             <span>摘录并进入</span>
             <kbd className="selection-kbd">⇧⌥X</kbd>
           </button>
+          {onExtractAndPin && (
+            <button
+              type="button"
+              role="menuitem"
+              disabled={busy}
+              title="摘录并在侧边浮窗固定，边读边记"
+              onClick={() => runMore(onExtractAndPin)}
+            >
+              <span>摘录并 Pin</span>
+            </button>
+          )}
+          {onAppendToPinnedNote && (
+            <button
+              type="button"
+              role="menuitem"
+              disabled={busy}
+              title="追加为引用块并带来源双链到当前置顶笔记"
+              onClick={() => runMore(onAppendToPinnedNote)}
+            >
+              <span>引用到置顶笔记</span>
+            </button>
+          )}
           <button
             type="button"
             role="menuitem"

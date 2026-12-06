@@ -7,7 +7,6 @@
 .lineage-child-chip.is-card-item.is-cloze { border-color: color-mix(in srgb, var(--accent) 26%, var(--border)); }
 .lineage-child-chip.is-card-item.is-vocab { border-color: color-mix(in srgb, var(--cobalt) 28%, var(--border)); }
 .lineage-child-chip.is-card-item.is-qa { border-color: var(--amber-line); }
-
 .lineage-card-tag {
   flex-shrink: 0;
   display: inline-flex;
@@ -29,11 +28,7 @@
 
 .lineage-child-chip.is-qa .lineage-card-tag { background: var(--amber-tint); color: var(--amber); }
 .btn.is-danger-ghost { color: var(--danger); }
-
-.btn.is-danger-ghost:hover {
-  border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
-  background: var(--danger-soft);
-}
+.btn.is-danger-ghost:hover { border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); background: var(--danger-soft); }
 
 /* ── Unified Classic Minimalist Icon Toolbar ────────────────────── */
 .doc-tool-btn {
@@ -52,11 +47,9 @@
 
 .doc-tool-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--ink-1); }
 .doc-tool-btn:active:not(:disabled) { transform: scale(0.95); }
-
 .doc-tool-btn.is-on,
 .doc-tool-btn[data-open] { background: var(--accent-soft); color: var(--accent); }
 .doc-tool-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-
 .tts-rate-opt {
   height: 26px;
   padding: 0 9px;
@@ -121,7 +114,6 @@
 
 .reading-margin-rail-toggle:hover .reading-edge-handle-bar,
 .reading-margin-rail-toggle:focus-visible .reading-edge-handle-bar { opacity: 0; }
-
 .reading-margin-rail-toggle:hover .reading-edge-handle-ico,
 .reading-margin-rail-toggle:focus-visible .reading-edge-handle-ico { opacity: 1; transform: translateX(0); }
 .reading-margin-rail-toggle.is-open-other { opacity: 0.65; color: var(--accent); }
@@ -153,21 +145,8 @@
 }
 
 .pos-legend-chip:hover { opacity: 0.92; background: var(--bg-hover); color: var(--ink-1); }
-
-.pos-legend-chip.is-on {
-  opacity: 1;
-  background: var(--bg-sheet);
-  border-color: var(--border-strong);
-  color: var(--ink-1);
-}
-
-.pos-legend-sample {
-  font-weight: 600;
-  text-decoration: underline;
-  text-decoration-thickness: 1.75px;
-  text-underline-offset: 2px;
-}
-
+.pos-legend-chip.is-on { opacity: 1; background: var(--bg-sheet); border-color: var(--border-strong); color: var(--ink-1); }
+.pos-legend-sample { font-weight: 600; text-decoration: underline; text-decoration-thickness: 1.75px; text-underline-offset: 2px; }
 .pos-legend-chip.is-pos-noun .pos-legend-sample { text-decoration-color: var(--pos-noun, #2563EB); }
 .pos-legend-chip.is-pos-verb .pos-legend-sample { text-decoration-color: var(--pos-verb, #059669); }
 .pos-legend-chip.is-pos-adj .pos-legend-sample { text-decoration-color: var(--pos-adj, #D97706); }
@@ -175,7 +154,6 @@
 .pos-legend-chip.is-pos-prep .pos-legend-sample { text-decoration-color: var(--pos-prep, #0891B2); }
 .pos-legend-chip.is-pos-conj .pos-legend-sample { text-decoration-color: var(--pos-conj, #E11D48); }
 .pos-legend-chip.is-pos-pron .pos-legend-sample { text-decoration-color: var(--pos-pron, #4F46E5); }
-
 .pos-legend-subkey {
   display: inline-flex;
   align-items: center;
@@ -201,7 +179,6 @@
 }
 
 .pos-legend-sep { color: var(--ink-3); }
-
 .pos-legend-reset {
   height: 24px;
   padding: 0 7px;
@@ -222,7 +199,6 @@
 
 /* ── Direct Card Reader & Editor View ───────────────────────────── */
 .card-read-scroll { padding-top: 24px; }
-
 .card-read-sheet {
   width: 100%;
   max-width: 100%;
@@ -264,7 +240,6 @@
 }
 
 .card-read-back-btn:hover { background: var(--bg-hover); color: var(--ink-1); }
-
 .card-read-kind {
   display: inline-flex;
   align-items: center;
@@ -276,7 +251,6 @@
 }
 
 .card-read-title { margin: 0; word-break: break-word; }
-
 .card-read-meta-row {
   display: flex;
   align-items: center;
@@ -294,13 +268,7 @@
   color: var(--ink-3);
 }
 
-.card-read-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex-wrap: wrap;
-}
-
+.card-read-actions { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
 .card-read-practice-btn {
   display: inline-flex;
   align-items: center;
@@ -329,7 +297,6 @@
 }
 
 .card-read-tag-text { color: var(--ink-3); }
-
 .card-read-done-btn {
   display: inline-flex;
   align-items: center;
@@ -341,7 +308,6 @@
 
 .card-read-body { display: flex; flex-direction: column; gap: 22px; }
 .card-read-body.is-edit-body { padding-top: 4px; }
-
 .card-read-editorial {
   max-width: 100%;
   margin: 0;
@@ -355,7 +321,6 @@
 .card-read-flow-block { white-space: pre-wrap; word-break: break-word; }
 .card-read-flow-block.is-cloze-flow { line-height: var(--read-leading, 1.72); }
 .card-read-flow-lead { display: flex; flex-direction: column; gap: 12px; }
-
 .card-read-flow-answer {
   display: flex;
   flex-direction: column;
@@ -367,7 +332,6 @@
 
 .card-read-p { margin: 0; word-break: break-word; }
 .card-read-p.is-lead { font-weight: 500; color: var(--ink-1); }
-
 .card-read-editorial-foot {
   margin-top: 4px;
   padding-top: 16px;
@@ -378,16 +342,8 @@
 }
 
 .card-read-section { display: flex; flex-direction: column; gap: 8px; }
-
-.card-read-section-label {
-  font-size: var(--text-xs);
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  color: var(--ink-3);
-}
-
+.card-read-section-label { font-size: var(--text-xs); font-weight: 600; letter-spacing: 0.01em; color: var(--ink-3); }
 .card-read-prose { font-size: var(--read-size, 18px); line-height: var(--read-leading, 1.72); color: var(--ink-1); }
-
 .card-read-cloze-preview {
   padding: 16px 18px;
   border-radius: var(--r-md);
@@ -408,16 +364,8 @@
 }
 
 .card-read-cloze-mark.is-target { background: var(--accent-soft); border-bottom-color: var(--accent); }
-
-.card-read-cloze-tag {
-  font-size: 0.72em;
-  color: var(--accent);
-  margin-right: 4px;
-  font-weight: 600;
-}
-
+.card-read-cloze-tag { font-size: 0.72em; color: var(--accent); margin-right: 4px; font-weight: 600; }
 .card-read-cloze-hint { font-size: 0.78em; color: var(--ink-3); margin-left: 4px; }
-
 .card-read-editor {
   width: 100%;
   min-height: 112px;
@@ -431,7 +379,6 @@
 
 .card-read-editor:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .card-read-editor.is-back { background: var(--bg-surface); }
-
 .card-read-occlusion-frame {
   position: relative;
   width: 100%;
@@ -442,7 +389,6 @@
 }
 
 .card-read-occlusion-img { display: block; width: 100%; height: auto; }
-
 .card-read-occlusion-box {
   position: absolute;
   border: 1.5px solid var(--cobalt);
@@ -454,11 +400,7 @@
   padding: 2px 4px;
 }
 
-.card-read-occlusion-box.is-target {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 20%, transparent);
-}
-
+.card-read-occlusion-box.is-target { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 20%, transparent); }
 .card-read-occlusion-lbl {
   padding: 1px 5px;
   border-radius: 3px;
@@ -474,14 +416,7 @@
 }
 
 .card-read-tags-section { padding-top: 8px; border-top: 1px solid var(--border); }
-
-.card-read-tags-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
+.card-read-tags-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .card-read-tag-chip {
   display: inline-flex;
   align-items: center;
@@ -496,7 +431,6 @@
 
 .card-read-tag-chip.is-deck { color: var(--ink-3); background: transparent; }
 .card-read-tag-add { display: inline-flex; align-items: center; }
-
 .card-read-tag-input {
   height: 24px;
   width: 116px;
@@ -510,7 +444,6 @@
 
 .card-read-tag-input:focus { outline: none; border-style: solid; border-color: var(--accent); }
 .card-read-ref { margin: 4px 0 0; font-size: var(--text-xs); color: var(--ink-3); }
-
 .card-read-lint {
   padding: 12px 14px;
   border-radius: var(--r-md);
@@ -522,7 +455,6 @@
 }
 
 .card-read-lint-score { font-size: var(--text-xs); color: var(--ink-3); font-weight: 600; }
-
 .card-read-lint-list {
   margin: 0;
   padding-left: 16px;
@@ -559,7 +491,6 @@
 }
 
 .ex-linked-card-chip:hover { background: var(--bg-hover); }
-
 .ex-linked-card-edit {
   flex: 0 0 auto;
   width: 24px;
@@ -577,7 +508,6 @@
 .ex-linked-card-chip.is-vocab .ex-linked-card-edit { color: var(--cobalt); }
 .ex-linked-card-chip.is-qa .ex-linked-card-edit { color: var(--accent); }
 .ex-linked-card-edit:hover { background: var(--accent-soft); opacity: 1; }
-
 .ex-linked-card-main {
   flex: 1;
   min-width: 0;
@@ -642,28 +572,19 @@
 .margin-scrim { display: none; }
 
 @media (min-width: 1081px) {
-  .margin-rail[data-dock='right'][data-state='open'] {
-    animation: ui-margin-right-in var(--dur-base) var(--ease-out) both;
-  }
-
+  .margin-rail[data-dock='right'][data-state='open'] { animation: ui-margin-right-in var(--dur-base) var(--ease-out) both; }
   .margin-rail[data-dock='right'][data-state='closing'] {
     animation: ui-margin-right-out var(--dur-exit) var(--ease-exit) both;
     pointer-events: none;
   }
 
-  .margin-rail[data-dock='left'][data-state='open'] {
-    animation: ui-margin-left-in var(--dur-base) var(--ease-out) both;
-  }
-
+  .margin-rail[data-dock='left'][data-state='open'] { animation: ui-margin-left-in var(--dur-base) var(--ease-out) both; }
   .margin-rail[data-dock='left'][data-state='closing'] {
     animation: ui-margin-left-out var(--dur-exit) var(--ease-exit) both;
     pointer-events: none;
   }
 
-  .margin-rail[data-dock='bottom'][data-state='open'] {
-    animation: ui-margin-bottom-in var(--dur-base) var(--ease-out) both;
-  }
-
+  .margin-rail[data-dock='bottom'][data-state='open'] { animation: ui-margin-bottom-in var(--dur-base) var(--ease-out) both; }
   .margin-rail[data-dock='bottom'][data-state='closing'] {
     animation: ui-margin-bottom-out var(--dur-exit) var(--ease-exit) both;
     pointer-events: none;
@@ -681,18 +602,9 @@
   }
 
   .margin-scrim[data-state='open'] { animation: ui-scrim-in var(--dur-base) var(--ease-out) both; }
-
-  .margin-scrim[data-state='closing'] {
-    animation: ui-scrim-out var(--dur-exit) var(--ease-exit) both;
-    pointer-events: none;
-  }
-
+  .margin-scrim[data-state='closing'] { animation: ui-scrim-out var(--dur-exit) var(--ease-exit) both; pointer-events: none; }
   .margin-rail[data-state='open'] { animation: ui-margin-sheet-in var(--dur-emphasis) var(--ease-out) both; }
-
-  .margin-rail[data-state='closing'] {
-    animation: ui-margin-sheet-out var(--dur-fast) var(--ease-exit) both;
-    pointer-events: none;
-  }
+  .margin-rail[data-state='closing'] { animation: ui-margin-sheet-out var(--dur-fast) var(--ease-exit) both; pointer-events: none; }
 }
 
 .selection-bar[data-state='closing'],

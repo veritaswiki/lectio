@@ -21,12 +21,7 @@
   flex-direction: column;
 }
 
-.workspace-stage {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-}
+.workspace-stage { flex: 1; min-width: 0; min-height: 0; display: flex; }
 
 /* ── Topbar (46px translucent stone/nocturne veil, sculpted segmented nav) ── */
 .topbar {
@@ -45,18 +40,9 @@
 }
 
 .topbar.is-quiet-mode { border-bottom-color: var(--border-subtle); }
-
-.topbar-left,
-.topbar-right {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
+.topbar-left, .topbar-right { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .topbar-left { justify-self: start; width: 100%; overflow: hidden; }
 .topbar-right { justify-self: end; flex: 0 0 auto; }
-
 .topbar-nav {
   display: inline-flex;
   align-items: center;
@@ -70,7 +56,6 @@
 }
 
 [data-theme='dark'] .topbar-nav { box-shadow: inset 0 1px 2px rgba(2, 6, 14, 0.35); }
-
 .topbar-nav-item {
   display: inline-flex;
   align-items: center;
@@ -93,16 +78,8 @@
 .topbar-nav-item:hover:not(.is-active) { color: var(--ink-1); }
 .topbar-nav-item.is-active { background: var(--bg-sheet); color: var(--ink-1); box-shadow: var(--shadow-xs); }
 .topbar-nav-item:active { transform: scale(var(--press-scale)); }
-
-.topbar-nav-cnt {
-  font-size: var(--text-xs);
-  color: var(--ink-3);
-  opacity: 0.78;
-  line-height: 1;
-}
-
+.topbar-nav-cnt { font-size: var(--text-xs); color: var(--ink-3); opacity: 0.78; line-height: 1; }
 .topbar-nav-item.is-active .topbar-nav-cnt { color: var(--accent); opacity: 1; }
-
 .topbar-sep {
   width: 1px;
   height: 14px;
@@ -134,7 +111,6 @@
 }
 
 .doc-tabs::-webkit-scrollbar { display: none; }
-
 .doc-tab {
   display: inline-flex;
   align-items: center;
@@ -151,7 +127,6 @@
 }
 
 .doc-tab:hover { background: var(--bg-hover); color: var(--ink-1); }
-
 .doc-tab.is-active {
   background: var(--bg-sheet);
   border-color: var(--border);
@@ -160,7 +135,6 @@
 }
 
 .doc-tab.is-drag-over { border-color: var(--accent); background: var(--accent-soft); color: var(--ink-1); }
-
 .doc-tab-btn {
   font-size: var(--text-sm);
   font-weight: 500;
@@ -197,7 +171,6 @@
 .icon-btn.is-on,
 .icon-btn[data-open] { background: var(--bg-hover); color: var(--ink-1); }
 .icon-btn:active:not(:disabled) { transform: scale(var(--press-scale-icon)); }
-
 .btn {
   display: inline-flex;
   align-items: center;
@@ -228,7 +201,6 @@
 }
 
 .btn:active:not(:disabled) { transform: scale(var(--press-scale)); }
-
 .btn:disabled {
   background: var(--bg-surface);
   border-color: var(--border);
@@ -238,29 +210,10 @@
   cursor: default;
 }
 
-.btn-ghost {
-  background: transparent;
-  border-color: transparent;
-  color: var(--ink-2);
-  box-shadow: none;
-}
-
-.btn-ghost:hover:not(:disabled) {
-  background: var(--bg-hover);
-  border-color: transparent;
-  color: var(--ink-1);
-  box-shadow: none;
-}
-
-.btn-solid {
-  background: var(--ink-1);
-  border-color: var(--ink-1);
-  color: var(--bg-sheet);
-  box-shadow: var(--shadow-xs);
-}
-
+.btn-ghost { background: transparent; border-color: transparent; color: var(--ink-2); box-shadow: none; }
+.btn-ghost:hover:not(:disabled) { background: var(--bg-hover); border-color: transparent; color: var(--ink-1); box-shadow: none; }
+.btn-solid { background: var(--ink-1); border-color: var(--ink-1); color: var(--bg-sheet); box-shadow: var(--shadow-xs); }
 .btn-solid:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--accent-on); }
-
 .btn-solid:disabled {
   background: var(--bg-surface);
   border-color: var(--border-strong);
@@ -286,7 +239,6 @@
 
 .btn-danger-solid { background: var(--danger); border-color: var(--danger); color: #ffffff; }
 .btn-danger-solid:hover:not(:disabled) { opacity: 0.92; }
-
 .btn-capture {
   height: 29px;
   padding: 0 12px;
@@ -314,7 +266,6 @@
 }
 
 .btn-cmd:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--border-strong); color: var(--ink-1); }
-
 .topbar-kbd {
   display: inline-flex;
   align-items: center;
@@ -341,7 +292,6 @@
 
 .btn-link:hover { color: var(--ink-1); background: var(--bg-hover); }
 .btn-link.is-danger:hover { color: var(--danger); }
-
 .stepper {
   display: inline-flex;
   align-items: center;
@@ -367,7 +317,6 @@
 .stepper-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--ink-1); }
 .stepper-btn:active:not(:disabled) { background: color-mix(in srgb, var(--ink-1) 7%, transparent); }
 .stepper-btn:disabled { opacity: 0.32; cursor: default; }
-
 .stepper-val {
   min-width: 46px;
   text-align: center;
@@ -410,7 +359,6 @@
 }
 
 .textarea-in { min-height: 96px; resize: vertical; line-height: 1.62; }
-
 .seg {
   display: inline-flex;
   border: 1px solid var(--border);
@@ -447,7 +395,6 @@
 
 [data-theme='dark'] .ui-seg { box-shadow: inset 0 1px 2px rgba(2, 6, 14, 0.32); }
 .ui-seg.is-full { display: flex; width: 100%; }
-
 .ui-seg-indicator {
   position: absolute;
   top: 0;
@@ -489,7 +436,6 @@
 
 /* ── Zero-Dep Tabs (GPU Spring Underline Indicator) ─────────────── */
 .ui-tabs { display: flex; flex-direction: column; min-width: 0; }
-
 .ui-tabs-list {
   position: relative;
   display: flex;
@@ -501,8 +447,6 @@
 }
 
 .ui-tabs-list::-webkit-scrollbar { display: none; }
-.ui-tabs-rail .ui-tabs-list { border-bottom: 0; gap: 4px; }
-
 .ui-tabs-tab {
   position: relative;
   display: inline-flex;
@@ -518,13 +462,11 @@
   transition: color var(--t-fast);
 }
 
-.ui-tabs-rail .ui-tabs-tab { height: 46px; padding: 0 8px; }
 .ui-tabs-label { display: inline-flex; align-items: center; gap: 5px; }
 .ui-tabs-count { font-size: var(--text-xs); color: var(--ink-3); opacity: 0.72; }
 .ui-tabs-tab:hover { color: var(--ink-1); }
 .ui-tabs-tab[data-selected] { color: var(--ink-1); }
 .ui-tabs-tab[data-selected] .ui-tabs-count { color: var(--accent); opacity: 1; }
-
 .ui-tabs-indicator {
   position: absolute;
   bottom: 0;
@@ -573,14 +515,7 @@
 }
 
 .ui-switch[data-checked] .ui-switch-thumb { transform: translate3d(15px, 0, 0); background: #ffffff; }
-
-.customizer-switch-group {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px 18px;
-}
-
+.customizer-switch-group { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 18px; }
 .switch-field {
   display: inline-flex;
   align-items: center;
@@ -595,4 +530,3 @@
 .field-stack label { font-size: var(--text-sm); color: var(--ink-2); font-weight: 500; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
 .span-2 { grid-column: span 2; }
-

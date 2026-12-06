@@ -1,3 +1,4 @@
+import { CalendarDays, Pin } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { parseNoteInlineCards } from '../../../shared/parser.ts';
 import type { AtomicNote, Topic } from '../../../shared/types.ts';
@@ -5,6 +6,7 @@ import { api } from '../../api/client.ts';
 import { errorMessage } from '../../ui/Formatters.ts';
 import { UiSegmentedControl } from '../../ui/Primitives.tsx';
 import type { ToastFn } from '../../ui/Toast.tsx';
+import { usePinboard } from '../pinboard/PinboardContext.tsx';
 
 export type MarginNoteMode = 'new' | 'edit' | 'append';
 
@@ -43,6 +45,7 @@ export function MarginNoteSynthTab({
   onOpenNoteInStudio,
   toast,
 }: MarginNoteSynthTabProps) {
+  const pinboard = usePinboard();
   const [synthBusy, setSynthBusy] = useState(false);
 
   const inlineCardsCount = useMemo(
@@ -151,8 +154,32 @@ export function MarginNoteSynthTab({
     }
   };
 
+  const selectedNote = notes.find((n) => n.id === targetNoteId) ?? null;
+
   return (
     <div className="margin-pane note-synth">
+      {pinboard?.enabled && (
+        <div className="pin-synth-actions">
+          {effectiveSynthMode !== 'new' && selectedNote && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => pinboard.pinItem({ kind: 'note', id: selectedNote.id }, selectedNote.title)}
+            >
+              <Pin size={12} strokeWidth={1.75} />
+              <span>浮窗边读边写</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => void pinboard.pinDailyNote()}
+          >
+            <CalendarDays size={12} strokeWidth={1.75} />
+            <span>置顶今日日记</span>
+          </button>
+        </div>
+      )}
       {notes.length > 0 && (
         <UiSegmentedControl<MarginNoteMode>
           value={effectiveSynthMode}

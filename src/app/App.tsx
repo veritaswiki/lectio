@@ -1,6 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { requiresHostedSignIn } from '../../shared/runtimeMode.ts';
-import type { RevisionEntityType } from '../../shared/types.ts';
+import type { AtomicNote, Extract, RevisionEntityType, Topic } from '../../shared/types.ts';
+import { PinboardProvider } from '../features/pinboard/PinboardContext.tsx';
+import { PinnedCardLayer } from '../features/pinboard/PinnedCardLayer.tsx';
+import { usePinnedCards } from '../features/pinboard/usePinnedCards.ts';
 import { api } from '../api/client.ts';
 import { ReadingAtelier } from '../features/reading/ReadingAtelier.tsx';
 import { CLIENT_EVENTS, subscribeClientEvent } from '../lib/clientEvents.ts';
@@ -26,6 +29,10 @@ import { useAppViewport } from './useAppViewport.ts';
 import { useLayoutConfig } from './useLayoutConfig.ts';
 import { useReadingPrefs } from './useReadingPrefs.ts';
 import { useStore, type WorkspaceMode } from './useStore.ts';
+
+const EMPTY_NOTES: readonly AtomicNote[] = [];
+const EMPTY_EXTRACTS: readonly Extract[] = [];
+const EMPTY_TOPICS: readonly Topic[] = [];
 
 type ToastModule = typeof import('../ui/Toast.tsx');
 let cachedToastModule: ToastModule | null = null;
@@ -310,6 +317,14 @@ export function App() {
     };
   }, [idleHasDueCards, snapshotReady, supportsLibraryDrawer]);
 
+  const pinboard = usePinnedCards({
+    notes: store.snapshot?.notes ?? EMPTY_NOTES,
+    extracts: store.snapshot?.extracts ?? EMPTY_EXTRACTS,
+    topics: store.snapshot?.topics ?? EMPTY_TOPICS,
+    onRefreshSnapshot: store.refreshSnapshot,
+    toast,
+  });
+
   const topicTitleById = useMemo(() => {
     const map = new Map<string, string>();
     const list = store.snapshot?.topics;
@@ -402,8 +417,9 @@ export function App() {
   );
 
   return (
-    <div
-      className={[
+    <PinboardProvider value={pinboard}>
+      <div
+        className={[
         'app-shell',
         'is-sidebarless',
         zenMode && store.mode === 'read' ? 'is-zen' : '',
@@ -587,12 +603,24 @@ export function App() {
         toast={toast}
       />
 
+      <PinnedCardLayer
+        pinboard={pinboard}
+        notes={snap.notes}
+        extracts={snap.extracts}
+        topics={snap.topics}
+        onOpenTopic={openTopicById}
+        onOpenNote={openNoteWithMargin}
+        onRefreshSnapshot={store.refreshSnapshot}
+        toast={toast}
+      />
+
       {toastMounted && (
         <Suspense fallback={null}>
           <LazyToastHost theme={isDarkTheme ? 'dark' : 'light'} onReady={handleToastReady} />
         </Suspense>
       )}
-    </div>
+      </div>
+    </PinboardProvider>
   );
 }
 

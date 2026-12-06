@@ -40,6 +40,8 @@ export interface TopologyGraphSvgProps {
   setHoveredId: Dispatch<SetStateAction<string | null>>;
   selectedId: string | null;
   setSelectedId: Dispatch<SetStateAction<string | null>>;
+  multiSelectedIds?: Set<string>;
+  onNodeSelect?: (id: string, additive: boolean) => void;
   neighborhoodIds: Set<string>;
   searchHitIds: Set<string> | null;
   retention: number;
@@ -58,6 +60,8 @@ export function TopologyGraphSvg({
   setHoveredId,
   selectedId,
   setSelectedId,
+  multiSelectedIds,
+  onNodeSelect,
   neighborhoodIds,
   searchHitIds,
   retention,
@@ -123,6 +127,7 @@ export function TopologyGraphSvg({
       {Array.from(layout.values()).map(({ node, x, y, radius }) => {
         const tone = nodeTone(node, retention);
         const isSelected = selectedId === node.id;
+        const isMultiSelected = Boolean(multiSelectedIds?.has(node.id));
         const isHovered = hoveredId === node.id;
         const isNeighbor = !activeFocusId || neighborhoodIds.has(node.id);
         const isSearchMatch = !searchHitIds || searchHitIds.has(node.id);
@@ -136,11 +141,14 @@ export function TopologyGraphSvg({
         return (
           <g
             key={node.id}
-            className={`rem-node tone-${tone}${isSelected ? ' is-selected' : ''}${isHovered ? ' is-hover' : ''}${isHardDim ? ' is-dim' : isSoftDim ? ' is-soft' : ''}`}
+            className={`rem-node tone-${tone}${isSelected ? ' is-selected' : ''}${isMultiSelected ? ' is-multi-selected' : ''}${isHovered ? ' is-hover' : ''}${isHardDim ? ' is-dim' : isSoftDim ? ' is-soft' : ''}`}
             transform={`translate(${x}, ${y})`}
             onMouseEnter={() => setHoveredId(node.id)}
-            onClick={() => {
-              if (!dragRef.current.moved) setSelectedId(node.id);
+            onClick={(e) => {
+              if (dragRef.current.moved) return;
+              const additive = e.shiftKey || e.metaKey || e.ctrlKey;
+              if (onNodeSelect) onNodeSelect(node.id, additive);
+              else setSelectedId(node.id);
             }}
           >
             {(isSelected || isHovered) && (
@@ -191,6 +199,7 @@ export interface TopologyGraphCanvasProps {
   hoveredId: string | null;
   setHoveredId: Dispatch<SetStateAction<string | null>>;
   setSelectedId: Dispatch<SetStateAction<string | null>>;
+  onNodeSelect?: (id: string, additive: boolean) => void;
   hitTestCanvas: (clientX: number, clientY: number) => string | null;
 }
 
@@ -202,6 +211,7 @@ export function TopologyGraphCanvas({
   hoveredId,
   setHoveredId,
   setSelectedId,
+  onNodeSelect,
   hitTestCanvas,
 }: TopologyGraphCanvasProps) {
   return (
@@ -234,7 +244,11 @@ export function TopologyGraphCanvas({
       onPointerUp={(e) => {
         if (!dragRef.current.moved) {
           const hit = hitTestCanvas(e.clientX, e.clientY);
-          if (hit) setSelectedId(hit);
+          if (hit) {
+            const additive = e.shiftKey || e.metaKey || e.ctrlKey;
+            if (onNodeSelect) onNodeSelect(hit, additive);
+            else setSelectedId(hit);
+          }
         }
         dragRef.current.active = false;
       }}

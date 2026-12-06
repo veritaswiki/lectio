@@ -23,15 +23,7 @@
 }
 
 .mem-microbar.is-focus { max-width: 780px; padding: 4px 8px; }
-
-.mem-microbar-left,
-.mem-microbar-controls {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
+.mem-microbar-left, .mem-microbar-controls { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .mem-micro-remain {
   display: inline-flex;
   align-items: center;
@@ -49,7 +41,6 @@
 .mem-reveal-stack,
 .mem-rate-stack { display: flex; flex-direction: column; gap: 12px; }
 .mem-reveal-primary { display: flex; align-items: center; justify-content: center; }
-
 .mem-ghost-row {
   display: flex;
   align-items: center;
@@ -73,7 +64,6 @@
 .mem-ghost-btn:hover:not(:disabled),
 .mem-ghost-btn.is-on { color: var(--ink-1); background: var(--bg-hover); }
 .mem-ghost-btn kbd { font-size: 0.6875rem; opacity: 0.72; }
-
 .mem-hint-strip {
   display: flex;
   flex-direction: column;
@@ -90,15 +80,8 @@
   animation: ui-view-in var(--dur-fast) var(--ease-out) both;
 }
 
-.mem-hint-label {
-  flex: 0 0 auto;
-  font-size: 11px;
-  color: var(--accent);
-  font-weight: 500;
-}
-
+.mem-hint-label { flex: 0 0 auto; font-size: 11px; color: var(--accent); font-weight: 500; }
 .mem-hint-text { color: var(--ink-1); letter-spacing: normal; }
-
 .mem-flow-nudge {
   width: 100%;
   max-width: 720px;
@@ -178,7 +161,6 @@
 }
 
 .mem-insight-telemetry strong { color: var(--ink-1); }
-
 .mem-insight-section {
   padding: 12px 0;
   border-bottom: 1px solid var(--border);
@@ -218,7 +200,6 @@
 }
 
 .obs-flat-section:first-child { border-top: 0; padding-top: 6px; }
-
 .obs-flat-head {
   display: flex;
   align-items: center;
@@ -229,7 +210,6 @@
 
 .obs-flat-head h3 { margin: 0; font-size: var(--text-sm); color: var(--ink-1); }
 .obs-embed-queue-list.is-flat { gap: 0; }
-
 .obs-flat-queue-item {
   display: flex;
   align-items: center;
@@ -247,7 +227,6 @@
 .planner-shell.is-flat { gap: 0; padding: 10px 28px 48px; }
 .planner-subnav { border-bottom: 1px solid var(--border); margin-bottom: 8px; }
 .planner-tab-stack { display: flex; flex-direction: column; }
-
 .planner-flat-section {
   padding: 20px 0;
   border-bottom: 1px solid var(--border);
@@ -258,7 +237,6 @@
 }
 
 .planner-flat-section:last-child { border-bottom: 0; }
-
 .planner-flat-head {
   display: flex;
   align-items: flex-start;
@@ -267,22 +245,9 @@
   gap: 10px 16px;
 }
 
-.planner-flat-title {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
-.planner-flat-title h3 {
-  margin: 0;
-  font-size: var(--text-body);
-  font-weight: 600;
-  color: var(--ink-1);
-}
-
+.planner-flat-title { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.planner-flat-title h3 { margin: 0; font-size: var(--text-body); font-weight: 600; color: var(--ink-1); }
 .planner-flat-title p { margin: 0; font-size: var(--text-xs); }
-
 .planner-meta-line {
   display: inline-flex;
   align-items: center;
@@ -296,7 +261,6 @@
 .planner-subsection-title { font-size: var(--text-xs); color: var(--ink-2); }
 .planner-chart-flat { padding: 6px 0; }
 .planner-hairline-list { display: flex; flex-direction: column; }
-
 .planner-hairline-row {
   display: flex;
   align-items: center;
@@ -313,7 +277,6 @@
 
 /* Streamlined 90/10 Neutral Zero-Pill LexiconStudio */
 .lex-top.is-streamlined { padding: 10px 20px; gap: 8px; background: var(--bg-canvas); }
-
 .lex-top.is-unified {
   flex-direction: row;
   align-items: center;
@@ -332,7 +295,6 @@
 .lex-insp-meta,
 .lex-dict-sources { font-size: var(--text-xs); color: var(--ink-3); white-space: nowrap; }
 .lex-senses { display: flex; flex-direction: column; gap: 0; }
-
 .lex-sense-row {
   display: flex;
   align-items: baseline;
@@ -342,7 +304,6 @@
 }
 
 .lex-sense-row:first-child { padding-top: 2px; border-top: 0; }
-
 .lex-pos-tag {
   flex: 0 0 auto;
   min-width: 30px;
@@ -356,7 +317,6 @@
 
 .lex-pos-tag:hover:not(:disabled) { color: var(--ink-1); background: var(--bg-hover); }
 .lex-pos-tag.is-on { color: var(--accent); background: var(--accent-soft); }
-
 .lex-sense-glosses {
   flex: 1;
   min-width: 0;
@@ -379,7 +339,6 @@
 .lex-gloss-item:hover { border-color: var(--border-strong); background: var(--bg-sheet); }
 .lex-gloss-item.is-on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .lex-pos-selector { display: flex; flex-wrap: wrap; gap: 5px; }
-
 .lex-pos-opt {
   height: 26px;
   padding: 0 9px;
@@ -394,14 +353,7 @@
 .lex-pos-opt:hover { border-color: var(--border-strong); background: var(--bg-hover); color: var(--ink-1); }
 .lex-pos-opt.is-on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .lex-mastery-seg { max-width: 100%; }
-
-.lex-action-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-}
-
+.lex-action-group { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
 .lex-more-btn { position: relative; }
 
 .lex-add-popover,
@@ -420,7 +372,6 @@
 }
 
 .lex-add-pop-form { display: flex; flex-direction: column; gap: 8px; }
-
 .lex-pop-head {
   display: flex;
   align-items: center;
@@ -452,7 +403,6 @@
 /* Desktop Hover-Capable Focus-Fade (strictly gated for Zero Hover-Only Traps) */
 @media (hover: hover) and (pointer: fine), (hover: none) and (pointer: none) and (min-width: 1025px) {
   .mem-microbar-controls { opacity: 0; pointer-events: none; transition: opacity 160ms var(--ease-out); }
-
   .mem-microbar-zone:hover .mem-microbar-controls,
   .mem-microbar-zone:focus-within .mem-microbar-controls,
   .mem-microbar-zone.is-pinned .mem-microbar-controls { opacity: 1; pointer-events: auto; }
@@ -466,7 +416,6 @@
   .mem-flashcard:hover .mem-ghost-row,
   .mem-flashcard:focus-within .mem-ghost-row { opacity: 1; pointer-events: auto; }
   .mem-lib-hover-edit { opacity: 0; pointer-events: none; transition: opacity 140ms var(--ease-out); }
-
   .mem-lib-row:hover .mem-lib-hover-edit,
   .mem-lib-row:focus-within .mem-lib-hover-edit { opacity: 1; pointer-events: auto; }
 }
@@ -486,4 +435,3 @@
   .mem-lib-more-btn,
   .lex-more-btn { min-width: 44px; min-height: 44px; }
 }
-
