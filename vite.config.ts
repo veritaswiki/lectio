@@ -19,6 +19,7 @@ interface BootSliceSpec {
 }
 
 const PARSER_FILE = fileURLToPath(new URL('./shared/parser.ts', import.meta.url));
+const CONSTANTS_FILE = fileURLToPath(new URL('./shared/constants.ts', import.meta.url));
 const VOCAB_FILE = fileURLToPath(new URL('./shared/vocab.ts', import.meta.url));
 
 const BOOT_SLICES: readonly BootSliceSpec[] = [
@@ -45,7 +46,7 @@ const BOOT_SLICES: readonly BootSliceSpec[] = [
   {
     virtualId: 'virtual:lectio-tree-label',
     resolvedId: '\0virtual:lectio-tree-label',
-    sourceFile: fileURLToPath(new URL('./src/app/treeModel.ts', import.meta.url)),
+    sourceFile: fileURLToPath(new URL('./src/app/treeFormatting.ts', import.meta.url)),
     importPathHint: 'treeModel',
     importPathRe:
       /import\s*\{([^}]+)\}\s*from\s*(['"])([^'"]*treeModel(?:\.ts)?)\2/g,
@@ -56,7 +57,7 @@ const BOOT_SLICES: readonly BootSliceSpec[] = [
   {
     virtualId: 'virtual:lectio-i1-coverage',
     resolvedId: '\0virtual:lectio-i1-coverage',
-    sourceFile: fileURLToPath(new URL('./shared/cognitiveScheduler.ts', import.meta.url)),
+    sourceFile: fileURLToPath(new URL('./shared/cognitiveComprehension.ts', import.meta.url)),
     importPathHint: 'cognitiveScheduler',
     importPathRe:
       /import\s*\{([^}]+)\}\s*from\s*(['"])([^'"]*shared\/cognitiveScheduler(?:\.ts)?)\2/g,
@@ -68,7 +69,7 @@ const BOOT_SLICES: readonly BootSliceSpec[] = [
       'normalizeStatusLookup',
       'analyzeComprehensionCoverage',
     ]),
-    preambleImports: `import { isStopword, stripMarkdownForVocab } from ${JSON.stringify(VOCAB_FILE)};\n`,
+    preambleImports: `import { clampNumber } from ${JSON.stringify(CONSTANTS_FILE)};\nimport { isStopword, stripMarkdownForVocab } from ${JSON.stringify(VOCAB_FILE)};\n`,
   },
 ];
 
