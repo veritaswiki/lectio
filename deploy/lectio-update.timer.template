@@ -1,0 +1,15 @@
+# Lectio Auto-Update Timer Template (systemd --user)
+# Copy to ~/.config/systemd/user/lectio-update.timer
+
+[Unit]
+Description=Lectio Stable Release Auto-Update Timer (Every 6 Hours)
+
+[Timer]
+OnCalendar=*-*-* 00/6:20:00
+OnBootSec=10min
+RandomizedDelaySec=10m
+Persistent=true
+Unit=lectio-update.service
+
+[Install]
+WantedBy=timers.target

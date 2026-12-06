@@ -1,0 +1,18 @@
+# Lectio Auto-Update Oneshot Service Template (systemd --user)
+# Copy to ~/.config/systemd/user/lectio-update.service
+
+[Unit]
+Description=Lectio Stable Release Auto-Updater (SHA-256 Verified + Atomic Rollback)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/lectio-update.sh
+EnvironmentFile=-%h/.config/lectio/env
+EnvironmentFile=-%h/.config/lectio/updater.env
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+TimeoutStartSec=300
