@@ -1,56 +1,42 @@
 # Lectio
 
-**Local-First 渐进阅读、蒸馏与 RWKV-7 / FSRS-6 双轨神经间隔重复工作台。**
+Local-First 三体融合知识工作台：以 SQLite WAL 为唯一真相源，将渐进阅读、Roam 式大纲与结构化查询、Heptabase 空间白板与标签属性数据库、以及 RWKV-7 / FSRS-6 实时记忆引擎统一于同一无跳版工作区。
 
-[官网](https://lectio.wiki) · [在线版](https://app.lectio.wiki) · [全平台桌面与安卓下载](https://github.com/veritaswiki/lectio/releases/latest) · [部署文档](https://lectio.wiki/docs/) · [English](README.md)
+[架构](#架构) · [基准与不变量](#基准与不变量) · [快速开始](#快速开始) · [非目标与已知边界](#非目标与已知边界) · [文档](#文档) · [English](README.md)
 
-![Lectio 精读台（石纸浅墨）](docs/assets/reading-light.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/lectio-arch-dark.svg">
+  <img src="docs/assets/lectio-arch-light.svg" alt="Lectio Tri-Fusion Architecture">
+</picture>
 
----
+## 架构
 
-## What / Why / How
+Lectio 将阅读精读、块级大纲、空间综合与间隔重复收束为单一本地优先运行时，不依赖专有云端状态：
 
-- **What（这是什么）**：Lectio 是一款开源、Local-First 的渐进阅读与记忆工作台，以 SQLite WAL 为唯一真相源，融合无跳版精读编辑器、多语种语境习词与 **RWKV-7 / FSRS-6 双轨间隔重复调度**。
-- **Why（为何要做）**：传统学习流程把阅读、摘录、查词与复习割裂在多个软件中，固定到期日容易制造复习雪崩，而层层堆叠的工具栏与算法遥测又持续打断心流。
-- **How（如何解决）**：在一个克制的单屏工作台内打通闭环——点击段落原地编辑（`0.00px` 零跳版），划选即刻生成摘录、语境词条或 `i+1` 原句挖空卡，按实时回忆概率 $R(t)$ 从记忆流中提取复习，并异步投影为 AI 可读的 Markdown Vault。
+1. **工作区视图层（`src/`）** — React 19 + TypeScript + 原生 CSS（`tokens.css` / `app.css` / `reading.css`，`0 !important`）。四类视图共享同一底层图谱：`68ch` 渐进精读台（`0.00px` 原地块编辑、摘录、语境习词与挖空）、Roam 式无限嵌套大纲（`((block-ref))` 活嵌入、反向链接与结构化查询）、Heptabase 式空间白板与多列 Pinboard，以及强类型标签属性数据库（表格 / 网格 / 看板）。
+2. **统一领域与安全内核（`shared/`、`server/vault/`）** — 零外部依赖的同构 TypeScript 核心：统一 `shared/parser.ts`（挖空、`[[双链]]`、AST）、`shared/structuredQuery.ts`（AST 过滤/排序/关联）、纯递归下降安全求值器 `shared/calcEval.ts`（零 `eval` / `Function`），以及 SSRF Fail-Closed 剪藏与双向 Markdown Vault 同步。
+3. **本地持久化与实时记忆引擎（`server/db/`、`engine/`）** — 单文件 SQLite WAL（Schema v23：`outliner_blocks`、`block_refs`、`tag_schemas`），配备 FTS5 全文检索与零全表扫描覆盖索引；搭配 Python 3.11 RWKV-7 五流耦合神经记忆侧车（NDJSON/stdio）与纯 TypeScript FSRS-6（`ts-fsrs@6.0.0`）自动降级。
 
----
+## 基准与不变量
 
-## 核心能力
+以下实测状态与架构不变量锚定于基线提交 `a7504c6`（`Schema v23`），由静态 AST 门禁与自动化测试持续守卫：
 
-### 1. 认知极简精读台（Reading Atelier）
-- **循证排版与双主题**：基于 70 篇同行评审认知科学论文校准（[docs/cognitive-minimal-redesign.md](docs/cognitive-minimal-redesign.md)），默认 `68ch` 版心、`18px / 1.72` 行距，提供 **石纸浅墨（Light）** 与 **深海观星台（Dark）** 双主题。
-- **零跳版块编辑器**：统一单 DOM `.blk-body` 块引擎（`120fps` 记忆化渲染），支持 `/` 块命令与 `[[双链]]` 补全，阅读与编辑切换零高度跳动。
-- **无限嵌套知识树**：文件夹 → 文档 → 摘录 → 子摘录 → 卡片清晰分层，支持优先级队列、分支子集复习与整书智能分章导入。
-- **无侵入语境习词**：视口级 `CSS.highlights` 词层（1–5 级熟悉度与词性下划线）、多源在线词典 + SQLite 缓存、TTS 朗读与一键原句挖空。
-
-### 2. RWKV-7 与 FSRS-6 双轨实时记忆流
-- **连续时间回忆概率 $R(t)$**：同时支持 **RWKV-7 神经序列引擎**（Rust/PyO3 + wgpu，五层耦合状态 `user / preset / deck / note / card`）与纯 TypeScript **FSRS-6（`ts-fsrs@6.0.0`）**；未安装权重时自动透明降级，永不阻断学习。
-- **零干扰主动回忆台**：揭示答案前彻底隐去算法遥测，支持 `Space` 揭示、`H` 渐进提示、`1–4` 0ms 乐观评分、`⌘Z` 撤销、响应时间流畅度校准与抗干扰出卡排序。
-- **按需展开记忆观测台**：答题后可展开双轨遗忘曲线、跨卡记忆涟漪、30 天负荷预测与 16 周热力图。
-
-![Lectio 实时记忆流（深海观星台暗色）](docs/assets/memory-dark.png)
-
-### 3. 本地优先、开放数据与多用户自托管
-- **高性能本地内核**：SQLite WAL（schema v21，热查询零全表扫描、零 Temp B-Tree）+ FTS5 全文索引 + 弱 ETag `304` 快照缓存 + 原子写入 + Immutable Brotli 静态资源服务。
-- **开放 Markdown Vault**：异步投影至 OpenViking L0/L1/L2 分层目录，并支持 Vault ZIP、Anki TSV 与 Revlog CSV 导出。
-- **开箱即用多用户自托管**：设置 `LECTIO_AUTH_MODE=open`（或 `invite` / `single`）即可像 [app.lectio.wiki](https://app.lectio.wiki) 一样对外提供多用户在线版，每位用户拥有物理隔离的独立 SQLite 与 Vault 目录，并配备 Owner 管理员控制台。
-
----
+| 维度 | 基线状态（`a7504c6`） | 验证门禁 |
+|---|---|---|
+| 三体融合核心（H0–H6 / R4） | 渐进阅读、Roam 大纲与 `((block-ref))` 活嵌入、Heptabase 白板与 Pinboard、标签属性库、结构化查询与安全 `calcEval` | `npm test` |
+| Chromium 端到端回归 | 桌面与移动端视口全套回归（`smoke-v2`、`h1-pinboard`、`h2-whiteboard`、`h3-trifusion`、`h35-r2`、`h4-r3`、`h5-r4`）全绿 | `npm run test:browser` |
+| 双轨实时记忆引擎 | Python 3.11 RWKV-7 五流耦合 $R(t)$ 记忆流 + 纯 TS FSRS-6 自动降级；遗忘曲线单调性与 RT-Fluency `[0.88, 1.12]` | `npm run test:engine` + `npm test` |
+| SQLite 存储与查询计划 | Schema v23（`outliner_blocks`、`block_refs`、`tag_schemas`），WAL + FTS5，热路径 `0` 全表扫描、`0` Temp B-Tree，弱 ETag `304` | `npm run test:perf` + `test/scale-100x.test.ts` |
+| 安全与跨版本前向兼容 | Vault 剪藏与同步 SSRF Fail-Closed、零 `eval` 表达式求值、Local-First 跨版本前向兼容迁移、零侧车 L0/L1/L2 Markdown Vault | `test/wave6-ssrf-localfirst.test.ts` + `test/vault-and-io.test.ts` |
+| 静态与 AST 架构纪律 | 零循环依赖、零孤立 `.ts`/`.tsx` 文件、零 PII 泄漏、`<= 700` LOC 文件上限、React 19 与 Python AST 检查 | `npm run check`（`check:css`、`check:arch`、`check:l1`、`tsc`） |
 
 ## 快速开始
 
-### 方式一：直接使用在线版
-访问 **[https://app.lectio.wiki](https://app.lectio.wiki)** 注册账号即可立即使用（按用户物理隔离存储，默认启用 FSRS-6）。
+**在线版** — 访问 [app.lectio.wiki](https://app.lectio.wiki) 注册即可使用（按用户物理隔离 SQLite 存储，默认启用 FSRS-6）。
 
-### 方式二：下载全平台桌面版与安卓 APK（`v0.3.0`）
-前往 **[GitHub Releases](https://github.com/veritaswiki/lectio/releases/latest)** 下载对应平台安装包：
-- **macOS**：`Lectio-0.3.0-macOS-arm64.zip`（Apple Silicon）与 `Lectio-0.3.0-macOS-x64.zip`（Intel），内置 Node 22、CPython 3.12、`rwkv_srs` 与 RWKV-7 权重，纯本地离线运行。
-- **Windows**：`Lectio-0.3.0-windows-amd64.zip`（x64 绿色便携版，基于原生 WebView2 并内置完整离线引擎）。
-- **Linux**：`Lectio-0.3.0-linux-amd64.deb` / `.rpm` / `.tar.gz`（x64 原生 WebKitGTK 桌面版）。
-- **Android（8.0+）**：`Lectio-0.3.0-android-universal.apk`，默认直连 `app.lectio.wiki`，支持明暗状态栏同步、文件导入导出与离线复习队列；长按桌面图标点击「切换服务器」可随时连接自托管实例。
+**桌面端与安卓安装包** — 前往 [GitHub Releases](https://github.com/veritaswiki/lectio/releases/latest) 下载离线包（macOS arm64/x64、Windows x64、Linux `.deb`/`.rpm`/`.tar.gz`、Android APK）。
 
-### 方式三：源码自托管（Node 22+）
+**源码自托管（Node 22+）**
 
 ```bash
 git clone https://github.com/veritaswiki/lectio.git
@@ -68,23 +54,28 @@ npm run build
 LECTIO_DATA_DIR=./data npm run server
 ```
 
-Linux systemd 常驻部署与 Cloudflare Tunnel 配置详见 [deploy/systemd/README.md](deploy/systemd/README.md) 与 [https://lectio.wiki/docs/](https://lectio.wiki/docs/)。
-
----
-
-## 验证门禁
+本地执行完整验证门禁：
 
 ```bash
-npm run check                        # CSS 纪律 + AST 架构与 Zero-PII 守卫 + tsc
-npm run build                        # 类型检查 + Vite 生产打包
-npm test                             # Node 22 单测与集成测试
-npm run test:engine                  # Python RWKV 侧车测试
-(cd packaging/mygo && go test ./...) # MyGo 桌面壳测试
-npm run test:browser                 # Headless Chrome 桌面与移动端端到端回归
+npm run check && npm test && npm run test:engine
 ```
 
----
+## 非目标与已知边界
 
-## 开源协议
+- **不做多人实时 CRDT 协同编辑**：Lectio 面向单写者 Local-First SQLite WAL 工作流设计；多用户自托管模式（`LECTIO_AUTH_MODE=open|invite`）为每位用户提供物理隔离的独立数据库与 Vault 目录。
+- **不做封闭专有数据锁定**：所有主题、摘录、原子笔记、卡片总览与词表均异步投影为零侧车 Progressive L0 / L1 / L2 Markdown Vault（`AGENTS.md`、`index.md`、`_overview.md`、`reading/`、`notes/`），并支持 Vault ZIP、Anki TSV 与 Revlog CSV 导出。
+- **不开放不受控的动态脚本执行**：`shared/calcEval.ts` 严格采用纯递归下降求值器（零 `eval`/`Function`），服务端网页剪藏与同步默认执行 SSRF Fail-Closed 拦截私网、回环及元数据地址。
+- **RWKV-7 权重为可选项**：预训练神经权重需要 Python 3.11+ 与额外磁盘空间；未安装时自动切换为纯 TypeScript FSRS-6，界面与复习交互契约完全一致。
+
+## 文档
+
+- [DESIGN.md](DESIGN.md) — VeritasWiki v2.0 三主题视觉系统（Crisp White / Stone-Paper / Carbon Noir）与排版契约。
+- [docs/architecture/ARCHITECTURE_MAP.md](docs/architecture/ARCHITECTURE_MAP.md) — 依赖 DAG 边界、SSOT 归属表与 100x SQLite 查询不变量。
+- [docs/architecture/ADR.md](docs/architecture/ADR.md) — 架构决策记录（ADR）。
+- [docs/rwkv-engine-spec.md](docs/rwkv-engine-spec.md) — RWKV-7 五流耦合神经记忆引擎技术规格。
+- [docs/cognitive-minimal-redesign.md](docs/cognitive-minimal-redesign.md) — 循证阅读排版与无干扰主动回忆设计校准。
+- [docs/module-architecture.md](docs/module-architecture.md) — 模块拆分与层级约束规范。
+- [docs/supermemo19-migration.md](docs/supermemo19-migration.md) — 渐进阅读工作流与迁移指南。
+- [deploy/systemd/README.md](deploy/systemd/README.md) — Linux systemd + Cloudflare Tunnel 多用户部署说明。
 
 本项目基于 [MIT License](LICENSE) 开源。

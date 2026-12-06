@@ -39,7 +39,7 @@ async function withHttpServer<T>(
   }
 }
 
-describe('OpenViking + LLM Wiki + GBrain 本地 Markdown Vault 与统一 I/O 管线', () => {
+describe('Progressive L0/L1/L2 + LLM Wiki 本地 Markdown Vault 与统一 I/O 管线', () => {
   it('生成多级 reading/ 目录树、L0/L1/L2 三层上下文、AGENTS.md/index.md/log.md、零侧车且兼容旧布局迁移', async () => {
     await withTempStore(async (store, dataDir) => {
       await store.resetWorkspace(false);
@@ -98,7 +98,7 @@ describe('OpenViking + LLM Wiki + GBrain 本地 Markdown Vault 与统一 I/O 管
       assert.ok(!fs.existsSync(path.join(store.vaultDir, 'reading', '待删目录', '_overview.md')), '删除目录后陈旧 _overview.md 应清理');
 
       const agentsMd = fs.readFileSync(path.join(store.vaultDir, 'AGENTS.md'), 'utf8');
-      assert.match(agentsMd, /Progressive Context Protocol \(OpenViking L0 → L1 → L2\)[\s\S]*POST \/api\/vault\/sync/);
+      assert.match(agentsMd, /Progressive Context Protocol \(L0 → L1 → L2\)[\s\S]*POST \/api\/vault\/sync/);
 
       const indexMd = fs.readFileSync(path.join(store.vaultDir, 'index.md'), 'utf8');
       assert.match(indexMd, /\[📁 认知科学\/\]\(reading\/认知科学\/_overview\.md\)/);

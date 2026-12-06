@@ -102,9 +102,9 @@ function buildAgentsMarkdown(): string {
   return [
     '# Lectio Knowledge Vault · AI Agent Guide (SCHEMA)',
     '',
-    '> Pure Markdown knowledge base combining **OpenViking (L0 / L1 / L2)** progressive context, **Karpathy LLM Wiki** (`AGENTS.md` / `index.md` / `log.md` / `raw/`), and **GBrain** zero-sidecar storage.',
+    '> Pure Markdown knowledge base combining **Progressive L0 / L1 / L2 context**, **Karpathy LLM Wiki** (`AGENTS.md` / `index.md` / `log.md` / `raw/`), and **zero-sidecar Markdown-first storage**.',
     '',
-    '## 1. Progressive Context Protocol (OpenViking L0 → L1 → L2)',
+    '## 1. Progressive Context Protocol (L0 → L1 → L2)',
     '',
     'When answering questions, researching, or synthesizing notes for the user, load context progressively instead of reading every file upfront:',
     '',

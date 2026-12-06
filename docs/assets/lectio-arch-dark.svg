@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="960" height="440" role="img" aria-labelledby="lectio-arch-title lectio-arch-desc">
+  <title id="lectio-arch-title">Lectio Tri-Fusion Architecture — Dark Theme (Carbon Noir)</title>
+  <desc id="lectio-arch-desc">Three-tier architecture diagram of Lectio: Workspace Surfaces (Incremental Reading, Roam Outliner and Query, Heptabase Whiteboard and Pinboard, Tag Property DB), Unified Domain and Security Core (shared/parser.ts, shared/structuredQuery.ts, Safe recursive-descent calcEval, SSRF-hardened Vault Sync), and Persistence plus Real-Time Memory Engine (Local-First SQLite Schema v23 and Python 3.11 RWKV-7 / FSRS-6).</desc>
+  <defs>
+    <marker id="arrow-down" viewBox="0 0 10 10" refX="5" refY="8" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1 L 5 9 L 9 1 z" fill="#34D399"/>
+    </marker>
+    <marker id="arrow-up" viewBox="0 0 10 10" refX="5" refY="2" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 9 L 5 1 L 9 9 z" fill="#34D399"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas Background -->
+  <rect x="0.5" y="0.5" width="959" height="439" rx="12" fill="#0B0D0C" stroke="#22302A" stroke-width="1"/>
+
+  <!-- Header Bar -->
+  <g font-family="'IBM Plex Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+    <rect x="28" y="23" width="8" height="8" rx="2" fill="#34D399"/>
+    <text x="44" y="31" font-size="13" font-weight="600" letter-spacing="1.2" fill="#F0F2F1">LECTIO · TRI-FUSION ARCHITECTURE</text>
+    <text x="932" y="31" text-anchor="end" font-family="'Berkeley Mono', 'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#8A9992">Local-First · Schema v23 · Zero-Sidecar Vault</text>
+    <line x1="28" y1="44" x2="932" y2="44" stroke="#22302A" stroke-width="1"/>
+  </g>
+
+  <!-- Tier 1: Workspace Surfaces -->
+  <g font-family="'IBM Plex Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+
+    <rect x="28" y="58" width="214" height="104" rx="8" fill="#121614" stroke="#22302A" stroke-width="1"/>
+    <rect x="29" y="58.5" width="212" height="3" rx="1.5" fill="#34D399"/>
+    <text x="42" y="84" font-size="14" font-weight="600" fill="#F0F2F1">Incremental Reading</text>
+    <text x="42" y="106" font-size="12" fill="#B4C0BA">Reading Atelier · 68ch</text>
+    <text x="42" y="125" font-size="12" fill="#B4C0BA">Inline Blocks &amp; Extracts</text>
+    <text x="42" y="144" font-size="12" fill="#8A9992">Contextual Vocab · Cloze</text>
+
+    <rect x="258" y="58" width="214" height="104" rx="8" fill="#121614" stroke="#22302A" stroke-width="1"/>
+    <rect x="259" y="58.5" width="212" height="3" rx="1.5" fill="#34D399"/>
+    <text x="272" y="84" font-size="14" font-weight="600" fill="#F0F2F1">Roam Outliner &amp; Query</text>
+    <text x="272" y="106" font-size="12" fill="#B4C0BA">Nested Blocks · ((ref))</text>
+    <text x="272" y="125" font-size="12" fill="#B4C0BA">Live Embeds &amp; Backlinks</text>
+    <text x="272" y="144" font-size="12" fill="#8A9992">Structured Query Blocks</text>
+
+    <rect x="488" y="58" width="214" height="104" rx="8" fill="#121614" stroke="#22302A" stroke-width="1"/>
+    <rect x="489" y="58.5" width="212" height="3" rx="1.5" fill="#34D399"/>
+    <text x="502" y="84" font-size="14" font-weight="600" fill="#F0F2F1">Whiteboard &amp; Pinboard</text>
+    <text x="502" y="106" font-size="12" fill="#B4C0BA">Heptabase Spatial Canvas</text>
+    <text x="502" y="125" font-size="12" fill="#B4C0BA">7-Color Cards · Sections</text>
+    <text x="502" y="144" font-size="12" fill="#8A9992">Multi-Column Pinboard</text>
+
+    <rect x="718" y="58" width="214" height="104" rx="8" fill="#121614" stroke="#22302A" stroke-width="1"/>
+    <rect x="719" y="58.5" width="212" height="3" rx="1.5" fill="#34D399"/>
+    <text x="732" y="84" font-size="14" font-weight="600" fill="#F0F2F1">Tag Property DB</text>
+    <text x="732" y="106" font-size="12" fill="#B4C0BA">Typed Tag Schemas</text>
+    <text x="732" y="125" font-size="12" fill="#B4C0BA">Table · Grid · Kanban</text>
+    <text x="732" y="144" font-size="12" fill="#8A9992">Cross-View Filter &amp; Sort</text>
+
+  </g>
+
+  <!-- Connectors: Tier 1 <-> Tier 2 -->
+  <g>
+    <line x1="135" y1="165" x2="135" y2="191" stroke="#34D399" stroke-width="1.25" marker-end="url(#arrow-down)"/>
+    <line x1="365" y1="165" x2="365" y2="191" stroke="#34D399" stroke-width="1.25" marker-end="url(#arrow-down)"/>
+    <line x1="595" y1="165" x2="595" y2="191" stroke="#34D399" stroke-width="1.25" marker-end="url(#arrow-down)"/>
+    <line x1="825" y1="165" x2="825" y2="191" stroke="#34D399" stroke-width="1.25" marker-end="url(#arrow-down)"/>
+
+  </g>
+
+  <!-- Tier 2: Unified Domain & Security Core -->
+  <g>
+    <rect x="28" y="196" width="904" height="96" rx="8" fill="#121614" stroke="#0E6F68" stroke-width="1"/>
+    <rect x="28" y="196" width="4" height="96" rx="2" fill="#34D399"/>
+    <text x="42" y="216" font-family="'Berkeley Mono', 'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="12" font-weight="600" letter-spacing="0.8" fill="#34D399">UNIFIED DOMAIN &amp; SECURITY CORE</text>
+    <text x="918" y="216" text-anchor="end" font-family="'Berkeley Mono', 'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#8A9992">Zero External Deps · Isomorphic TS</text>
+
+    <rect x="42" y="226" width="204" height="54" rx="6" fill="#0B0D0C" stroke="#22302A" stroke-width="1"/>
+    <text x="144" y="248" text-anchor="middle" font-family="'Berkeley Mono', 'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="600" fill="#F0F2F1">shared/parser.ts</text>
+    <text x="144" y="268" text-anchor="middle" font-family="'IBM Plex Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#B4C0BA">Cloze · WikiLink · AST</text>
+
+    <rect x="258" y="226" width="228" height="54" rx="6" fill="#0B0D0C" stroke="#22302A" stroke-width="1"/>
+    <text x="372" y="248" text-anchor="middle" font-family="'Berkeley Mono', 'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="600" fill="#F0F2F1">shared/structuredQuery.ts</text>
+    <text x="372" y="268" text-anchor="middle" font-family="'IBM Plex Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#B4C0BA">AST Filter · Sort · Join</text>
+
+    <rect x="498" y="226" width="204" height="54" rx="6" fill="#0B0D0C" stroke="#22302A" stroke-width="1"/>
+    <text x="600" y="248" text-anchor="middle" font-family="'Berkeley Mono', 'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="600" fill="#F0F2F1">Safe calcEval</text>
+    <text x="600" y="268" text-anchor="middle" font-family="'IBM Plex Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#B4C0BA">Recursive-Descent · 0 eval</text>
+
+    <rect x="714" y="226" width="204" height="54" rx="6" fill="#0B0D0C" stroke="#22302A" stroke-width="1"/>
+    <text x="816" y="248" text-anchor="middle" font-family="'Berkeley Mono', 'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="600" fill="#F0F2F1">Vault Sync (SSRF)</text>
+    <text x="816" y="268" text-anchor="middle" font-family="'IBM Plex Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" fill="#B4C0BA">Fail-Closed · L0/L1/L2 MD</text>
+
+  </g>
+
+  <!-- Connectors: Tier 2 <-> Tier 3 -->
+  <g font-family="'Berkeley Mono', 'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#8A9992">
+    <line x1="250" y1="295" x2="250" y2="321" stroke="#34D399" stroke-width="1.25" marker-start="url(#arrow-up)" marker-end="url(#arrow-down)"/>
+    <text x="262" y="313">WAL · FTS5 · Prepared LRU</text>
+
+    <line x1="710" y1="295" x2="710" y2="321" stroke="#34D399" stroke-width="1.25" marker-start="url(#arrow-up)" marker-end="url(#arrow-down)"/>
+    <text x="722" y="313">NDJSON / stdio · FSRS-6</text>
+  </g>
+
+  <!-- Tier 3: Persistence & Real-Time Memory Engine -->
+  <g font-family="'IBM Plex Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+    <!-- Left: Local-First SQLite -->
+    <rect x="28" y="326" width="444" height="96" rx="8" fill="#121614" stroke="#22302A" stroke-width="1"/>
+    <rect x="29" y="326.5" width="442" height="3" rx="1.5" fill="#34D399"/>
+    <text x="44" y="352" font-size="14" font-weight="600" fill="#F0F2F1">Local-First SQLite (Schema v23)</text>
+    <text x="44" y="373" font-family="'Berkeley Mono', 'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#34D399">outliner_blocks · block_refs · tag_schemas</text>
+    <text x="44" y="393" font-size="12" fill="#B4C0BA">WAL + FTS5 · Zero-Scan Covering Indexes · ETag 304</text>
+    <text x="44" y="411" font-size="12" fill="#8A9992">Forward-Compatible Migrations · Zero-Sidecar Vault</text>
+
+    <!-- Right: Python 3.11 RWKV-7 / FSRS-6 -->
+    <rect x="488" y="326" width="444" height="96" rx="8" fill="#121614" stroke="#22302A" stroke-width="1"/>
+    <rect x="489" y="326.5" width="442" height="3" rx="1.5" fill="#34D399"/>
+    <text x="504" y="352" font-size="14" font-weight="600" fill="#F0F2F1">Python 3.11 RWKV-7 / FSRS-6 Memory Engine</text>
+    <text x="504" y="373" font-family="'Berkeley Mono', 'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, Consolas, monospace" font-size="12" fill="#34D399">R(t) Recall Stream · 5-Stream Coupled State</text>
+    <text x="504" y="393" font-size="12" fill="#B4C0BA">Rust/PyO3 + wgpu Sidecar · Pure-TS FSRS-6 Fallback</text>
+    <text x="504" y="411" font-size="12" fill="#8A9992">RT-Fluency Calibration · Anti-Interference Flow Pacer</text>
+  </g>
+</svg>

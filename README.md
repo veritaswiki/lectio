@@ -1,56 +1,51 @@
 # Lectio
 
-**Local-first incremental reading, distillation, and RWKV-7 / FSRS-6 spaced repetition workbench.**
+Local-first tri-fusion knowledge workbench unifying Incremental Reading, Roam-style Outliner & Query, Heptabase Spatial Whiteboard & Tag Property DB, and RWKV-7 / FSRS-6 real-time spaced repetition on SQLite WAL.
 
-[Website](https://lectio.wiki) · [Launch Web App](https://app.lectio.wiki) · [Desktop & Android Downloads](https://github.com/veritaswiki/lectio/releases/latest) · [Documentation](https://lectio.wiki/docs/) · [简体中文](README.zh-CN.md)
+[Architecture](#architecture) · [Benchmarks](#benchmarks) · [Quick Start](#quick-start) · [Non-Goals](#non-goals) · [Docs](#docs) · [简体中文](README.zh-CN.md)
 
-![Lectio Reading Atelier (Stone-Paper Light)](docs/assets/reading-light.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/lectio-arch-dark.svg">
+  <img src="docs/assets/lectio-arch-light.svg" alt="Lectio Tri-Fusion Architecture">
+</picture>
 
----
+## Architecture
 
-## What, Why, and How
+Lectio collapses reading, structured outlining, spatial synthesis, and active recall into a single local-first runtime with zero external cloud dependencies:
 
-- **What**: Lectio is an open-source, local-first reading and memory workbench built on SQLite WAL, React 19, and a dual-track spaced repetition core (**RWKV-7** neural memory stream + **FSRS-6** fallback).
-- **Why**: Traditional learning splits reading, note-taking, vocabulary acquisition, and flashcard review across disconnected apps, while fixed due dates trigger review backlogs and dense toolbars fracture attention.
-- **How**: Lectio unifies the full loop in one calm, zero-jump workspace: read and edit blocks inline (`0.00px` layout shift), highlight phrases into extracts, contextual vocabulary, or progressive cloze cards directly from the text, and review from a real-time recall-probability stream $R(t)$ projected to a transparent Markdown vault.
+1. **Workspace Surfaces (`src/`)** — React 19 + TypeScript + vanilla CSS (`tokens.css`, `app.css`, `reading.css`; `0 !important`). Four interoperable views share one data graph: the `68ch` Incremental Reading Atelier (`0.00px` inline block editing, extracts, contextual vocabulary), Roam-style nested Outliner with `((block-ref))` live embeds and structured query blocks, Heptabase-style spatial Whiteboard and multi-column Pinboard, and a typed Tag Property Database (Table / Grid / Kanban).
+2. **Unified Domain & Security Core (`shared/`, `server/vault/`)** — Pure isomorphic TypeScript with zero external imports: unified `shared/parser.ts` (cloze, `[[WikiLink]]`, AST), `shared/structuredQuery.ts` (AST filter/sort/join), safe recursive-descent `shared/calcEval.ts` (zero `eval` / `Function`), and SSRF fail-closed Vault web clipping and bidirectional Markdown sync.
+3. **Persistence & Real-Time Memory Engine (`server/db/`, `engine/`)** — Single-file SQLite WAL (Schema v23: `outliner_blocks`, `block_refs`, `tag_schemas`) with FTS5 and zero-scan covering indexes, paired with a Python 3.11 RWKV-7 five-stream neural memory sidecar (`rwkv-v1-5k` / `rwkv-v1-100` / `rwkv-v5o` over NDJSON/stdio) and pure-TypeScript FSRS-6 (`ts-fsrs@6.0.0`) automatic fallback.
 
----
+```text
+shared/            Isomorphic domain core: parser, structuredQuery, calcEval, cognitiveScheduler (0 external deps)
+src/               React 19 + TypeScript + Vanilla CSS (3 stylesheets, 0 !important)
+server/            Node 22 built-in node:sqlite (WAL, FTS5, Schema v23, ETag 304, SSRF-hardened Vault)
+engine/            Python 3.11 RWKV-7 sidecar worker (NDJSON-over-stdio + checkpointing)
+packaging/mygo/    Native desktop wrapper (macOS arm64/x64, Windows x64, Linux x64)
+packaging/android/ Native Kotlin Android shell (app.lectio.wiki & self-hosted servers)
+```
 
-## Core Capabilities
+## Benchmarks
 
-### 1. Cognitive-Minimal Reading Atelier
-- **Evidence-grounded typography**: `68ch` default measure, `18px / 1.72` line rhythm, dual **Stone-Paper Light** and **Deep-Sea Observatory Dark** themes, calibrated against 70 peer-reviewed cognitive-science studies ([docs/cognitive-minimal-redesign.md](docs/cognitive-minimal-redesign.md)).
-- **Jump-free inline block editing**: Single-DOM `.blk-body` editor (`120fps` memoized blocks) with `/` slash commands, `[[WikiLink]]` completion, and `0.00px` vertical shift between reading and editing.
-- **Infinite-nesting Knowledge Tree**: Clean Folder → Document → Extract → Sub-Extract → Card hierarchy with priority-sorted reading queue, branch subset review, and smart whole-book chapter splitting.
-- **Contextual Language Learning**: Viewport-scoped `CSS.highlights` vocabulary layer (levels 1–5 + part-of-speech underlines), multi-source dictionary lookups with SQLite caching, TTS playback, and one-click `i+1` sentence cloze generation.
+All invariants below are anchored at baseline commit `a7504c6` (`Schema v23`) and enforced mechanically by CI and local verification gates:
 
-### 2. Dual-Track Neural & FSRS-6 Memory Stream
-- **Real-time recall probability $R(t)$**: Runs **RWKV-7** (`rwkv-v1-5k` / `rwkv-v1-100` / `rwkv-v5o`, five-stream coupled `user / preset / deck / note / card` state via Rust/PyO3 + wgpu) alongside pure TypeScript **FSRS-6** (`ts-fsrs@6.0.0`) with transparent automatic fallback.
-- **Distraction-free active recall**: Zero algorithm telemetry before reveal (`Space` to reveal, `H` for progressive hints, `1–4` for 0ms optimistic grading, `⌘Z` undo), response-time fluency calibration, and anti-interference flow ordering.
-- **On-demand Memory Observatory**: Collapsible post-answer drawer showing dual-track forgetting curves, cross-card memory ripples, 30-day load forecast, and 16-week review heatmap.
-
-![Lectio Memory Stream (Deep-Sea Observatory Dark)](docs/assets/memory-dark.png)
-
-### 3. Local-First Open Data & Multi-User Self-Hosting
-- **SQLite WAL + FTS5 + ETag 304**: Single-file SQLite truth source (schema v21, zero full-table scans & zero Temp B-Trees) with covering indexes, atomic writes, and immutable Brotli static serving.
-- **AI-Readable Markdown Vault**: Asynchronous projection to an OpenViking-compatible L0/L1/L2 Markdown vault (`index.md`, `_overview.md`, `cards-overview.md`, `vocabulary.md`, `reading/`, `notes/`), plus Vault ZIP, Anki TSV, and Revlog CSV exports.
-- **Optional Multi-User Cloud Mode**: Set `LECTIO_AUTH_MODE=open` (or `invite` / `single`) to host a multi-user instance (like [app.lectio.wiki](https://app.lectio.wiki)) with physically isolated per-user SQLite directories, quotas, license codes, and an Owner Admin Console.
-
----
+| Dimension | Baseline (`a7504c6`) | Verification Gate |
+|---|---|---|
+| Tri-Fusion Core (H0–H6 / R4) | Incremental Reading, Roam Outliner & `((block-ref))` embeds, Heptabase Whiteboard & Pinboard, Tag Property DB, structured query & safe `calcEval` | `npm test` (unit & integration suites) |
+| Chromium E2E Regression | Full desktop & mobile viewport coverage (`smoke-v2`, `h1-pinboard`, `h2-whiteboard`, `h3-trifusion`, `h35-r2`, `h4-r3`, `h5-r4`) — all green | `npm run test:browser` |
+| Dual-Track Memory Engine | Python 3.11 RWKV-7 five-stream `R(t)` recall stream + automatic pure-TS FSRS-6 fallback; monotonic forgetting curve & RT-Fluency `[0.88, 1.12]` | `npm run test:engine` + `npm test` |
+| SQLite Storage & Query Plan | Schema v23 (`outliner_blocks`, `block_refs`, `tag_schemas`), WAL + FTS5, `0` full-table scans & `0` temp B-trees on hot paths, weak ETag `304` | `npm run test:perf` + `test/scale-100x.test.ts` |
+| Security & Forward Compatibility | SSRF fail-closed URL validation on Vault sync/clipping, zero `eval` in `calcEval`, forward-compatible local-first migrations, zero-sidecar L0/L1/L2 Markdown vault | `test/wave6-ssrf-localfirst.test.ts` + `test/vault-and-io.test.ts` |
+| Static & AST Discipline | Zero circular imports, zero orphaned `.ts`/`.tsx` files, zero PII leaks, `<= 700` LOC file ratchet, React 19 + Python AST hygiene | `npm run check` (`check:css`, `check:arch`, `check:l1`, `tsc`) |
 
 ## Quick Start
 
-### Option A: Use the Hosted Web App
-Open **[https://app.lectio.wiki](https://app.lectio.wiki)** to sign up and start immediately (isolated per-user SQLite storage, FSRS-6 enabled out of the box).
+**Hosted Web** — Open [app.lectio.wiki](https://app.lectio.wiki) for per-user isolated SQLite workspaces with FSRS-6 enabled out of the box.
 
-### Option B: Download Desktop & Android Apps (`v0.3.0`)
-Download prebuilt releases from **[GitHub Releases](https://github.com/veritaswiki/lectio/releases/latest)**:
-- **macOS**: `Lectio-0.3.0-macOS-arm64.zip` (Apple Silicon) & `Lectio-0.3.0-macOS-x64.zip` (Intel) — offline bundles with Node 22, CPython 3.12, `rwkv_srs`, and RWKV-7 weights.
-- **Windows**: `Lectio-0.3.0-windows-amd64.zip` — portable WebView2 desktop app with bundled offline Node 22 / Python 3.12 / RWKV-7.
-- **Linux**: `Lectio-0.3.0-linux-amd64.deb`, `.rpm`, and `.tar.gz` — native WebKitGTK desktop app with bundled offline runtimes.
-- **Android (8.0+)**: `Lectio-0.3.0-android-universal.apk` — native Kotlin shell connecting to `app.lectio.wiki` or any self-hosted server (long-press the launcher icon to switch servers).
+**Desktop & Android Releases** — Download prebuilt offline bundles (macOS arm64/x64, Windows x64, Linux `.deb`/`.rpm`/`.tar.gz`, Android APK) from [GitHub Releases](https://github.com/veritaswiki/lectio/releases/latest).
 
-### Option C: Self-Host from Source (Node 22+)
+**Self-Host from Source (Node 22+)**
 
 ```bash
 git clone https://github.com/veritaswiki/lectio.git
@@ -60,7 +55,7 @@ npm ci
 # Optional: fetch pretrained RWKV-7 weights (without them, FSRS-6 runs automatically)
 python3 scripts/fetch-models.py
 
-# Development mode (http://127.0.0.1:5173)
+# Development server (http://127.0.0.1:5173)
 npm run dev
 
 # Production build & server (http://127.0.0.1:4318)
@@ -68,52 +63,28 @@ npm run build
 LECTIO_DATA_DIR=./data npm run server
 ```
 
-For Linux systemd + Cloudflare Tunnel multi-user deployment, see [deploy/systemd/README.md](deploy/systemd/README.md) and [https://lectio.wiki/docs/](https://lectio.wiki/docs/).
-
----
-
-## CLI Reference
+Run the full verification gate locally:
 
 ```bash
-node bin/symbiote.mjs status
-node bin/symbiote.mjs queue
-node bin/symbiote.mjs stream [--at +6h]
-node bin/symbiote.mjs import <file.md> [--priority 80]
-node bin/symbiote.mjs extract <topicId> "<excerpt>"
-node bin/symbiote.mjs cloze <topicId> "<text with {{cloze}}>"
-node bin/symbiote.mjs review <cardId> <1|2|3|4>
-node bin/symbiote.mjs undo
-node bin/symbiote.mjs mirror
-node bin/symbiote.mjs export-revlog [out.csv]
+npm run check && npm test && npm run test:engine
 ```
 
----
+## Non-Goals
 
-## Architecture & Verification Gates
+- **No real-time multiplayer CRDT editing**: Lectio is engineered around a single-writer local-first SQLite WAL database. Multi-user self-hosting (`LECTIO_AUTH_MODE=open|invite`) physically isolates one SQLite database and Vault directory per user rather than merging concurrent multi-user edits.
+- **No opaque proprietary storage**: Every topic, extract, atomic note, card overview, and vocabulary table projects asynchronously to a zero-sidecar Progressive L0 / L1 / L2 Markdown vault (`AGENTS.md`, `index.md`, `_overview.md`, `reading/`, `notes/`), alongside standard Vault ZIP, Anki TSV, and Revlog CSV exports.
+- **No arbitrary code execution in formulas or clippers**: `shared/calcEval.ts` is strictly a pure recursive-descent evaluator with zero `eval`/`Function` usage, and server-side web clipping / Vault sync enforces fail-closed SSRF protection against private, loopback, and metadata IP ranges.
+- **Optional neural weights**: Pretrained RWKV-7 checkpoints require Python 3.11+ and additional disk space. Without them, Lectio seamlessly runs pure-TypeScript FSRS-6 with identical review, hint, and analytics contracts.
 
-```text
-shared/            Isomorphic types, parser, vocabulary, stream math (0 external imports)
-src/               React 19 + TypeScript + Vanilla CSS (3 stylesheets, 0 !important)
-server/            Node 22 built-in node:sqlite (WAL, FTS5, ETag 304, multi-user auth)
-engine/            Python RWKV-7 sidecar worker (NDJSON-over-stdio + checkpointing)
-packaging/mygo/    MyGo native desktop wrapper (macOS arm64/x64, Windows x64, Linux x64)
-packaging/android/ Native Kotlin Android APK shell (app.lectio.wiki & self-hosted servers)
-site/              Static marketing & documentation site for https://lectio.wiki
-```
+## Docs
 
-Every commit is mechanically guarded by AST and browser checks:
-
-```bash
-npm run check                        # CSS discipline + AST arch & Zero-PII gate + tsc
-npm run build                        # Typecheck + Vite production build + Brotli/PWA
-npm test                             # Node 22 unit & integration test suite
-npm run test:engine                  # Python RWKV sidecar tests
-(cd packaging/mygo && go test ./...) # MyGo desktop shell tests
-npm run test:browser                 # Headless Chrome E2E across desktop & mobile viewports
-```
-
----
-
-## License
+- [DESIGN.md](DESIGN.md) — VeritasWiki v2.0 three-theme visual system (Crisp White, Stone-Paper, Carbon Noir) and typography contract.
+- [docs/architecture/ARCHITECTURE_MAP.md](docs/architecture/ARCHITECTURE_MAP.md) — Enforced layer DAG, SSOT ownership map, and 100x SQLite query invariants.
+- [docs/architecture/ADR.md](docs/architecture/ADR.md) — Architecture Decision Records.
+- [docs/rwkv-engine-spec.md](docs/rwkv-engine-spec.md) — RWKV-7 five-stream coupled memory engine specification.
+- [docs/cognitive-minimal-redesign.md](docs/cognitive-minimal-redesign.md) — Evidence-grounded reading typography and distraction-free recall calibration.
+- [docs/module-architecture.md](docs/module-architecture.md) — Module decomposition and boundary rules.
+- [docs/supermemo19-migration.md](docs/supermemo19-migration.md) — Incremental reading workflow and migration reference.
+- [deploy/systemd/README.md](deploy/systemd/README.md) — Linux systemd + Cloudflare Tunnel self-hosting guide.
 
 Released under the [MIT License](LICENSE).
