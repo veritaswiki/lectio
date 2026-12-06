@@ -15,6 +15,7 @@ export interface DailyOutlinerViewProps {
   topics: readonly Topic[];
   cards: readonly Card[];
   onStartScopedReview: (scope: ReviewScope) => void;
+  onOpenWhiteboard?: (boardId: string) => void;
   onRefreshSnapshot: () => Promise<unknown>;
   toast: ToastFn;
 }
@@ -45,6 +46,7 @@ export function DailyOutlinerView({
   topics,
   cards,
   onStartScopedReview,
+  onOpenWhiteboard,
   onRefreshSnapshot,
   toast,
 }: DailyOutlinerViewProps) {
@@ -319,6 +321,7 @@ export function DailyOutlinerView({
                   notes={notes}
                   cards={cards}
                   onStartScopedReview={onStartScopedReview}
+                  onOpenWhiteboard={onOpenWhiteboard}
                   onRefreshSnapshot={onRefreshSnapshot}
                   toast={toast}
                 />

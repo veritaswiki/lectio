@@ -1,6 +1,6 @@
 import { RotateCcw } from 'lucide-react';
 import { lazy, Suspense, useRef } from 'react';
-import type { RevisionEntityType, Topic, WorkspaceSnapshot } from '../../shared/types.ts';
+import type { AtomicNote, Card, RevisionEntityType, Topic, WorkspaceSnapshot } from '../../shared/types.ts';
 import type { RecentVisitItem } from '../lib/moduleEnhancements.ts';
 import type { ToastFn } from '../ui/Toast.tsx';
 import type { PaletteTab } from './CommandPalette.tsx';
@@ -100,6 +100,10 @@ const loadQuickCaptureModal = () =>
   import('./QuickCaptureModal.tsx').then((m) => ({ default: m.QuickCaptureModal }));
 const loadTrashDialog = () =>
   import('../features/system/TrashDialog.tsx').then((m) => ({ default: m.TrashDialog }));
+const loadKnowledgeGraphModal = () =>
+  import('../features/graph/KnowledgeGraphModal.tsx').then((m) => ({
+    default: m.KnowledgeGraphModal,
+  }));
 const loadRevisionHistoryDialog = () =>
   import('../features/system/RevisionHistoryDialog.tsx').then((m) => ({
     default: m.RevisionHistoryDialog,
@@ -109,6 +113,7 @@ const CommandPalette = lazy(loadCommandPalette);
 const WorkspaceLayoutDialog = lazy(loadWorkspaceLayoutDialog);
 const QuickCaptureModal = lazy(loadQuickCaptureModal);
 const TrashDialog = lazy(loadTrashDialog);
+const KnowledgeGraphModal = lazy(loadKnowledgeGraphModal);
 const RevisionHistoryDialog = lazy(loadRevisionHistoryDialog);
 
 const prefetchedModals = new Set<string>();
@@ -171,6 +176,11 @@ export interface AppModalsProps {
 
   historyTarget: RevisionHistoryTarget | null;
   onCloseHistory: () => void;
+  graphOpen: boolean;
+  onCloseGraph: () => void;
+  notes: AtomicNote[];
+  cards: Card[];
+  onOpenWhiteboard: (boardId: string) => void;
 
   toast: ToastFn;
 }
@@ -203,6 +213,11 @@ export function AppModals({
   onUndo,
   historyTarget,
   onCloseHistory,
+  graphOpen,
+  onCloseGraph,
+  notes,
+  cards,
+  onOpenWhiteboard,
   toast,
 }: AppModalsProps) {
   // Lazy-mount modals on first open and keep mounted so Dialog exit animations play smoothly
@@ -212,12 +227,14 @@ export function AppModals({
     capture: false,
     trash: false,
     history: false,
+    graph: false,
   });
   const lastHistoryTargetRef = useRef<RevisionHistoryTarget | null>(null);
   if (customizerOpen) openedRef.current.customizer = true;
   if (paletteOpen) openedRef.current.palette = true;
   if (captureOpen) openedRef.current.capture = true;
   if (trashOpen) openedRef.current.trash = true;
+  if (graphOpen) openedRef.current.graph = true;
   if (historyTarget) {
     openedRef.current.history = true;
     lastHistoryTargetRef.current = historyTarget;
@@ -294,6 +311,21 @@ export function AppModals({
             title={(historyTarget ?? lastHistoryTargetRef.current).title}
             onRestored={onApplySnapshot}
             onUndo={onUndo}
+            toast={toast}
+          />
+        </Suspense>
+      )}
+      {openedRef.current.graph && (
+        <Suspense fallback={null}>
+          <KnowledgeGraphModal
+            open={graphOpen}
+            onClose={onCloseGraph}
+            topics={topics}
+            notes={notes}
+            cards={cards}
+            onOpenTopic={onOpenTopic}
+            onOpenNote={onOpenNote}
+            onOpenWhiteboard={onOpenWhiteboard}
             toast={toast}
           />
         </Suspense>

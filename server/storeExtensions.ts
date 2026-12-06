@@ -1,4 +1,5 @@
 import type { StoreContext } from './db/context.ts';
+import { exportMarkdownBundleZip, exportRoamJson } from './vault/roamAndBundleExport.ts';
 import {
   exportFullBundleJson,
   importExternalBundle,
@@ -232,6 +233,12 @@ export class SymbioteStoreExtensions {
   }
   exportFullBundleJson() {
     return exportFullBundleJson(this.ctx);
+  }
+  exportRoamJson() {
+    return exportRoamJson(this.ctx);
+  }
+  exportMarkdownBundleZip() {
+    return exportMarkdownBundleZip(this.ctx);
   }
   getSemanticInsights(opts?: Parameters<typeof getSemanticInsights>[1]) {
     return getSemanticInsights(this.ctx, opts);

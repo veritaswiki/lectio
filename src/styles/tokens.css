@@ -162,6 +162,14 @@
   color-scheme: light;
 }
 
+[data-theme='crisp'] {
+  --bg-canvas: #FFFFFF;
+  --bg-surface: #F4F5F7;
+  --bg-sheet: #FFFFFF;
+  --bg-glass: rgba(255, 255, 255, 0.88);
+  --glass-sheet: rgba(255, 255, 255, 0.94);
+}
+
 [data-theme='dark'] {
   /* Deep-Sea Nocturne Observatory Dark (90/10 Anti-Halation Neutral) */
   --bg-canvas: #080E17;

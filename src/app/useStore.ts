@@ -67,7 +67,7 @@ function isValidReadFont(value: unknown): value is ReadFontFamily {
 
 function readUrlTheme(): ThemeMode | null {
   const fromUrl = new URLSearchParams(window.location.search).get('theme');
-  if (fromUrl === 'light' || fromUrl === 'dark' || fromUrl === 'auto') return fromUrl;
+  if (fromUrl === 'light' || fromUrl === 'crisp' || fromUrl === 'dark' || fromUrl === 'auto') return fromUrl;
   return null;
 }
 
@@ -88,7 +88,7 @@ export function useStore(toast: ToastFn) {
     const urlTheme = readUrlTheme();
     if (urlTheme) return urlTheme;
     const saved = readStorageString(STORAGE_KEYS.theme);
-    if (saved === 'light' || saved === 'dark' || saved === 'auto') return saved;
+    if (saved === 'light' || saved === 'crisp' || saved === 'dark' || saved === 'auto') return saved;
     return 'auto';
   });
 
@@ -346,7 +346,7 @@ export function useStore(toast: ToastFn) {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const apply = () => {
       const resolved = theme === 'auto' ? (mq.matches ? 'dark' : 'light') : theme;
-      document.documentElement.dataset.theme = resolved === 'dark' ? 'dark' : 'light';
+      document.documentElement.dataset.theme = resolved;
     };
     apply();
     if (!urlThemeRef.current) writeStorageString(STORAGE_KEYS.theme, theme);

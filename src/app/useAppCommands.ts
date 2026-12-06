@@ -27,6 +27,7 @@ export interface UseAppCommandsOptions {
   setCaptureOpen: Dispatch<SetStateAction<boolean>>;
   setCustomizerOpen: Dispatch<SetStateAction<boolean>>;
   setLexiconSubTab?: Dispatch<SetStateAction<LexiconSubTab>>;
+  onOpenGraph?: () => void;
   toast: ToastFn;
 }
 
@@ -48,6 +49,7 @@ export function useAppCommands({
   setCaptureOpen,
   setCustomizerOpen,
   setLexiconSubTab,
+  onOpenGraph,
   toast,
 }: UseAppCommandsOptions): PaletteCommand[] {
   const hasSnapshot = Boolean(store.snapshot);
@@ -93,11 +95,79 @@ export function useAppCommands({
     }
     list.push(
       {
+        id: 'open-reading-atelier',
+        label: '切换到精读工作台（Reading Atelier）',
+        hint: 'G R',
+        keywords: 'read reading atelier 精读 阅读 文档 摘录',
+        run: () => setMode('read'),
+      },
+      {
         id: 'open-daily-outliner',
         label: '打开今日日记与嵌套大纲',
         hint: 'G D',
         keywords: 'daily journal outliner 日记 大纲 缩放 模板',
         run: () => setMode('daily'),
+      },
+      {
+        id: 'open-spatial-whiteboard',
+        label: '打开空间白板（Whiteboard）',
+        hint: 'G W',
+        keywords: 'whiteboard canvas spatial 白板 画布 卡片 空间',
+        run: () => setMode('whiteboard'),
+      },
+      {
+        id: 'open-memory-workspace',
+        label: '切换到复习记忆（FSRS / RWKV）',
+        hint: 'G M',
+        keywords: 'memory review fsrs rwkv 复习 记忆 闪卡',
+        run: () => setMode('memory'),
+      },
+      {
+        id: 'open-lexicon-studio',
+        label: '打开多语词库工作台（Lexicon）',
+        hint: 'G L',
+        keywords: 'lexicon vocab word 词库 生词 词汇',
+        run: () => {
+          setLexiconSubTab?.('vocab');
+          setMode('lexicon');
+        },
+      },
+      ...(onOpenGraph
+        ? [
+            {
+              id: 'open-knowledge-graph',
+              label: '打开知识星图（Graph Overview · FSRS 热色图谱）',
+              hint: 'Graph',
+              keywords: 'graph overview canvas star map 星图 图谱 关系 知识网络',
+              run: () => onOpenGraph(),
+            },
+          ]
+        : []),
+      {
+        id: 'export-roam-json',
+        label: '导出 Roam Research JSON（无损保留双链、块引与白板坐标）',
+        hint: 'Export',
+        keywords: 'export roam json backup 导出 无损 双链 块引 白板',
+        run: () => {
+          const a = document.createElement('a');
+          a.href = api.getExportRoamJsonUrl();
+          a.download = 'lectio-roam-export.json';
+          a.click();
+          toast('正在下载 Roam JSON 无损导出文件');
+        },
+      },
+      {
+        id: 'export-markdown-bundle',
+        label: '导出 Markdown 知识包 ZIP（含双链、块引、标签与白板坐标）',
+        hint: 'Export',
+        keywords: 'export markdown bundle zip 导出 知识包 备份',
+        run: () => {
+          const a = document.createElement('a');
+          a.href = api.getExportMarkdownBundleUrl();
+          a.download = 'lectio-markdown-bundle.zip';
+          a.click();
+          toast('正在下载 Markdown 知识包 ZIP');
+        },
       },
       {
         id: 'open-tag-database',
@@ -117,6 +187,36 @@ export function useAppCommands({
         run: () => {
           setTheme(isDarkTheme ? 'light' : 'dark');
           toast(isDarkTheme ? '已切换至石纸浅墨主题' : '已切换至深海观星暗色主题');
+        },
+      },
+      {
+        id: 'theme-crisp-white',
+        label: '切换为纯白主题（Crisp White）',
+        hint: 'Crisp',
+        keywords: 'theme crisp white light 纯白 亮白 主题',
+        run: () => {
+          setTheme('crisp');
+          toast('已切换至 Crisp White 纯白主题');
+        },
+      },
+      {
+        id: 'theme-warm-paper',
+        label: '切换为暖纸主题（Warm Paper）',
+        hint: 'Paper',
+        keywords: 'theme warm paper stone light 暖纸 石纸 主题',
+        run: () => {
+          setTheme('light');
+          toast('已切换至 Warm Paper 暖纸主题');
+        },
+      },
+      {
+        id: 'theme-carbon-noir',
+        label: '切换为碳黑暗色主题（Carbon Noir）',
+        hint: 'Noir',
+        keywords: 'theme carbon noir dark 暗色 碳黑 夜间 主题',
+        run: () => {
+          setTheme('dark');
+          toast('已切换至 Carbon Noir 暗色主题');
         },
       },
       {
@@ -430,6 +530,8 @@ export function useAppCommands({
     setCaptureOpen,
     setCustomizerOpen,
     setDrawerOpen,
+    onOpenGraph,
+    setLexiconSubTab,
     setMemorySubMode,
     setMode,
     setSystemTab,

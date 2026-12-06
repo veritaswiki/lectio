@@ -13,6 +13,7 @@ import {
   MousePointer2,
   Plus,
   Redo2,
+  Sparkles,
   StickyNote,
   Trash2,
   Type,
@@ -40,13 +41,14 @@ export interface WhiteboardChromeProps {
   onCreateSubboard: () => void;
   onPlaceExisting: (kind: 'card' | 'topic', refId: string, label: string) => void;
   onReviewBoard: () => void;
+  onOpenGraph?: () => void;
   onFitAll: () => void;
 }
 
 export function WhiteboardChrome({
   boards, breadcrumbs, activeBoard, saving, state, dispatch, topics, notes,
   onSwitchBoard, onCreateBoard, onAddCard, onAddText, onGroupSection, onCreateSubboard,
-  onPlaceExisting, onReviewBoard, onFitAll,
+  onPlaceExisting, onReviewBoard, onOpenGraph, onFitAll,
 }: WhiteboardChromeProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [boardMenuOpen, setBoardMenuOpen] = useState(false);
@@ -92,6 +94,12 @@ export function WhiteboardChrome({
         </div>
 
         <div className="wb-top-actions">
+          {onOpenGraph && (
+            <button type="button" className="btn btn-sm" onClick={onOpenGraph} title="打开轻量 Canvas2D 知识星图">
+              <Sparkles size={12} strokeWidth={1.75} />
+              <span>知识星图</span>
+            </button>
+          )}
           <button type="button" className="btn btn-sm" onClick={() => setPickerOpen((v) => !v)}>
             <Plus size={12} strokeWidth={1.75} />
             <span>放入已有资料</span>

@@ -1,15 +1,17 @@
-import { Play, RefreshCw, Search } from 'lucide-react';
+import { LayoutDashboard, Play, RefreshCw, Search } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { Card, OutlinerNode } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
 import type { ReviewScope } from '../../app/workspaceTypes.ts';
 import { errorMessage, truncate } from '../../ui/Formatters.ts';
 import type { ToastFn } from '../../ui/Toast.tsx';
+import { sendOutlinerItemToWhiteboard } from './outlinerWhiteboardSync.ts';
 
 export interface OutlinerQueryWidgetProps {
   expression: string;
   onStartScopedReview?: (scope: ReviewScope) => void;
   onJumpToLocalBlock?: (blockId: string) => void;
+  onSendToWhiteboard?: (nodeId: string, text: string) => void;
   toast?: ToastFn;
 }
 
@@ -24,6 +26,7 @@ export function OutlinerQueryWidget({
   expression,
   onStartScopedReview,
   onJumpToLocalBlock,
+  onSendToWhiteboard,
   toast,
 }: OutlinerQueryWidgetProps) {
   const [loading, setLoading] = useState(false);
@@ -98,6 +101,32 @@ export function OutlinerQueryWidget({
           >
             <Play size={11} strokeWidth={1.75} />
             <span>一键 FSRS 复习</span>
+          </button>
+          <button
+            type="button"
+            className="ol-widget-btn"
+            disabled={blocks.length === 0}
+            onClick={() => {
+              const top = blocks[0];
+              if (!top) return;
+              if (onSendToWhiteboard) {
+                onSendToWhiteboard(top.block.id, top.block.text);
+                return;
+              }
+              void sendOutlinerItemToWhiteboard({
+                text: top.block.text,
+                docId: top.block.doc_id,
+                docKind: 'note',
+                docTitle: truncate(top.block.text, 24),
+                blockId: top.block.id,
+              })
+                .then((res) => toast?.(`已将查询结果发送到白板「${res.boardTitle}」`))
+                .catch((err: unknown) => toast?.(errorMessage(err, '发送到白板失败'), true));
+            }}
+            title="将查询结果一键发送到空间白板"
+          >
+            <LayoutDashboard size={11} strokeWidth={1.75} />
+            <span>发往白板</span>
           </button>
         </div>
       </div>

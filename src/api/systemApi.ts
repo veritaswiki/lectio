@@ -183,6 +183,8 @@ export const systemApi = {
   getExportAnkiTsvUrl: () => '/api/export/anki.tsv',
   getExportRevlogUrl: () => '/api/export/revlog.csv',
   getExportProjectZipUrl: () => '/api/export/project.zip',
+  getExportRoamJsonUrl: () => '/api/export/roam-json',
+  getExportMarkdownBundleUrl: () => '/api/export/markdown-bundle',
   getExportTopicMdUrl: (topicId: string) =>
     `/api/export/topic/${encodeURIComponent(topicId)}.md?include_extracts=1`,
 

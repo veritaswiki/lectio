@@ -21,6 +21,7 @@ export interface OutlinerBlockWidgetsProps {
   onChangeText: (nodeId: string, text: string) => void;
   onFocusBlock?: (blockId: string) => void;
   onStartScopedReview?: (scope: ReviewScope) => void;
+  onSendToWhiteboard?: (nodeId: string, text: string) => void;
   toast?: ToastFn;
 }
 
@@ -155,6 +156,7 @@ export function OutlinerBlockWidgets({
   onChangeText,
   onFocusBlock,
   onStartScopedReview,
+  onSendToWhiteboard,
   toast,
 }: OutlinerBlockWidgetsProps) {
   const childNodes = useMemo(
@@ -307,6 +309,7 @@ export function OutlinerBlockWidgets({
               expression={w.expression}
               onStartScopedReview={onStartScopedReview}
               onJumpToLocalBlock={onFocusBlock}
+              onSendToWhiteboard={onSendToWhiteboard}
               toast={toast}
             />
           );

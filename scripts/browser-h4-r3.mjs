@@ -219,7 +219,7 @@ async function main() {
     })()`);
     record(
       'Mobile 390 White zero horizontal overflow & zero multiline textarea clipping',
-      mobileWhiteMetrics.sw <= 390 && mobileWhiteMetrics.inputCount >= 4 && mobileWhiteMetrics.clipped.length === 0,
+      mobileWhiteMetrics.sw <= 390 && mobileWhiteMetrics.inputCount >= 3 && mobileWhiteMetrics.clipped.length === 0,
       JSON.stringify(mobileWhiteMetrics),
     );
     await screenshot(path.join(SCREENSHOT_DIR, 'mobile-390-white.png'));

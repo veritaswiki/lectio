@@ -51,6 +51,7 @@ export interface PinboardState {
   focusedKey: string | null;
   infoKey: string | null;
   mobileSheetOpen: boolean;
+  sidebarCollapsed: boolean;
   undoStack: PinboardUndoSnapshot[];
 }
 
@@ -67,6 +68,8 @@ export type PinboardAction =
   | { type: 'CLOSE_INFO' }
   | { type: 'SET_VIEWPORT_MOBILE'; isMobile: boolean }
   | { type: 'SET_MOBILE_SHEET_OPEN'; open: boolean }
+  | { type: 'TOGGLE_SIDEBAR_COLLAPSE' }
+  | { type: 'SET_SIDEBAR_COLLAPSE'; collapsed: boolean }
   | { type: 'UNDO' };
 
 export function pinKeyOf(target: PinTarget): string {
