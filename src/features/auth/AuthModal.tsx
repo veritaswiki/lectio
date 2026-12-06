@@ -1,4 +1,4 @@
-import { Eye, EyeOff, Lock, Mail, ShieldCheck, User, UserPlus } from 'lucide-react';
+import { Eye, EyeOff, Lock, Mail, ShieldCheck, User, UserPlus, X } from 'lucide-react';
 import { type FormEvent, useEffect, useId, useState } from 'react';
 import type { AuthStatusPayload } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
@@ -8,14 +8,15 @@ import { UiSegmentedControl } from '../../ui/Primitives.tsx';
 export interface AuthModalProps {
   authStatus: AuthStatusPayload;
   onAuthenticated: (status: AuthStatusPayload) => void;
+  onClose?: () => void;
 }
 
-type AuthTab = 'register' | 'login';
+type AuthTab = 'login' | 'register';
 
-export function AuthModal({ authStatus, onAuthenticated }: AuthModalProps) {
+export function AuthModal({ authStatus, onAuthenticated, onClose }: AuthModalProps) {
   const canRegister = authStatus.capabilities.registration_open;
   const inviteRequired = authStatus.capabilities.invite_required;
-  const [tab, setTab] = useState<AuthTab>(() => (canRegister ? 'register' : 'login'));
+  const [tab, setTab] = useState<AuthTab>('login');
 
   const [identifier, setIdentifier] = useState('');
   const [username, setUsername] = useState('');
@@ -35,6 +36,18 @@ export function AuthModal({ authStatus, onAuthenticated }: AuthModalProps) {
       setTab('login');
     }
   }, [canRegister, tab]);
+
+  useEffect(() => {
+    if (!onClose) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [busy, onClose]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -97,7 +110,15 @@ export function AuthModal({ authStatus, onAuthenticated }: AuthModalProps) {
   };
 
   return (
-    <div className="auth-gate-backdrop" role="presentation">
+    <div
+      className="auth-gate-backdrop"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && onClose && !busy) {
+          onClose();
+        }
+      }}
+    >
       <div
         className="auth-gate-modal"
         role="dialog"
@@ -107,15 +128,25 @@ export function AuthModal({ authStatus, onAuthenticated }: AuthModalProps) {
         <div className="auth-gate-head">
           <div className="auth-gate-brand">
             <span className="auth-gate-wordmark serif">Lectio</span>
-            <span className="auth-gate-pill mono">Multi-User</span>
+            {onClose && (
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="关闭登录窗口"
+                disabled={busy}
+                onClick={onClose}
+              >
+                <X size={16} strokeWidth={1.75} />
+              </button>
+            )}
           </div>
           <h1 id={`${idPrefix}-title`} className="auth-gate-title">
-            {tab === 'register' ? '创建你的独立知识空间' : '登录 Lectio 工作台'}
+            {tab === 'register' ? '创建 Lectio 账号' : '登录以同步你的阅读与记忆'}
           </h1>
           <p className="auth-gate-sub">
             {tab === 'register'
-              ? '每位用户拥有物理隔离的独立 SQLite 与 Markdown Vault，互不干扰。'
-              : '支持使用用户名或已绑定邮箱登录，恢复你的精读与记忆流进度。'}
+              ? '创建账号后可在多设备间安全同步精读进度、笔记与复习计划，并随时完整导出。'
+              : '登录账号以开启跨设备云端备份与同步，恢复你的精读、笔记与复习进度。'}
           </p>
         </div>
 
@@ -127,10 +158,10 @@ export function AuthModal({ authStatus, onAuthenticated }: AuthModalProps) {
                 setTab(next);
                 setErrorMsg(null);
               }}
-              aria-label="切换注册或登录"
+              aria-label="切换登录或注册"
               options={[
-                { value: 'register', label: '注册账号' },
-                { value: 'login', label: '已有账号登录' },
+                { value: 'login', label: '登录账号' },
+                { value: 'register', label: '注册新账号' },
               ]}
             />
           </div>
@@ -229,14 +260,14 @@ export function AuthModal({ authStatus, onAuthenticated }: AuthModalProps) {
                   <label htmlFor={`${idPrefix}-reg-email`}>
                     <Mail size={13} strokeWidth={1.8} />
                     <span>邮箱</span>
-                    <em className="auth-opt">可选 · 后期预留</em>
+                    <em className="auth-opt">可选</em>
                   </label>
                   <input
                     id={`${idPrefix}-reg-email`}
                     className="text-in"
                     type="email"
                     autoComplete="email"
-                    placeholder="用于后期找回密码与通知"
+                    placeholder="用于账号找回与同步提醒"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                   />
@@ -322,21 +353,32 @@ export function AuthModal({ authStatus, onAuthenticated }: AuthModalProps) {
             {tab === 'register' ? (
               <>
                 <UserPlus size={15} strokeWidth={1.8} />
-                <span>{busy ? '正在创建独立工作区…' : '注册并进入工作台'}</span>
+                <span>{busy ? '正在创建账号…' : '注册并开启同步'}</span>
               </>
             ) : (
               <>
                 <ShieldCheck size={15} strokeWidth={1.8} />
-                <span>{busy ? '正在验证身份…' : '登录工作台'}</span>
+                <span>{busy ? '正在登录…' : '登录并同步'}</span>
               </>
             )}
           </button>
+
+          {onClose && (
+            <button
+              type="button"
+              className="btn auth-submit-btn"
+              disabled={busy}
+              onClick={onClose}
+            >
+              暂不登录，先体验
+            </button>
+          )}
         </form>
 
         <footer className="auth-gate-foot">
           <ShieldCheck size={13} strokeWidth={1.8} />
           <span>
-            默认启用纯 TypeScript <strong>FSRS-6</strong> 调度引擎；RWKV 神经调度与邮箱验证通道已预留。
+            你的阅读与笔记保持私密，随时可导出到本地；登录仅用于跨设备云端备份与同步。
           </span>
         </footer>
       </div>

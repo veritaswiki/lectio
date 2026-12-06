@@ -39,7 +39,7 @@ function parseArgs(argv) {
   let outDir = null;
   let jsonOut = false;
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--out-dir' && argv[i + 1]) {
+    if ((argv[i] === '--out-dir' || argv[i] === '--screenshot-dir') && argv[i + 1]) {
       outDir = path.resolve(argv[i + 1]);
       i += 1;
     } else if (argv[i] === '--json') {
@@ -88,8 +88,10 @@ async function main() {
   };
 
   let srv = null;
+  let guestSrv = null;
   let chrome = null;
   let browser = null;
+  const tmpGuestDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lectio-r4-guest-journey-'));
 
   try {
     const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -391,6 +393,86 @@ async function main() {
       failures.push(`CLS FAIL: total=${report.cls.total} >= 0.10 threshold`);
     }
     if (report.pageErrors.length > 0) failures.push(`Page errors: ${report.pageErrors.join('; ')}`);
+
+    // R4 Dual-State auth_mode=open Guest-First Journey (isolated temp dir & port)
+    await srv.stop();
+    srv = null;
+    guestSrv = await startEphemeralServer({
+      rootDir,
+      dataDir: tmpGuestDataDir,
+      requireDbOk: false,
+      extraEnv: {
+        LECTIO_AUTH_MODE: 'open',
+        LECTIO_RWKV_POLICY: 'disabled',
+      },
+    });
+    const guestOpened = await openPage(chrome.browserWs, { width: 1440, height: 900, deviceScaleFactor: 2 });
+    const guestPage = guestOpened.page;
+    guestPage.on('Runtime.exceptionThrown', (ev) => {
+      report.pageErrors.push(ev?.exceptionDetails?.text ?? 'guest runtime exception');
+    });
+    await guestPage.send('Page.navigate', { url: guestSrv.baseUrl });
+    await delay(1400);
+    for (let i = 0; i < 20; i++) {
+      const ready = await evalJs(guestPage, `Boolean(document.querySelector('.blk p, .blk-view'))`);
+      if (ready) break;
+      await delay(250);
+    }
+    const guestLanding = await evalJs(guestPage, `(async () => {
+      const protectedRes = await fetch('/api/whiteboards');
+      const guestRes = await fetch('/api/guest/snapshot');
+      return {
+        workbenchMounted: Boolean(document.querySelector('.blk p, .blk-view')),
+        blockingModalCount: document.querySelectorAll('.auth-gate-backdrop').length,
+        hasGuestAuthTrigger: Boolean(document.querySelector('button[data-guest-auth-trigger="true"]')),
+        protectedStatus: protectedRes.status,
+        guestStatus: guestRes.status,
+      };
+    })()`);
+    await capturePng(guestPage, outDir, '07-r4-desktop-guest-preview.png');
+    if (!guestLanding.workbenchMounted) failures.push('R4 FAIL: Guest preview workbench did not mount');
+    if (guestLanding.blockingModalCount !== 0) failures.push(`R4 FAIL: Found ${guestLanding.blockingModalCount} blocking auth modal(s) on guest landing`);
+    if (!guestLanding.hasGuestAuthTrigger) failures.push('R4 FAIL: Missing top-bar guest auth trigger');
+    if (guestLanding.protectedStatus !== 401) failures.push(`R4 FAIL: /api/whiteboards returned ${guestLanding.protectedStatus} instead of 401`);
+    if (guestLanding.guestStatus !== 200) failures.push(`R4 FAIL: /api/guest/snapshot returned ${guestLanding.guestStatus} instead of 200`);
+
+    await evalJs(guestPage, `document.querySelector('button[data-guest-auth-trigger="true"]')?.click()`);
+    await delay(300);
+    const modalOpenState = await evalJs(guestPage, `(() => {
+      const modal = document.querySelector('.auth-gate-backdrop');
+      const text = modal ? modal.textContent || '' : '';
+      return {
+        modalCount: document.querySelectorAll('.auth-gate-backdrop').length,
+        hasDismissAction: text.includes('暂不登录，先体验'),
+      };
+    })()`);
+    await capturePng(guestPage, outDir, '08-r4-desktop-auth-modal.png');
+    if (modalOpenState.modalCount !== 1) failures.push(`R4 FAIL: AuthModal did not open on trigger click (count=${modalOpenState.modalCount})`);
+    if (!modalOpenState.hasDismissAction) failures.push('R4 FAIL: AuthModal missing dismiss action');
+
+    await evalJs(guestPage, `(() => {
+      const btn = Array.from(document.querySelectorAll('button')).find((b) => (b.textContent || '').includes('暂不登录，先体验'));
+      if (btn) btn.click();
+    })()`);
+    await delay(250);
+    const modalClosedCount = await evalJs(guestPage, `document.querySelectorAll('.auth-gate-backdrop').length`);
+    if (modalClosedCount !== 0) failures.push(`R4 FAIL: AuthModal did not dismiss cleanly (count=${modalClosedCount})`);
+
+    await guestPage.send('Emulation.setDeviceMetricsOverride', {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    await delay(350);
+    const mobileGuest = await evalJs(guestPage, `({
+      docOverflowX: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+      workbenchMounted: Boolean(document.querySelector('.blk p, .blk-view')),
+    })`);
+    await capturePng(guestPage, outDir, '09-r4-mobile-390-guest-preview.png');
+    if (mobileGuest.docOverflowX > 0) failures.push(`R4 FAIL (mobile guest): horizontal overflow ${mobileGuest.docOverflowX}`);
+    if (!mobileGuest.workbenchMounted) failures.push('R4 FAIL (mobile guest): workbench not mounted');
+    report.guestJourney = { guestLanding, modalOpenState, modalClosedCount, mobileGuest };
   } finally {
     if (chrome) {
       try {
@@ -402,7 +484,13 @@ async function main() {
         await srv.stop();
       } catch {}
     }
+    if (guestSrv) {
+      try {
+        await guestSrv.stop();
+      } catch {}
+    }
     fs.rmSync(tmpDataDir, { recursive: true, force: true });
+    fs.rmSync(tmpGuestDataDir, { recursive: true, force: true });
     await delay(300);
     report.orphanAfter = countChromeProcesses();
     if (report.orphanAfter !== orphanBefore) {

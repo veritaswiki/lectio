@@ -304,8 +304,10 @@ export function useWorkspaceNav({
   useEffect(() => {
     if (mode !== 'read' || !activeTopic) return;
     const cached = topicBodies[activeTopic.id];
+    const hasInlineBody = activeTopic.body_loaded === true && activeTopic.body.length > 0;
     const needsBody =
-      activeTopic.body_loaded === false || !cached || cached.updated_at !== activeTopic.updated_at;
+      !hasInlineBody &&
+      (activeTopic.body_loaded === false || !cached || cached.updated_at !== activeTopic.updated_at);
     if (!needsBody) return;
     const fetchKey = `${activeTopic.id}:${activeTopic.updated_at}:${activeTopic.body_loaded === false ? '0' : '1'}`;
     if (bodyFetchRef.current === fetchKey) return;

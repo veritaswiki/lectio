@@ -37,6 +37,16 @@ export function requiresHostedSignIn(
   );
 }
 
+export function isGuestPreviewMode(
+  authStatus: AuthStatusPayload | null | undefined,
+): authStatus is AuthStatusPayload {
+  return Boolean(
+    authStatus &&
+      (authStatus.auth_mode === 'open' || authStatus.auth_mode === 'invite') &&
+      !authStatus.authenticated,
+  );
+}
+
 export function shouldShowHostedAccountUi(
   authStatus: AuthStatusPayload | null | undefined,
 ): boolean {

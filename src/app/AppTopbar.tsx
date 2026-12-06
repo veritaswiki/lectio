@@ -1,5 +1,6 @@
 import {
   Library,
+  LogIn,
   Moon,
   Pin,
   Plus,
@@ -55,6 +56,8 @@ export interface AppTopbarProps {
   onPrefetchSystem: () => void;
   onPrefetchCapture: () => void;
   onOpenCapture: () => void;
+  showGuestAuthAction?: boolean;
+  onOpenAuth?: () => void;
 }
 
 export function AppTopbar({
@@ -80,6 +83,8 @@ export function AppTopbar({
   onPrefetchSystem,
   onPrefetchCapture,
   onOpenCapture,
+  showGuestAuthAction = false,
+  onOpenAuth,
 }: AppTopbarProps) {
   const pinboard = usePinboard();
   const pinCount = pinboard?.state.items.length ?? 0;
@@ -275,6 +280,20 @@ export function AppTopbar({
         >
           <Settings size={15} strokeWidth={1.75} />
         </button>
+
+        {showGuestAuthAction && onOpenAuth && (
+          <button
+            type="button"
+            className="btn topbar-drawer-btn"
+            data-guest-auth-trigger="true"
+            title="登录账号以开启跨设备同步与云端备份"
+            aria-label="登录或同步账号"
+            onClick={onOpenAuth}
+          >
+            <LogIn size={14} strokeWidth={1.75} />
+            <span>登录 / 同步</span>
+          </button>
+        )}
 
         <button
           type="button"

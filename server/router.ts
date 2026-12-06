@@ -21,6 +21,7 @@ import {
 } from './auth/quotaGuard.ts';
 import type { StorePool } from './auth/storePool.ts';
 import { isTrustProxyEnabled } from './config.ts';
+import { getGuestPreviewSnapshot } from './domains/guestPreviewService.ts';
 import {
   assertSchedulerMode,
   ForbiddenError,
@@ -560,6 +561,14 @@ export function createMultiUserApiHandler(options: MultiUserApiOptions) {
             rwkv_policy: rwkvPolicy,
             uptime_ms: Math.round(process.uptime() * 1000),
           },
+        });
+        return true;
+      }
+
+      if (method === 'GET' && pathname === '/api/guest/snapshot' && !auth.user) {
+        sendJson(res, 200, {
+          ok: true,
+          data: getGuestPreviewSnapshot(),
         });
         return true;
       }
