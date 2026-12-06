@@ -1,19 +1,23 @@
-import { CalendarDays, ChevronDown, Pin, Plus, Search } from 'lucide-react';
+import { CalendarDays, ChevronDown, ChevronUp, Pin, Plus, Search } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { AtomicNote, Card, OutlinerNode, Topic } from '../../../shared/types.ts';
+import type { AtomicNote, Card, Extract, OutlinerNode, Topic } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
 import type { ReviewScope } from '../../app/workspaceTypes.ts';
 import { errorMessage, truncate } from '../../ui/Formatters.ts';
 import type { ToastFn } from '../../ui/Toast.tsx';
 import { usePinboard } from '../pinboard/PinboardContext.tsx';
+import { DailyLivingDigest } from './DailyLivingDigest.tsx';
 import { DocReferencesSection } from './DocReferencesSection.tsx';
 import { isOutlinerFeatureEnabled } from './outlinerTypes.ts';
 import { OutlinerWorkspace } from './OutlinerWorkspace.tsx';
 
 export interface DailyOutlinerViewProps {
   notes: readonly AtomicNote[];
+  extracts?: readonly Extract[];
   topics: readonly Topic[];
   cards: readonly Card[];
+  onOpenTopic?: (topicId: string) => void;
+  onOpenNote?: (noteId: string) => void;
   onStartScopedReview: (scope: ReviewScope) => void;
   onOpenWhiteboard?: (boardId: string) => void;
   onRefreshSnapshot: () => Promise<unknown>;
@@ -41,8 +45,11 @@ interface DailyStreamEntry {
 
 export function DailyOutlinerView({
   notes,
+  extracts = [],
   topics,
   cards,
+  onOpenTopic,
+  onOpenNote,
   onStartScopedReview,
   onOpenWhiteboard,
   onRefreshSnapshot,
@@ -51,6 +58,7 @@ export function DailyOutlinerView({
   const pinboard = usePinboard();
   const enabled = isOutlinerFeatureEnabled();
   const [selectedDate, setSelectedDate] = useState<string>(() => formatIsoDate(new Date()));
+  const [mobileRailOpen, setMobileRailOpen] = useState(false);
   const [streamEntries, setStreamEntries] = useState<DailyStreamEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -178,7 +186,37 @@ export function DailyOutlinerView({
 
   return (
     <div className="daily-shell">
-      <aside className="daily-rail" aria-label="日记时间线与块检索">
+      <div className="daily-mobile-rail-bar">
+        <button
+          type="button"
+          className="daily-mobile-rail-toggle"
+          aria-expanded={mobileRailOpen}
+          onClick={() => setMobileRailOpen((v) => !v)}
+        >
+          <CalendarDays size={14} strokeWidth={1.8} />
+          <span className="mono tabular-nums">{selectedDate}</span>
+          <span className="daily-mobile-rail-hint">
+            {mobileRailOpen ? '收起时间线' : '时间线与检索'}
+          </span>
+          {mobileRailOpen ? <ChevronUp size={14} strokeWidth={1.8} /> : <ChevronDown size={14} strokeWidth={1.8} />}
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() => {
+            setMobileRailOpen(false);
+            void openDailyForDate(formatIsoDate(new Date()));
+          }}
+        >
+          <Plus size={12} strokeWidth={1.8} />
+          <span>今日</span>
+        </button>
+      </div>
+
+      <aside
+        className={`daily-rail${mobileRailOpen ? ' is-mobile-open' : ''}`}
+        aria-label="日记时间线与块检索"
+      >
         <div className="daily-rail-head">
           <div className="daily-rail-title">
             <CalendarDays size={15} strokeWidth={1.75} />
@@ -267,6 +305,7 @@ export function DailyOutlinerView({
                       const iso = m ? m[1]! : selectedDate;
                       setSelectedDate(iso);
                       setStreamEntries([{ isoDate: iso, note }]);
+                      setMobileRailOpen(false);
                     }}
                   >
                     <span className="daily-item-title">{note.title}</span>
@@ -308,6 +347,17 @@ export function DailyOutlinerView({
                     </button>
                   )}
                 </header>
+
+                <DailyLivingDigest
+                  isoDate={entry.isoDate}
+                  excludeNoteId={entry.note.id}
+                  extracts={extracts}
+                  notes={notes}
+                  cards={cards}
+                  topics={topics}
+                  onOpenTopic={onOpenTopic}
+                  onOpenNote={onOpenNote}
+                />
 
                 <OutlinerWorkspace
                   docId={entry.note.id}

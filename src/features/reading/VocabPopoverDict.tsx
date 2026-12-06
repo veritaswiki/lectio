@@ -1,6 +1,7 @@
 import { Loader2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { escapeRegExp } from '../../../shared/constants.ts';
+import { formatClozeToken } from '../../../shared/syntaxBuilders.ts';
 import {
   ALL_POS_STYLE_GROUPS,
   POS_STYLE_META,
@@ -24,8 +25,7 @@ export function buildContextualClozeFront(
     .replace(/::/g, '：')
     .replace(/\}\}/g, ')')
     .slice(0, 42);
-  const wrapCloze = (matched: string) =>
-    cleanCue ? `{{c1::${matched}::${cleanCue}}}` : `{{c1::${matched}}}`;
+  const wrapCloze = (matched: string) => formatClozeToken(matched, cleanCue || undefined);
 
   const cleanSent = sentence?.trim() ?? '';
   if (!cleanSent) return wrapCloze(displayWord || clickedWord);

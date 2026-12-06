@@ -6,6 +6,7 @@
  * Default Kill Date: 2026-12-27
  */
 
+import { formatTodoLine } from '../../../shared/syntaxBuilders.ts';
 import type { AtomicNote, NamespaceDisplayMode, OutlinerNode } from '../../../shared/types.ts';
 import { readStorageString, STORAGE_KEYS } from '../../lib/storage.ts';
 
@@ -29,8 +30,8 @@ export const OUTLINER_TEMPLATES: readonly OutlinerTemplateItem[] = [
     keywords: 'daily review journal 今日 复盘 日记',
     lines: [
       '今日核心阅读目标',
-      '  - {{[[TODO]]}} 完成优先队列前 2 篇精读',
-      '  - {{[[TODO]]}} 蒸馏 3 张原子闪卡',
+      `  - ${formatTodoLine('完成优先队列前 2 篇精读')}`,
+      `  - ${formatTodoLine('蒸馏 3 张原子闪卡')}`,
       '关键洞见与疑问',
       '  - ',
     ],
@@ -64,9 +65,9 @@ export const OUTLINER_TEMPLATES: readonly OutlinerTemplateItem[] = [
     label: '待办冲刺清单',
     keywords: 'todo task checklist 待办 清单',
     lines: [
-      '{{[[TODO]]}} 任务一',
-      '{{[[TODO]]}} 任务二',
-      '{{[[TODO]]}} 任务三',
+      formatTodoLine('任务一'),
+      formatTodoLine('任务二'),
+      formatTodoLine('任务三'),
     ],
   },
 ];

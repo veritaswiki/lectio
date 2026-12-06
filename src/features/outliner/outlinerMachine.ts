@@ -12,6 +12,7 @@ import {
 import { detectBlockRefTrigger, nextNamespaceDisplayMode } from '../../../shared/blockRefs.ts';
 import { resolveSafeZoomRootId } from '../../../shared/editorInteractionState.ts';
 import { detectEditTemplateTrigger } from '../../../shared/parser.ts';
+import { formatEmbedRefToken } from '../../../shared/syntaxBuilders.ts';
 import type { OutlinerNode } from '../../../shared/types.ts';
 import {
   applyTemplateAtNode,
@@ -160,7 +161,7 @@ export function outlinerReducer(state: OutlinerState, action: OutlinerAction): O
           : target.text.lastIndexOf('((');
       const prefix = start >= 0 ? target.text.slice(0, start) : target.text;
       const token = action.asEmbed
-        ? `{{[[embed]]: ((${action.targetBlockId}))}}`
+        ? formatEmbedRefToken(action.targetBlockId)
         : `((${action.targetBlockId}))`;
       const nextText = `${prefix}${token}`;
       const nextNodes = state.nodes.map((n) =>

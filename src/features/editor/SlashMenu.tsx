@@ -1,4 +1,5 @@
 import { type CSSProperties, useEffect, useMemo, useRef } from 'react';
+import { formatClozeToken } from '../../../shared/syntaxBuilders.ts';
 import { DURATION_MS, usePresence } from '../../ui/motion.ts';
 
 export interface SlashCommandItem {
@@ -96,13 +97,13 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
   },
   {
     id: 'cloze',
-    label: '挖空模板 {{c1::...}}',
+    label: '挖空记忆卡片',
     description: '插入主动回忆记忆挖空',
     icon: '[…]',
-    shortcut: '{{}}',
+    shortcut: '⌥Z',
     keywords: ['cloze', 'card', 'blank', '挖空', '填空', '制卡'],
     action: 'inline',
-    template: '{{c1::核心概念}}',
+    template: formatClozeToken('核心概念'),
   },
   {
     id: 'split-doc',

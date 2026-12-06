@@ -298,8 +298,8 @@ export function PinnedCardWindow({
           value={bodyDraft}
           placeholder={
             entry.kind === 'extract'
-              ? '写下你的理解、关联或 [[双链]]（自动保存）…'
-              : '边读边写：支持 {{挖空}} 与 [[双链]]（自动保存）…'
+              ? '写下你的理解、关联或双链笔记（自动保存）…'
+              : '边读边写：支持挖空制卡与双链引用（自动保存）…'
           }
           aria-label="置顶卡片正文编辑"
           onChange={(e) => {

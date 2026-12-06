@@ -29,7 +29,7 @@ export function useAppViewport({
   );
   const readingScrolledRef = useRef(false);
 
-  const supportsLibraryDrawer = mode === 'read' || mode === 'memory';
+  const supportsLibraryDrawer = mode !== 'system';
   const effectiveDrawerOpen = supportsLibraryDrawer && drawerOpen;
   const effectiveDrawerPinned = effectiveDrawerOpen && drawerPinned;
 

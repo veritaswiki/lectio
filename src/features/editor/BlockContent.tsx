@@ -2,6 +2,7 @@ import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import { memo } from 'react';
 import { resolveAssetUrl } from '../../../shared/assets.ts';
 import { SIMPLE_CLOZE_RE } from '../../../shared/parser.ts';
+import { formatClozeToken } from '../../../shared/syntaxBuilders.ts';
 import { maskLearningWordsInSegment, segmentTextForBionic } from '../../lib/tingyue.ts';
 import { calloutIcon, type ListItem, type ParsedBlock, type TableAlign } from './markdown.ts';
 import { CodeBlockView, MathBlock, MathInline, MermaidDiagramView } from '../../ui/RichRenderers.tsx';
@@ -22,7 +23,7 @@ const LIST_LINE_RE = /^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$/;
 
 function normalizeInlineCloze(text: string): string {
   return text.replace(SIMPLE_CLOZE_RE, (_m, ans: string, hint?: string) =>
-    hint ? `{{c1::${ans.trim()}::${hint.trim()}}}` : `{{c1::${ans.trim()}}}`,
+    formatClozeToken(ans, hint),
   );
 }
 

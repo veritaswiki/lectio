@@ -10,6 +10,11 @@ import {
 } from 'react';
 import { formatTextNamespaces, parseBlockRefs } from '../../../shared/blockRefs.ts';
 import type { OutlinerTreeItem } from '../../../shared/outliner.ts';
+import {
+  parseOutlinerHeading,
+  tokenizeOutlinerInlineMarkdown,
+  type OutlinerInlineToken,
+} from '../../../shared/outlinerMarkdown.ts';
 import { parseBlockWidgets, parseRoamAttributeLine } from '../../../shared/parser.ts';
 import type { NamespaceDisplayMode, OutlinerNode } from '../../../shared/types.ts';
 import type { ToastFn } from '../../ui/Toast.tsx';
@@ -109,73 +114,126 @@ export function OutlinerRow({
     [refTokens],
   );
   const renderedPreview = useMemo<ReactNode[] | null>(() => {
-    // Invariant I1: Browse & Focus ALWAYS render read-only text; mount <textarea> ONLY in explicit Edit mode.
+    // Invariant I1: Browse & Focus ALWAYS render read-only rich Markdown; mount <textarea> ONLY in explicit Edit mode.
     if (editing) return null;
-    const renderPlainSegment = (seg: string, keyPrefix: string): ReactNode[] => {
-      const formatted = formatTextNamespaces(seg, namespaceMode);
-      const tokenRe = /\[\[([^\[\]]+)\]\]|(?<=^|[\s(（[【])#([a-zA-Z0-9_\u4e00-\u9fa5/-]{1,40})/g;
-      const out: ReactNode[] = [];
-      let last = 0;
-      let m: RegExpExecArray | null = tokenRe.exec(formatted);
-      let idx = 0;
-      while (m !== null) {
-        if (m.index > last) out.push(<span key={`${keyPrefix}-p-${idx}`}>{formatted.slice(last, m.index)}</span>);
-        if (m[1]) {
-          const wikiTarget = m[1].trim();
-          out.push(
-            <button
-              key={`${keyPrefix}-w-${idx}`}
-              type="button"
-              className="ol-inline-link"
-              title={`Shift+Click 在右侧分屏对照打开 [[${wikiTarget}]]`}
-              onClick={(e) => {
-                if (e.shiftKey && pinboard?.enabled) {
-                  e.preventDefault();
+
+    const renderInlineTokens = (tokens: readonly OutlinerInlineToken[], keyPrefix: string): ReactNode[] => {
+      return tokens.map((tok, idx) => {
+        const key = `${keyPrefix}-${idx}`;
+        switch (tok.type) {
+          case 'text':
+            return <span key={key}>{tok.value}</span>;
+          case 'code':
+            return (
+              <code key={key} className="ol-md-code mono">
+                {tok.value}
+              </code>
+            );
+          case 'strong':
+            return (
+              <strong key={key} className="ol-md-strong">
+                {renderInlineTokens(tok.children, `${key}-b`)}
+              </strong>
+            );
+          case 'em':
+            return (
+              <em key={key} className="ol-md-em">
+                {renderInlineTokens(tok.children, `${key}-i`)}
+              </em>
+            );
+          case 'del':
+            return (
+              <del key={key} className="ol-md-del">
+                {renderInlineTokens(tok.children, `${key}-d`)}
+              </del>
+            );
+          case 'link':
+            if (tok.href) {
+              return (
+                <a
+                  key={key}
+                  className="ol-md-link"
+                  href={tok.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {tok.label}
+                </a>
+              );
+            }
+            return (
+              <span key={key} className="ol-md-link-plain">
+                {tok.label}
+              </span>
+            );
+          case 'cloze':
+            return (
+              <mark
+                key={key}
+                className="ol-md-cloze"
+                title={tok.hint ? `挖空提示：${tok.hint}` : '挖空卡片关键词'}
+              >
+                {tok.answer}
+              </mark>
+            );
+          case 'wiki':
+            return (
+              <button
+                key={key}
+                type="button"
+                className="ol-inline-link"
+                title={`Shift+Click 在右侧分屏对照打开 ${tok.target}`}
+                onClick={(e) => {
+                  if (e.shiftKey && pinboard?.enabled) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    void pinboard.pinByLinkTarget({ kind: 'wiki', value: tok.target });
+                    return;
+                  }
                   e.stopPropagation();
-                  void pinboard.pinByLinkTarget({ kind: 'wiki', value: wikiTarget });
-                  return;
-                }
-                e.stopPropagation();
-                onFocus(node.id);
-              }}
-            >
-              [[{wikiTarget}]]
-            </button>,
-          );
-        } else if (m[2]) {
-          const tagName = m[2].trim();
-          out.push(
-            <button
-              key={`${keyPrefix}-g-${idx}`}
-              type="button"
-              className="ol-inline-tag mono"
-              title={`Shift+Click 在右侧分屏对照打开 #${tagName}`}
-              onClick={(e) => {
-                if (e.shiftKey && pinboard?.enabled) {
-                  e.preventDefault();
+                  onFocus(node.id);
+                }}
+              >
+                {tok.target}
+              </button>
+            );
+          case 'tag':
+            return (
+              <button
+                key={key}
+                type="button"
+                className="ol-inline-tag mono"
+                title={`Shift+Click 在右侧分屏对照打开 #${tok.name}`}
+                onClick={(e) => {
+                  if (e.shiftKey && pinboard?.enabled) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    void pinboard.pinByLinkTarget({ kind: 'tag', value: tok.name });
+                    return;
+                  }
                   e.stopPropagation();
-                  void pinboard.pinByLinkTarget({ kind: 'tag', value: tagName });
-                  return;
-                }
-                e.stopPropagation();
-                onFocus(node.id);
-              }}
-            >
-              #{tagName}
-            </button>,
-          );
+                  onFocus(node.id);
+                }}
+              >
+                #{tok.name}
+              </button>
+            );
         }
-        last = tokenRe.lastIndex;
-        idx += 1;
-        m = tokenRe.exec(formatted);
-      }
-      if (last < formatted.length) out.push(<span key={`${keyPrefix}-e`}>{formatted.slice(last)}</span>);
-      return out;
+      });
     };
 
+    const renderPlainSegment = (seg: string, keyPrefix: string): ReactNode[] => {
+      const formatted = formatTextNamespaces(seg, namespaceMode);
+      return renderInlineTokens(tokenizeOutlinerInlineMarkdown(formatted), keyPrefix);
+    };
+
+    const heading = parseOutlinerHeading(node.text);
+    const contentStart = heading ? node.text.length - heading.content.length : 0;
     const parts: ReactNode[] = [];
-    let cursor = 0;
+    let cursor = contentStart;
     refTokens.forEach((tok, idx) => {
+      if (tok.index < contentStart) return;
       if (tok.index > cursor) {
         parts.push(...renderPlainSegment(node.text.slice(cursor, tok.index), `s-${idx}`));
       }
@@ -197,6 +255,14 @@ export function OutlinerRow({
     }
     if (parts.length === 0) {
       parts.push(<span key="empty-ph" className="ol-empty-placeholder">空白块（按 E 编辑）</span>);
+      return parts;
+    }
+    if (heading) {
+      return [
+        <span key="heading-wrap" className={`ol-md-heading is-h${heading.level}`}>
+          {parts}
+        </span>,
+      ];
     }
     return parts;
   }, [editing, localBlocksById, namespaceMode, node.id, node.text, onFocus, onZoom, pinboard, refTokens, toast]);
