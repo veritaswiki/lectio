@@ -184,7 +184,8 @@
   overflow: hidden;
 }
 
-.wb-section-title { font-size: 13px; font-weight: 600; color: var(--ink-1); letter-spacing: -0.01em; min-width: 0; overflow: hidden; text-overflow: clip; mask-image: linear-gradient(to right, currentColor calc(100% - 18px), transparent); -webkit-mask-image: linear-gradient(to right, currentColor calc(100% - 18px), transparent); }
+.wb-section-title { font-size: 13px; font-weight: 600; color: var(--ink-1); letter-spacing: -0.01em; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.wb-section-title.is-truncated { text-overflow: clip; mask-image: linear-gradient(to right, currentColor calc(100% - 18px), transparent); -webkit-mask-image: linear-gradient(to right, currentColor calc(100% - 18px), transparent); }
 .wb-section-title-input { font-size: 13px; font-weight: 600; color: var(--ink-1); border: 1px solid var(--accent); border-radius: var(--r-xs); background: var(--bg-sheet); padding: 1px 6px; }
 .wb-section-review-btn { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border); background: var(--bg-sheet); color: var(--ink-2); font-size: 11px; padding: 2px 7px; border-radius: var(--r-sm); cursor: pointer; touch-action: manipulation; }
 

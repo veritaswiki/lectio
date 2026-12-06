@@ -53,7 +53,7 @@ export function WhiteboardSectionLayer({
                   }}
                 />
               ) : (
-                <span className="wb-section-title" onDoubleClick={(e) => { e.stopPropagation(); setDraft(sec.title); setEditingId(sec.id); }}>
+                <span className={`wb-section-title${sec.title.length > 26 ? " is-truncated" : ""}`} onDoubleClick={(e) => { e.stopPropagation(); setDraft(sec.title); setEditingId(sec.id); }}>
                   {sec.title}
                 </span>
               )}
