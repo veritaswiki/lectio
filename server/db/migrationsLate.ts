@@ -422,3 +422,65 @@ export function migrateToV21(db: DatabaseSync): void {
       );
   `);
 }
+
+export function migrateToV22(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS whiteboards (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      parent_id TEXT NULL REFERENCES whiteboards(id) ON DELETE SET NULL,
+      viewport_x REAL NOT NULL DEFAULT 0,
+      viewport_y REAL NOT NULL DEFAULT 0,
+      viewport_zoom REAL NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS whiteboard_items (
+      id TEXT PRIMARY KEY,
+      board_id TEXT NOT NULL REFERENCES whiteboards(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      ref_id TEXT NULL,
+      x REAL NOT NULL,
+      y REAL NOT NULL,
+      width REAL NOT NULL DEFAULT 280,
+      height REAL NOT NULL DEFAULT 180,
+      color TEXT NOT NULL DEFAULT 'default',
+      content TEXT NOT NULL DEFAULT '',
+      z_index INTEGER NOT NULL DEFAULT 0,
+      collapsed INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS whiteboard_sections (
+      id TEXT PRIMARY KEY,
+      board_id TEXT NOT NULL REFERENCES whiteboards(id) ON DELETE CASCADE,
+      title TEXT NOT NULL DEFAULT '未命名分组',
+      x REAL NOT NULL,
+      y REAL NOT NULL,
+      width REAL NOT NULL DEFAULT 420,
+      height REAL NOT NULL DEFAULT 320,
+      color TEXT NOT NULL DEFAULT 'blue',
+      z_index INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS whiteboard_edges (
+      id TEXT PRIMARY KEY,
+      board_id TEXT NOT NULL REFERENCES whiteboards(id) ON DELETE CASCADE,
+      source_item_id TEXT NOT NULL REFERENCES whiteboard_items(id) ON DELETE CASCADE,
+      target_item_id TEXT NOT NULL REFERENCES whiteboard_items(id) ON DELETE CASCADE,
+      source_anchor TEXT NOT NULL DEFAULT 'auto',
+      target_anchor TEXT NOT NULL DEFAULT 'auto',
+      label TEXT NOT NULL DEFAULT '',
+      color TEXT NOT NULL DEFAULT 'default',
+      style TEXT NOT NULL DEFAULT 'solid',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_wb_parent ON whiteboards(parent_id, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_wb_items_board ON whiteboard_items(board_id, z_index ASC, created_at ASC);
+    CREATE INDEX IF NOT EXISTS idx_wb_items_ref ON whiteboard_items(kind, ref_id);
+    CREATE INDEX IF NOT EXISTS idx_wb_sections_board ON whiteboard_sections(board_id, z_index ASC, created_at ASC);
+    CREATE INDEX IF NOT EXISTS idx_wb_edges_board ON whiteboard_edges(board_id, created_at ASC);
+  `);
+}

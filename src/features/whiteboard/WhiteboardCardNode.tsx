@@ -1,0 +1,167 @@
+import { ArrowUpRight, BookOpen, FileText, FolderKanban, Link2, Pin, Quote, Type } from 'lucide-react';
+import { type PointerEvent, useEffect, useState } from 'react';
+import type { AtomicNote, Extract, Topic, WhiteboardItem } from '../../../shared/types.ts';
+import { api } from '../../api/client.ts';
+import { usePinboard } from '../pinboard/PinboardContext.tsx';
+import type { MemoryHeatSummary } from './whiteboardTypes.ts';
+
+export interface WhiteboardCardNodeProps {
+  item: WhiteboardItem;
+  note?: AtomicNote;
+  extract?: Extract;
+  topic?: Topic;
+  subboardTitle?: string;
+  heat?: MemoryHeatSummary;
+  selected: boolean;
+  editing: boolean;
+  connectMode: boolean;
+  connectSource: boolean;
+  onPointerDownCard: (e: PointerEvent<HTMLElement>, item: WhiteboardItem) => void;
+  onStartConnect: (e: PointerEvent<HTMLButtonElement>, item: WhiteboardItem) => void;
+  onCompleteConnect: (item: WhiteboardItem) => void;
+  onEnterEdit: (id: string) => void;
+  onExitEdit: () => void;
+  onPatchContent: (id: string, content: string) => void;
+  onOpenTopic: (topicId: string) => void;
+  onOpenSubboard: (boardId: string) => void;
+  onRefreshSnapshot: () => Promise<unknown>;
+}
+
+const KIND_LABELS: Record<WhiteboardItem['kind'], string> = {
+  card: '原子卡', extract: '摘录', topic: '文档', media: '媒体', text: '文本', subboard: '子白板',
+};
+
+export function WhiteboardCardNode({
+  item, note, extract, topic, subboardTitle, heat, selected, editing, connectMode, connectSource,
+  onPointerDownCard, onStartConnect, onCompleteConnect, onEnterEdit, onExitEdit, onPatchContent,
+  onOpenTopic, onOpenSubboard, onRefreshSnapshot,
+}: WhiteboardCardNodeProps) {
+  const pinboard = usePinboard();
+  const resolvedTitle =
+    item.kind === 'card' ? note?.title ?? '未命名原子卡'
+      : item.kind === 'topic' ? topic?.title ?? '关联文档'
+        : item.kind === 'extract' ? '精读摘录'
+          : item.kind === 'subboard' ? subboardTitle || item.content || '嵌套子白板'
+            : '自由文本';
+  const resolvedBody =
+    item.kind === 'card' ? note?.body ?? item.content
+      : item.kind === 'extract' ? extract?.text ?? item.content
+        : item.kind === 'topic'
+          ? (topic?.body?.trim() || [topic?.reference, topic?.read_point_text, heat && heat.cardCount > 0 ? `已关联 ${heat.cardCount} 张记忆卡 · 双击打开源文档精读` : '双击打开源文档精读'].filter(Boolean).join('\n\n'))
+          : item.content;
+
+  const [titleDraft, setTitleDraft] = useState(resolvedTitle);
+  const [bodyDraft, setBodyDraft] = useState(resolvedBody);
+
+  useEffect(() => {
+    if (!editing) { setTitleDraft(resolvedTitle); setBodyDraft(resolvedBody); }
+  }, [editing, resolvedBody, resolvedTitle]);
+
+  const commitInlineEdit = async () => {
+    if (item.kind === 'card' && item.ref_id && note) {
+      const nextTitle = titleDraft.trim() || note.title;
+      if (nextTitle !== note.title || bodyDraft !== note.body) {
+        await api.updateNote(item.ref_id, { title: nextTitle, body: bodyDraft, reason: 'whiteboard-inline' });
+        void onRefreshSnapshot();
+      }
+    } else if (item.kind === 'text' || item.kind === 'subboard') {
+      if (bodyDraft !== item.content) onPatchContent(item.id, bodyDraft);
+    }
+    onExitEdit();
+  };
+
+  const renderKindIcon = () => {
+    if (item.kind === 'topic') return <BookOpen size={12} strokeWidth={1.75} />;
+    if (item.kind === 'extract') return <Quote size={12} strokeWidth={1.75} />;
+    if (item.kind === 'subboard') return <FolderKanban size={12} strokeWidth={1.75} />;
+    if (item.kind === 'text') return <Type size={12} strokeWidth={1.75} />;
+    return <FileText size={12} strokeWidth={1.75} />;
+  };
+
+  const recallRatio = heat?.avgRecall ?? 0;
+  const ringR = 5.5;
+  const ringC = 2 * Math.PI * ringR;
+  const dash = heat && heat.cardCount > 0 ? Math.max(2, recallRatio * ringC) : 0;
+
+  return (
+    <article
+      className={['wb-card', `is-color-${item.color}`, `is-kind-${item.kind}`, selected ? 'is-selected' : '', editing ? 'is-editing' : '', connectSource ? 'is-connect-src' : ''].filter(Boolean).join(' ')}
+      data-wb-item-id={item.id}
+      style={{ left: `${item.x}px`, top: `${item.y}px`, width: `${item.width}px`, height: `${item.height}px`, zIndex: selected ? 40 : Math.max(2, item.z_index + 2) }}
+      onPointerDown={(e) => {
+        if (connectMode) { e.stopPropagation(); onCompleteConnect(item); return; }
+        onPointerDownCard(e, item);
+      }}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        if (item.kind === 'subboard' && item.ref_id) onOpenSubboard(item.ref_id);
+        else if (item.kind === 'topic' && item.ref_id) onOpenTopic(item.ref_id);
+        else onEnterEdit(item.id);
+      }}
+    >
+      <header className="wb-card-head">
+        <div className="wb-card-meta">
+          <span className="wb-card-ico" aria-hidden="true">{renderKindIcon()}</span>
+          <span className="wb-card-kind">{KIND_LABELS[item.kind]}</span>
+          {heat && heat.cardCount > 0 && (
+            <span className={`wb-heat-badge is-${heat.tone} num`} title={`关联 ${heat.cardCount} 张记忆卡 · 待复 ${heat.dueCount} · 平均回忆率 ${Math.round(recallRatio * 100)}%`}>
+              <svg width="14" height="14" viewBox="0 0 14 14" className="wb-heat-ring" aria-hidden="true">
+                <circle cx="7" cy="7" r={ringR} className="wb-heat-track" />
+                <circle cx="7" cy="7" r={ringR} className="wb-heat-fill" strokeDasharray={`${dash} ${ringC}`} transform="rotate(-90 7 7)" />
+              </svg>
+              <span>{Math.round(recallRatio * 100)}%</span>
+            </span>
+          )}
+        </div>
+        <div className="wb-card-actions" onPointerDown={(e) => e.stopPropagation()}>
+          {pinboard?.enabled && item.ref_id && (item.kind === 'card' || item.kind === 'extract' || item.kind === 'topic') && (
+            <button type="button" className="wb-card-btn" title="置顶到 Quick-Look 浮窗" aria-label="置顶到 Quick-Look 浮窗" onClick={() => {
+              const pinKind = item.kind === 'card' ? 'note' : item.kind === 'extract' ? 'extract' : 'topic';
+              pinboard.pinItem({ kind: pinKind, id: item.ref_id! }, resolvedTitle);
+            }}>
+              <Pin size={12} strokeWidth={1.75} />
+            </button>
+          )}
+          <button type="button" className="wb-card-btn" title="从此卡片拉出连线" aria-label="拉出连线" onPointerDown={(e) => onStartConnect(e, item)}>
+            <Link2 size={12} strokeWidth={1.75} />
+          </button>
+          {(item.kind === 'topic' || item.kind === 'subboard') && item.ref_id && (
+            <button type="button" className="wb-card-btn" title={item.kind === 'subboard' ? '进入嵌套子白板' : '打开源文档精读'} aria-label={item.kind === 'subboard' ? '进入子白板' : '打开源文档'} onClick={() => (item.kind === 'subboard' ? onOpenSubboard(item.ref_id!) : onOpenTopic(item.ref_id!))}>
+              <ArrowUpRight size={12} strokeWidth={1.75} />
+            </button>
+          )}
+        </div>
+      </header>
+      <div className="wb-card-body">
+        {editing ? (
+          <div className="wb-inline-editor" onPointerDown={(e) => e.stopPropagation()}>
+            {item.kind === 'card' && (
+              <input className="wb-inline-title" value={titleDraft} onChange={(e) => setTitleDraft(e.target.value)} placeholder="卡片标题…" aria-label="白板卡片标题" />
+            )}
+            <textarea
+              className="wb-inline-textarea"
+              value={bodyDraft}
+              autoFocus
+              onChange={(e) => setBodyDraft(e.target.value)}
+              onBlur={() => void commitInlineEdit()}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key === 'Enter')) {
+                  e.preventDefault();
+                  void commitInlineEdit();
+                }
+              }}
+              placeholder="输入想法、概念定义或双链 [[标题]]…"
+              aria-label="白板卡片正文"
+            />
+          </div>
+        ) : (
+          <>
+            <h4 className="wb-card-title" title={resolvedTitle}>{resolvedTitle}</h4>
+            <p className="wb-card-preview">{resolvedBody.trim() || (item.kind === 'subboard' ? '双击进入下级嵌套空间白板…' : '双击卡片就地编辑内容…')}</p>
+            <div className="wb-card-fade" aria-hidden="true" />
+          </>
+        )}
+      </div>
+    </article>
+  );
+}

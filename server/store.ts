@@ -8,7 +8,8 @@ import type {
   Topic, TopicBranchStats, TrashItem, TrashRestoreResult, UndoHistorySummary, UndoRedoResult,
   VaultFilePreview, VaultImportResult, VaultStatus, VaultSyncResult,
   VaultTextCaptureInput, VaultTextCaptureResult, VaultUrlClipInput, VaultUrlClipResult,
-  VocabLookup, VocabPayload, VocabWord, WorkspaceSettings, WorkspaceSnapshot,
+  VocabLookup, VocabPayload, VocabWord, WhiteboardBatchRequest, WhiteboardDetail,
+  WhiteboardItemKind, WhiteboardRefSummary, WhiteboardSummary, WorkspaceSettings, WorkspaceSnapshot,
 } from '../shared/types.ts';
 import {
   PREDICTION_CACHE_TTL_MS,
@@ -43,6 +44,10 @@ import {
   countTrash, emptyTrash, getUndoHistory, listRevisions, listTrash,
   purgeTrashItem, redoLastAction, restoreRevision, restoreTrashItem, undoLastAction,
 } from './domains/safetyService.ts';
+import {
+  applyWhiteboardBatch, createWhiteboard, deleteWhiteboard, getWhiteboard,
+  listWhiteboards, listWhiteboardsForRef, updateWhiteboard,
+} from './domains/whiteboardService.ts';
 import {
   advanceTopic, completeTopicDone, createTopic, deleteTopic, duplicateTopic, executeBranchAction,
   getReadingQueue, getTopic, getTopicBranchStats, listTopics, moveTopic, runReadingMercy,
@@ -534,5 +539,31 @@ export class SymbioteStore extends SymbioteStoreExtensions {
   }
   deleteFont(id: string): { deleted: boolean; id: string } {
     return deleteFont(this.ctx, id);
+  }
+
+  // ── Wave H2: Infinite Spatial Whiteboard Engine ──
+  listWhiteboards(): { boards: WhiteboardSummary[] } {
+    return listWhiteboards(this.ctx);
+  }
+  getWhiteboard(boardId: string): WhiteboardDetail {
+    return getWhiteboard(this.ctx, boardId);
+  }
+  createWhiteboard(input: { title: string; parent_id?: string | null }): WhiteboardDetail {
+    return createWhiteboard(this.ctx, input);
+  }
+  updateWhiteboard(
+    boardId: string,
+    patch: { title?: string; parent_id?: string | null; viewport_x?: number; viewport_y?: number; viewport_zoom?: number },
+  ): WhiteboardSummary {
+    return updateWhiteboard(this.ctx, boardId, patch);
+  }
+  deleteWhiteboard(boardId: string): { deleted: boolean; id: string } {
+    return deleteWhiteboard(this.ctx, boardId);
+  }
+  applyWhiteboardBatch(boardId: string, batch: WhiteboardBatchRequest): WhiteboardDetail {
+    return applyWhiteboardBatch(this.ctx, boardId, batch);
+  }
+  listWhiteboardsForRef(kind: WhiteboardItemKind, refId: string): { boards: WhiteboardRefSummary[] } {
+    return listWhiteboardsForRef(this.ctx, kind, refId);
   }
 }

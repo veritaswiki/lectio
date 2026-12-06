@@ -481,6 +481,12 @@ export function useStore(toast: ToastFn) {
     }
   }, [focusTopicInReader, refreshCards, toast]);
 
+  // Lazy load full card list when entering Spatial Whiteboard so FSRS/RWKV heat rings & scoped review hydrate immediately
+  useEffect(() => {
+    if (mode !== 'whiteboard' || cardsLoadedRef.current) return;
+    void refreshCards();
+  }, [mode, refreshCards]);
+
   // Lazy load global vocabulary when entering Lexicon workspace
   useEffect(() => {
     if (mode !== 'lexicon') return;

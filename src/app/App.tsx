@@ -139,6 +139,7 @@ export function App() {
   const [captureOpen, setCaptureOpen] = useState(false);
   const [customizerOpen, setCustomizerOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
+  const [activeWhiteboardId, setActiveWhiteboardId] = useState<string | null>(null);
   const [historyTarget, setHistoryTarget] = useState<RevisionHistoryTarget | null>(null);
 
   const {
@@ -169,6 +170,14 @@ export function App() {
     setPaletteTab(tab);
     setPaletteOpen(true);
   }, []);
+
+  const openWhiteboardById = useCallback(
+    (boardId: string) => {
+      setActiveWhiteboardId(boardId);
+      store.setMode('whiteboard');
+    },
+    [store],
+  );
 
   const openTopicById = useCallback((id: string) => store.openTopic(id), [store.openTopic]);
   const openNoteWithMargin = useCallback(
@@ -538,6 +547,7 @@ export function App() {
             readingPrefs={readingPrefs}
             updateReadingPrefs={updateReadingPrefs}
             resetReadingPrefs={resetReadingPrefs}
+            activeWhiteboardId={activeWhiteboardId}
             openTopicById={openTopicById}
             openNoteWithMargin={openNoteWithMargin}
             openSystemSection={openSystemSection}
@@ -610,6 +620,7 @@ export function App() {
         topics={snap.topics}
         onOpenTopic={openTopicById}
         onOpenNote={openNoteWithMargin}
+        onOpenWhiteboard={openWhiteboardById}
         onRefreshSnapshot={store.refreshSnapshot}
         toast={toast}
       />

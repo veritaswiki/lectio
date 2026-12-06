@@ -49,6 +49,7 @@ interface PaletteRow {
 
 const MODE_KEYWORDS: Record<WorkspaceMode, string> = {
   read: 'read reading 精读 阅读 文档 正文',
+  whiteboard: 'whiteboard board canvas 白板 空间 画布 卡片',
   memory: 'memory review 复习 记忆 闪卡 卡片',
   lexicon: 'lexicon vocab 词库 生词 词汇',
   system: 'system settings 设置 偏好 引擎 同步 外观',

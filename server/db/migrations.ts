@@ -11,6 +11,7 @@ import {
   migrateToV19,
   migrateToV20,
   migrateToV21,
+  migrateToV22,
 } from './migrationsLate.ts';
 import { uid, type ExtractBlockIndexRow, type TableColumnRow, type TopicBodyRow, type UserVersionRow } from './rows.ts';
 
@@ -27,7 +28,7 @@ export {
   migrateToV21,
 };
 
-export const SCHEMA_VERSION = 21;
+export const SCHEMA_VERSION = 22;
 
 export interface SchemaMigration {
   version: number;
@@ -471,6 +472,13 @@ export const MIGRATIONS: readonly SchemaMigration[] = [
     name: '卡片纯数值调度与分析零堆读覆盖索引',
     up: (db) => {
       migrateToV21(db);
+    },
+  },
+  {
+    version: 22,
+    name: 'Wave H2 无限空间白板 4 张正交表（whiteboards / items / sections / edges）',
+    up: (db) => {
+      migrateToV22(db);
     },
   },
 ];

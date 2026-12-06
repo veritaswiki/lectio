@@ -1,4 +1,4 @@
-export type WorkspaceMode = 'read' | 'memory' | 'lexicon' | 'system';
+export type WorkspaceMode = 'read' | 'whiteboard' | 'memory' | 'lexicon' | 'system';
 export type MemorySubMode = 'stream' | 'observatory' | 'topology' | 'planner' | 'library';
 export type CardOpenMode = 'read' | 'edit';
 export type SystemTab = 'appearance' | 'layout' | 'reading' | 'engine' | 'data' | 'account' | 'admin' | 'modules';

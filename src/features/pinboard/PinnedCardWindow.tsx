@@ -35,6 +35,7 @@ export interface PinnedCardWindowProps {
   onCloseInfo: () => void;
   onOpenTopic: (topicId: string) => void;
   onOpenNote: (noteId: string) => void;
+  onOpenWhiteboard?: (boardId: string) => void;
   onPinDailyNote: () => void;
   onRefreshSnapshot: () => Promise<unknown>;
   toast: ToastFn;
@@ -60,6 +61,7 @@ export function PinnedCardWindow({
   onCloseInfo,
   onOpenTopic,
   onOpenNote,
+  onOpenWhiteboard,
   onPinDailyNote,
   onRefreshSnapshot,
   toast,
@@ -319,6 +321,7 @@ export function PinnedCardWindow({
           onClose={onCloseInfo}
           onOpenTopic={onOpenTopic}
           onOpenNote={onOpenNote}
+          onOpenWhiteboard={onOpenWhiteboard}
           onPinDailyNote={onPinDailyNote}
         />
       )}

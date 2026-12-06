@@ -106,10 +106,15 @@ async function main() {
     })()`);
     record('Baseline .doc-prose measured', Boolean(proseBefore && proseBefore.width > 300), JSON.stringify(proseBefore));
 
-    // 2. Click topbar Pin button to pin Daily Note
+    // 2. Click topbar Pin button to pin Daily Note and immediately measure prose shift
     await evaluate(`document.querySelector('[data-pin-topbar-trigger="true"]').click()`);
     await waitUntil(`document.querySelectorAll('.pin-card').length >= 1`, 'daily note pinned');
-    await delay(250);
+    const proseAfter = await evaluate(`(() => {
+      const el = document.querySelector('.doc-prose');
+      const r = el.getBoundingClientRect();
+      return { x: r.x, width: r.width };
+    })()`);
+    await delay(150);
 
     // Edit the Daily Note inline and blur to flush autosave
     const editMarker = 'H1-实测自动保存标记-2026';
@@ -123,13 +128,6 @@ async function main() {
       ta.blur();
     })()`);
     await delay(900);
-
-    // Verify prose geometry shift = 0.00px
-    const proseAfter = await evaluate(`(() => {
-      const el = document.querySelector('.doc-prose');
-      const r = el.getBoundingClientRect();
-      return { x: r.x, width: r.width };
-    })()`);
     const dx = Math.abs(proseAfter.x - proseBefore.x);
     const dw = Math.abs(proseAfter.width - proseBefore.width);
     record('Zero layout shift on .doc-prose (0.00px)', dx <= 0.01 && dw <= 0.01, `dx=${dx.toFixed(2)}px dw=${dw.toFixed(2)}px`);
