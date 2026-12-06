@@ -5,6 +5,7 @@ import {
   Layers2,
   MessageSquarePlus,
   MoreHorizontal,
+  Pin,
   Scissors,
   Sparkles,
   SquareDashed,
@@ -20,6 +21,7 @@ import type { CardOpenMode } from '../../app/workspaceTypes.ts';
 import { errorMessage } from '../../ui/Formatters.ts';
 import { UiPopover, UiPopoverContent, UiPopoverTrigger } from '../../ui/Primitives.tsx';
 import type { ToastFn } from '../../ui/Toast.tsx';
+import { usePinboard } from '../pinboard/PinboardContext.tsx';
 import { InlineContent } from '../editor/BlockContent.tsx';
 import { ClozeCardStudio, type ComposerMode } from './ClozeCardStudio.tsx';
 
@@ -79,6 +81,7 @@ export function MarginExtractsTab({
   const [distillExtractId, setDistillExtractId] = useState<string | null>(null);
   const [distillDrafts, setDistillDrafts] = useState<DistillationDraft[]>([]);
   const [distillBusy, setDistillBusy] = useState(false);
+  const pinboard = usePinboard();
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 
   const handleDistillExtract = async (ex: Extract) => {
@@ -269,6 +272,17 @@ export function MarginExtractsTab({
                     <span className="ex-card-meta num">{ex.card_count} 卡</span>
                   )}
                   <div className={`ex-actions-compact${openMenuId === ex.id ? ' is-open' : ''}`}>
+                    {pinboard?.enabled && (
+                      <button
+                        type="button"
+                        className={`ex-icon-btn${pinboard.isPinned({ kind: 'extract', id: ex.id }) ? ' is-pinned' : ''}`}
+                        title="置顶到 Quick-Look 浮窗"
+                        aria-label="置顶到 Quick-Look 浮窗"
+                        onClick={() => pinboard.pinItem({ kind: 'extract', id: ex.id }, '摘录')}
+                      >
+                        <Pin size={13} strokeWidth={1.75} />
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="ex-icon-btn"

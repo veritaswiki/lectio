@@ -26,6 +26,8 @@ export const STORAGE_KEYS = {
   unifiedCardsPerTopic: 'symbiote.v2.unifiedCardsPerTopic',
   legacyUnifiedCardsPerTopic: 'symbiote:unified-cards-per-topic',
   dailyPlanPrefix: 'symbiote:sm18-plan:',
+  pinboardState: 'symbiote.v2.pinboard.v1',
+  ffPinboard: 'lectio:ff:pinboard',
 } as const;
 
 export type StorageKey = (typeof STORAGE_KEYS)[keyof typeof STORAGE_KEYS];

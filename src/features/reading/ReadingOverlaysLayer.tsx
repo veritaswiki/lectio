@@ -10,6 +10,7 @@ import type { FloatRect, MarginDock } from '../../app/useLayoutConfig.ts';
 import type { ReadingPrefs } from '../../app/useReadingPrefs.ts';
 import type { CardOpenMode } from '../../app/useStore.ts';
 import type { ToastFn, ToastOptions } from '../../ui/Toast.tsx';
+import { usePinboard } from '../pinboard/PinboardContext.tsx';
 import type { MarginTab } from './ReadingMargin.tsx';
 import type { ReadingDocumentController } from './useReadingDocument.ts';
 import type { ReadingOverlaysController } from './useReadingOverlays.ts';
@@ -130,6 +131,7 @@ export function ReadingOverlaysLayer({
   overlays,
   vocabCtrl,
 }: ReadingOverlaysLayerProps) {
+  const pinboard = usePinboard();
   const marginOpenedRef = useRef(false);
   const selectionOpenedRef = useRef(false);
   const dialogsOpenedRef = useRef(false);
@@ -272,6 +274,34 @@ export function ReadingOverlaysLayer({
               overlays.clearSelection();
             }}
             onSplitTopic={overlays.splitFromSelection}
+            onExtractAndPin={
+              pinboard?.enabled && topic
+                ? () => {
+                    const sel = overlays.selection;
+                    if (!sel) return;
+                    overlays.clearSelection();
+                    void pinboard.extractAndPin({
+                      topicId: topic.id,
+                      text: sel.text,
+                      blockUid: sel.blockUid,
+                      blockIndex: sel.blockIndex,
+                    });
+                  }
+                : undefined
+            }
+            onAppendToPinnedNote={
+              pinboard?.enabled && pinboard.hasPinnedNote && topic
+                ? () => {
+                    const sel = overlays.selection;
+                    if (!sel) return;
+                    overlays.clearSelection();
+                    void pinboard.appendQuoteToPinnedNote({
+                      text: sel.text,
+                      sourceTitle: topic.title,
+                    });
+                  }
+                : undefined
+            }
           />
         </Suspense>
       )}

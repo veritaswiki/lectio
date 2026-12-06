@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Card, MemoryAnalyticsPayload, RemNoteTreeNode } from '../../../shared/types.ts';
+import { Pin } from 'lucide-react';
 import type { ReviewScope } from '../../app/useStore.ts';
+import { usePinboard } from '../pinboard/PinboardContext.tsx';
 import { pct0, truncate } from '../../ui/Formatters.ts';
 import {
   TopologyEmbeddedToolbar,
@@ -67,7 +69,9 @@ export function RemNoteTopology({
   const [treeFilter, setTreeFilter] = useState<TreeFilter>('all');
   const [embedView, setEmbedView] = useState<EmbeddedTopologyView>('graph');
   const [searchQuery, setSearchQuery] = useState('');
+  const pinboard = usePinboard();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [multiSelectedIds, setMultiSelectedIds] = useState<Set<string>>(() => new Set());
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [renderEngine, setRenderEngine] = useState<'canvas' | 'svg'>(() =>
@@ -389,6 +393,31 @@ export function RemNoteTopology({
     activeTopicId && graphNodes.some((node) => node.id === activeTopicId),
   );
 
+  const handleNodeSelect = (id: string, additive: boolean) => {
+    if (additive) {
+      setMultiSelectedIds((prev) => {
+        const next = new Set(prev);
+        if (next.size === 0 && selectedId && selectedId !== id) next.add(selectedId);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      });
+      setSelectedId(id);
+      return;
+    }
+    if (multiSelectedIds.size > 0) setMultiSelectedIds(new Set());
+    setSelectedId(id);
+  };
+
+  const pinSelectedNodes = () => {
+    if (!pinboard?.enabled || multiSelectedIds.size === 0) return;
+    const targets = graphNodes
+      .filter((n) => multiSelectedIds.has(n.id))
+      .map((n) => ({ kind: (n.kind === 'note' ? 'note' : 'topic') as 'note' | 'topic', id: n.id }));
+    pinboard.pinBatch(targets);
+    setMultiSelectedIds(new Set());
+  };
+
   const renderGraphVisual = () => {
     if (graphNodes.length === 0) {
       return (
@@ -407,6 +436,7 @@ export function RemNoteTopology({
           hoveredId={hoveredId}
           setHoveredId={setHoveredId}
           setSelectedId={setSelectedId}
+          onNodeSelect={handleNodeSelect}
           hitTestCanvas={hitTestCanvas}
         />
       );
@@ -425,6 +455,8 @@ export function RemNoteTopology({
         setHoveredId={setHoveredId}
         selectedId={selectedId}
         setSelectedId={setSelectedId}
+        multiSelectedIds={multiSelectedIds}
+        onNodeSelect={handleNodeSelect}
         neighborhoodIds={neighborhoodIds}
         searchHitIds={searchHitIds}
         retention={retention}
@@ -561,7 +593,25 @@ export function RemNoteTopology({
             />
           </div>
 
-          <div className="rem-graph-stage">{renderGraphVisual()}</div>
+          <div className="rem-graph-stage">
+            {renderGraphVisual()}
+            {pinboard?.enabled && multiSelectedIds.size > 0 && (
+              <div className="pin-topo-batch-bar" role="region" aria-label="多选拓扑节点操作">
+                <span className="mono num">已选 {multiSelectedIds.size} 项</span>
+                <button type="button" className="btn btn-sm btn-solid" onClick={pinSelectedNodes}>
+                  <Pin size={12} strokeWidth={1.75} />
+                  <span>Pin 选中项</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setMultiSelectedIds(new Set())}
+                >
+                  清除
+                </button>
+              </div>
+            )}
+          </div>
 
           <div className="rem-graph-legend mono">
             <span><i className="rem-legend-dot is-jade" /> 稳态 ≥R*</span>
