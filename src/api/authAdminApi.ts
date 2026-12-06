@@ -8,12 +8,15 @@ import type {
   RedeemLicenseResult,
   UserQuotaUsage,
   UserTier,
+  WorkspaceSnapshot,
 } from '../../shared/types.ts';
 import { deleteRequest, patchJson, postJson, request } from './http.ts';
 
 export const authAdminApi = {
   // ── Multi-User Auth / Profile / Reserved Email / Device Tokens ──
   getAuthMe: () => request<AuthStatusPayload>('/api/auth/me'),
+
+  getGuestSnapshot: () => request<WorkspaceSnapshot>('/api/guest/snapshot'),
 
   registerAuth: (input: {
     username: string;

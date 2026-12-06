@@ -100,7 +100,8 @@
 
           <h2>Hosted Web App (app.lectio.wiki)</h2>
           <ul>
-            <li>Each registered account is stored in a physically separate SQLite database and Markdown vault directory.</li>
+            <li>Guest preview on <code>app.lectio.wiki</code> is strictly read-only with zero server-side account creation or database writes.</li>
+            <li>Hosted Web runs deterministic <strong>FSRS-6</strong> (optional RWKV-7 neural scheduling runs locally in self-hosted / local desktop deployments with Python 3.11+); each registered account is isolated with Local-First IndexedDB/OPFS browser resilience.</li>
             <li>Passwords are salted and hashed with <code>scrypt</code>; session cookies use <code>HttpOnly</code>, <code>SameSite=Lax</code>, and <code>Secure</code> attributes over HTTPS.</li>
             <li>No reading content or review logs are sold, shared with third parties, or used to train external models.</li>
             <li>You can export your complete Vault ZIP, Anki TSV deck, and Revlog CSV at any time, or migrate your library to your own self-hosted server.</li>

@@ -6,7 +6,7 @@
     <title>Lectio · Local-First Incremental Reading &amp; RWKV Spaced Repetition</title>
     <meta
       name="description"
-      content="Open-source, local-first incremental reading, contextual vocabulary, and RWKV-7 / FSRS-6 dual-track spaced repetition workbench backed by SQLite."
+      content="Open-source, local-first incremental reading, Outliner, Living Daily Stream, JSON Canvas Whiteboard, and spaced repetition workbench: deterministic FSRS-6 on hosted web, optional RWKV-7 neural scheduler in self-hosted and local desktop deployments."
     />
     <meta name="theme-color" content="#F8F6F1" />
     <link rel="canonical" href="https://lectio.wiki/" />
@@ -17,7 +17,7 @@
     <meta property="og:title" content="Lectio · Read deeply. Remember forever." />
     <meta
       property="og:description"
-      content="Open-source, local-first incremental reading and RWKV-7 / FSRS-6 spaced repetition workbench built on SQLite."
+      content="Open-source, local-first incremental reading, Outliner, Living Daily Stream, Whiteboard, and FSRS-6 / optional local RWKV-7 spaced repetition workbench built on SQLite and IndexedDB/OPFS."
     />
     <meta property="og:image" content="https://lectio.wiki/assets/og-image.png" />
     <meta property="og:image:width" content="1200" />
@@ -26,7 +26,7 @@
     <meta name="twitter:title" content="Lectio · Read deeply. Remember forever." />
     <meta
       name="twitter:description"
-      content="Open-source, local-first incremental reading and RWKV-7 / FSRS-6 spaced repetition workbench built on SQLite."
+      content="Open-source, local-first incremental reading, Outliner, Living Daily Stream, Whiteboard, and FSRS-6 / optional local RWKV-7 spaced repetition workbench built on SQLite and IndexedDB/OPFS."
     />
     <meta name="twitter:image" content="https://lectio.wiki/assets/og-image.png" />
     <script src="/assets/theme-init.js"></script>
@@ -110,13 +110,13 @@
           <div class="hero-header">
             <h1 data-i18n="hero.title">Read deeply. Remember forever.</h1>
             <p class="hero-subtitle" data-i18n="hero.subtitle">
-              An open-source, local-first incremental reading and RWKV-7 spaced repetition workbench built on SQLite.
+              An open-source, local-first unified workbench for Reading, Outliner, Living Daily Stream, Whiteboard, Review, and Lexicon — running deterministic FSRS-6 on Hosted Web and optional RWKV-7 neural scheduling in self-hosted / local desktop deployments.
             </p>
             <div class="hero-action">
               <a class="btn-primary" href="https://app.lectio.wiki" data-i18n="hero.cta">Launch Web App</a>
               <p class="hero-secondary-note">
                 <span data-i18n="hero.note.prefix">MIT open source · also available for </span>
-                <a href="https://github.com/veritaswiki/lectio/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="hero.note.mac">macOS, Windows, Linux &amp; Android</a>
+                <a href="https://github.com/veritaswiki/lectio/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="hero.note.mac">macOS Apple Silicon (v0.2.0 .zip)</a>
                 <span data-i18n="hero.note.mid"> or </span>
                 <a href="/docs/" data-i18n="hero.note.selfhost">self-hosting</a>
               </p>
@@ -133,7 +133,7 @@
                   aria-selected="true"
                   aria-controls="panel-stage-read"
                   data-caption-key="stage.caption.read"
-                  data-caption-default="68ch reading measure · 0.00px inline editing · infinite-nesting library tree"
+                  data-caption-default="68ch reading measure · Browse-First zero-hijack editing (CLS &lt; 0.06) · Reading · Outliner · Living Daily Stream · Whiteboard · Review · Lexicon"
                   data-i18n="stage.tab.read"
                 >
                   Reading Atelier · Light
@@ -146,14 +146,14 @@
                   tabindex="-1"
                   aria-controls="panel-stage-memory"
                   data-caption-key="stage.caption.memory"
-                  data-caption-default="Zero telemetry before reveal · 0ms optimistic grading · RWKV-7 &amp; FSRS-6 dual track"
+                  data-caption-default="Zero telemetry before reveal · deterministic FSRS-6 on Hosted Web · optional RWKV-7 neural scheduler in local/self-hosted"
                   data-i18n="stage.tab.memory"
                 >
                   Memory Stream · Dark
                 </button>
               </div>
               <p class="stage-caption" id="stage-caption" data-i18n="stage.caption.read">
-                68ch reading measure · 0.00px inline editing · infinite-nesting library tree
+                68ch reading measure · Browse-First zero-hijack editing (CLS &lt; 0.06) · Reading · Outliner · Living Daily Stream · Whiteboard · Review · Lexicon
               </p>
             </div>
 
@@ -191,9 +191,9 @@
 
           <div class="editorial-list">
             <article class="editorial-row">
-              <h3 data-i18n="workflow.r1.title">Jump-free inline block reading</h3>
+              <h3 data-i18n="workflow.r1.title">Browse-First reading, Outliner &amp; Living Daily Stream</h3>
               <p data-i18n="workflow.r1.body">
-                Click any paragraph to edit in place with zero layout shift. Organize books, papers, extracts, and cards in an infinite-nesting library tree with priority queues and smart chapter splitting.
+                Read and select freely with Browse-First zero-hijack editing (CLS &lt; 0.06 measured) — press E when you actually want to edit. Move seamlessly across Reading, Outliner, Living Daily Stream, Spatial Whiteboard, Review, and Lexicon.
               </p>
             </article>
 
@@ -214,7 +214,7 @@
             <article class="editorial-row">
               <h3 data-i18n="workflow.r4.title">Open local data built for longevity</h3>
               <p data-i18n="workflow.r4.body">
-                Your entire library lives in one SQLite WAL database with FTS5 search and projects asynchronously to an AI-readable Markdown vault. Export Vault ZIP, Anki TSV, or Revlog CSV at any time.
+                Your library lives in SQLite WAL with FTS5 search, projects to an AI-readable Markdown vault, and supports JSON Canvas v1.0 &amp; Local-First IndexedDB/OPFS offline persistence. Export Vault ZIP, Anki TSV, or Revlog CSV at any time.
               </p>
             </article>
           </div>
@@ -226,7 +226,7 @@
           <div class="section-head">
             <h2 data-i18n="engine.title">Continuous recall scheduling without review avalanches</h2>
             <p data-i18n="engine.lead">
-              Lectio pairs a five-layer RWKV-7 neural sequence model with a pure TypeScript FSRS-6 fallback, surfacing cards only as their real-time recall probability approaches your target threshold.
+              Hosted Web (app.lectio.wiki) runs deterministic FSRS-6 out of the box with zero setup. For self-hosted and local desktop deployments with Python 3.11+, you can optionally enable the five-layer RWKV-7 neural scheduler.
             </p>
           </div>
 
@@ -308,11 +308,11 @@
                 <div class="legend-group">
                   <span class="legend-item">
                     <span class="legend-swatch" aria-hidden="true"></span>
-                    <span data-i18n="engine.rwkv">RWKV-7 continuous stream</span>
+                    <span data-i18n="engine.rwkv">RWKV-7 (self-hosted / local desktop)</span>
                   </span>
                   <span class="legend-item">
                     <span class="legend-swatch is-secondary" aria-hidden="true"></span>
-                    <span data-i18n="engine.fsrs">FSRS-6 fallback</span>
+                    <span data-i18n="engine.fsrs">FSRS-6 (Hosted Web default)</span>
                   </span>
                 </div>
                 <span class="num" id="retention-summary">R* = 90% · RWKV interval 13.4d · FSRS-6 11.2d</span>
@@ -327,9 +327,9 @@
                 </p>
               </div>
               <div class="engine-point">
-                <h3 data-i18n="engine.p2.title">Automatic zero-setup FSRS-6 fallback</h3>
+                <h3 data-i18n="engine.p2.title">Deterministic FSRS-6 on Hosted Web</h3>
                 <p data-i18n="engine.p2.body">
-                  On lightweight servers or machines without local weights, Lectio automatically runs pure TypeScript FSRS-6 with zero resident Python memory, keeping reviews fast and uninterrupted.
+                  Hosted Web (app.lectio.wiki) always runs deterministic FSRS-6 for fast, predictable scheduling with zero Python overhead. Enable the optional RWKV-7 neural scheduler locally or on your own Python 3.11+ self-hosted server.
                 </p>
               </div>
             </div>
@@ -340,9 +340,9 @@
       <section class="section" id="run">
         <div class="container">
           <div class="section-head">
-            <h2 data-i18n="deploy.title">Available across Web, Desktop, and Android</h2>
+            <h2 data-i18n="deploy.title">Hosted Web, macOS v0.2.0 Desktop, and Self-Hosting</h2>
             <p data-i18n="deploy.lead">
-              Start immediately on the hosted web app, download offline bundles for macOS, Windows, or Linux, install the native Android APK, or self-host on Node 22.
+              Explore Guest-First on app.lectio.wiki (deterministic FSRS-6), download the published v0.2.0 macOS Apple Silicon .zip, self-host on Node 22 with optional Python 3.11+ RWKV-7, or build from source for Windows, Linux, and Android (upcoming).
             </p>
           </div>
 
@@ -365,9 +365,9 @@
             <div class="deploy-panel" id="panel-run-web" role="tabpanel" aria-labelledby="tab-run-web">
               <div class="deploy-grid">
                 <div class="deploy-copy">
-                  <h3 data-i18n="deploy.web.title">Sign in at app.lectio.wiki and start reading</h3>
+                  <h3 data-i18n="deploy.web.title">Try Guest-First at app.lectio.wiki, sign in to sync</h3>
                   <p data-i18n="deploy.web.body">
-                    Open registration gives every account a physically isolated SQLite database and Markdown vault, backed by FSRS-6 out of the box with full one-click data export.
+                    Explore the full workbench immediately with zero signup wall, then sign in anytime for cross-device cloud backup and sync. Hosted Web runs deterministic FSRS-6 with Local-First IndexedDB/OPFS resilience and one-click export.
                   </p>
                   <a class="btn-primary" href="https://app.lectio.wiki" data-i18n="deploy.web.cta">Open app.lectio.wiki</a>
                 </div>
@@ -382,17 +382,17 @@
             <div class="deploy-panel" id="panel-run-mac" role="tabpanel" aria-labelledby="tab-run-mac" hidden>
               <div class="deploy-grid">
                 <div class="deploy-copy">
-                  <h3 data-i18n="deploy.mac.title">Native offline desktop apps for macOS, Windows &amp; Linux</h3>
+                  <h3 data-i18n="deploy.mac.title">macOS Apple Silicon v0.2.0 (.zip) &amp; Desktop Source Builds</h3>
                   <p data-i18n="deploy.mac.body">
-                    Packaged with MyGo, bundling Node 22, Python 3.12, rwkv_srs, and three SHA-256 verified RWKV-7 checkpoints so the neural memory engine runs completely offline on every desktop OS.
+                    The v0.2.0 macOS Apple Silicon (.zip) bundle is currently published on GitHub Releases and supports optional local Python 3.11+ RWKV-7 neural scheduling offline. Prebuilt Windows and Linux desktop bundles are source-build / upcoming.
                   </p>
                   <a class="btn-primary" href="https://github.com/veritaswiki/lectio/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="deploy.mac.cta">
-                    Download v0.3.0 Desktop Releases
+                    Download v0.2.0 macOS Apple Silicon (.zip)
                   </a>
                 </div>
                 <ul class="deploy-meta-list">
-                  <li data-i18n="deploy.mac.b1">macOS Apple Silicon (arm64) &amp; Intel (x64) bundles with one-click ad-hoc signing helper</li>
-                  <li data-i18n="deploy.mac.b2">Windows x64 portable ZIP (WebView2) &amp; Linux x64 (.deb / .rpm / .tar.gz)</li>
+                  <li data-i18n="deploy.mac.b1">Published now: v0.2.0 macOS Apple Silicon (arm64) .zip on GitHub Releases</li>
+                  <li data-i18n="deploy.mac.b2">Windows &amp; Linux desktop installers: build from source today (prebuilt packages upcoming)</li>
                   <li data-i18n="deploy.mac.b3">Automatic daily consistent SQLite backup on startup; 100% local data ownership</li>
                 </ul>
               </div>
@@ -401,18 +401,18 @@
             <div class="deploy-panel" id="panel-run-android" role="tabpanel" aria-labelledby="tab-run-android" hidden>
               <div class="deploy-grid">
                 <div class="deploy-copy">
-                  <h3 data-i18n="deploy.android.title">Native Android APK for reading &amp; recall anywhere</h3>
+                  <h3 data-i18n="deploy.android.title">Android: Source-Build / Upcoming (Installable PWA Today)</h3>
                   <p data-i18n="deploy.android.body">
-                    Lightweight Android 8.0+ app connecting to app.lectio.wiki or your own self-hosted Lectio server, with zero-flash Light/Dark bar sync, native file import/export, and offline review queue.
+                    Prebuilt Android APKs are upcoming (source-build only for now). On Android today, open app.lectio.wiki or your self-hosted server in Chrome and install the PWA with Local-First IndexedDB/OPFS offline review queueing.
                   </p>
-                  <a class="btn-primary" href="https://github.com/veritaswiki/lectio/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="deploy.android.cta">
-                    Download v0.3.0 Android APK
+                  <a class="btn-primary" href="/docs/#android" data-i18n="deploy.android.cta">
+                    Android Roadmap &amp; PWA Guide
                   </a>
                 </div>
                 <ul class="deploy-meta-list">
-                  <li data-i18n="deploy.android.b1">Signed universal APK (wiki.lectio.app) with SHA-256 verification</li>
-                  <li data-i18n="deploy.android.b2">Long-press the launcher icon to switch between app.lectio.wiki and self-hosted servers</li>
-                  <li data-i18n="deploy.android.b3">Native document picker for imports and direct Vault ZIP / CSV downloads</li>
+                  <li data-i18n="deploy.android.b1">Prebuilt Android APK: source-build / upcoming (not yet published in v0.2.0)</li>
+                  <li data-i18n="deploy.android.b2">Available today: installable PWA for mobile browsers with Light/Dark sync</li>
+                  <li data-i18n="deploy.android.b3">Local-First IndexedDB/OPFS caching and offline review queue</li>
                 </ul>
               </div>
             </div>
@@ -422,7 +422,7 @@
                 <div class="deploy-copy">
                   <h3 data-i18n="deploy.self.title">Host on your own server or laptop</h3>
                   <p data-i18n="deploy.self.body">
-                    Requires only Node 22 with built-in node:sqlite. Optionally download RWKV-7 weights, enable multi-user auth, and front it with Cloudflare Tunnel or Caddy.
+                    Requires only Node 22 with built-in node:sqlite for deterministic FSRS-6. Optionally add Python 3.11+ and RWKV-7 weights for local neural scheduling, or enable multi-user auth behind Cloudflare Tunnel or Caddy.
                   </p>
                   <a class="btn-primary" href="/docs/" data-i18n="deploy.self.cta">Read Deployment Docs</a>
                 </div>
@@ -446,7 +446,7 @@ LECTIO_DATA_DIR=./data npm run server</code></pre>
       <div class="container footer-inner">
         <div class="footer-meta">
           <img class="brand-mark" src="/assets/favicon.svg" alt="" width="22" height="22" />
-          <span>Lectio v0.3.0</span>
+          <span>Lectio v0.2.0</span>
           <span data-i18n="footer.tagline">MIT Open Source · Incremental Reading &amp; Neural Spaced Repetition</span>
         </div>
         <div class="footer-links">

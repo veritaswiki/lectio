@@ -1,51 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { READ_FONT_FAMILIES } from '../../shared/constants.ts';
-import type {
-  Card,
-  CustomFontItem,
-  Extract,
-  ReadFontFamily,
-  ThemeMode,
-  VocabPayload,
-  WorkspaceSnapshot,
-} from '../../shared/types.ts';
+import { requiresHostedSignIn } from '../../shared/runtimeMode.ts';
+import type { Card, CustomFontItem, Extract, ReadFontFamily, ThemeMode, VocabPayload, WorkspaceSnapshot } from '../../shared/types.ts';
 import { api, type TopicPatch } from '../api/client.ts';
 import { applyReadingFont, registerCustomFonts } from '../lib/fontLoader.ts';
-import {
-  readStorageString,
-  STORAGE_KEYS,
-  writeStorageString,
-} from '../lib/storage.ts';
+import { readStorageString, STORAGE_KEYS, writeStorageString } from '../lib/storage.ts';
 import { errorMessage } from '../ui/Formatters.ts';
 import type { ToastFn } from '../ui/Toast.tsx';
 import { useAuthState } from './useAuthState.ts';
-import {
-  type LocalUndoEntry,
-  type PushLocalUndoInput,
-  type UndoRedoExecution,
-  useUndoHistory,
-} from './useUndoHistory.ts';
+import { type LocalUndoEntry, type PushLocalUndoInput, type UndoRedoExecution, useUndoHistory } from './useUndoHistory.ts';
 import { type OpenDocTab, useWorkspaceNav } from './useWorkspaceNav.ts';
-import type {
-  CardOpenMode,
-  MemorySubMode,
-  ReviewScope,
-  SystemDataSubTab,
-  SystemTab,
-  WorkspaceMode,
-} from './workspaceTypes.ts';
+import type { CardOpenMode, MemorySubMode, ReviewScope, SystemDataSubTab, SystemTab, WorkspaceMode } from './workspaceTypes.ts';
 
 export type {
-  CardOpenMode,
-  LocalUndoEntry,
-  MemorySubMode,
-  OpenDocTab,
-  PushLocalUndoInput,
-  ReviewScope,
-  SystemDataSubTab,
-  SystemTab,
-  UndoRedoExecution,
-  WorkspaceMode,
+  CardOpenMode, LocalUndoEntry, MemorySubMode, OpenDocTab, PushLocalUndoInput,
+  ReviewScope, SystemDataSubTab, SystemTab, UndoRedoExecution, WorkspaceMode,
 };
 
 const READ_FONT_FAMILY_SET: ReadonlySet<string> = new Set(READ_FONT_FAMILIES);
@@ -108,8 +77,10 @@ export function useStore(toast: ToastFn) {
   const globalVocabRequestedRef = useRef(false);
   const extractsByTopicRef = useRef<Map<string, Extract[]>>(new Map());
   const activeTopicIdRef = useRef<string | null>(null);
+  const guestModeRef = useRef(false);
 
   const refreshCards = useCallback(async () => {
+    if (guestModeRef.current) return cards;
     setCardsLoading(true);
     try {
       const list = await api.getCards();
@@ -123,29 +94,17 @@ export function useStore(toast: ToastFn) {
       setCardsLoaded(true);
       setCardsLoading(false);
     }
-  }, [toast]);
+  }, [cards, toast]);
 
   const {
-    clearTopicBodies,
-    focusTopicInReader,
-    syncOpenDocTitle,
-    removeOpenDoc,
-    resetNavigation,
-    ...navPublic
-  } = useWorkspaceNav({
-    snapshot,
-    cards,
-    cardsLoaded,
-    cardsLoading,
-    refreshCards,
-    toast,
-  });
+    clearTopicBodies, focusTopicInReader, syncOpenDocTitle, removeOpenDoc, resetNavigation, ...navPublic
+  } = useWorkspaceNav({ snapshot, cards, cardsLoaded, cardsLoading, refreshCards, toast });
 
   const { mode, reviewScope, activeTopic, cacheTopicBody } = navPublic;
   activeTopicIdRef.current = activeTopic?.id ?? null;
 
   const hydrateTopicExtracts = useCallback(async (topicId: string, force = false) => {
-    if (!topicId) return;
+    if (!topicId || guestModeRef.current) return;
     if (!force && extractsByTopicRef.current.has(topicId)) {
       const cached = extractsByTopicRef.current.get(topicId)!;
       setSnapshot((prev) =>
@@ -182,6 +141,27 @@ export function useStore(toast: ToastFn) {
       const needFullCards =
         opts?.include_cards !== undefined ? opts.include_cards : cardsLoadedRef.current;
       const shouldFlagCardsLoading = needFullCards && !cardsLoadedRef.current;
+      if (guestModeRef.current) {
+        try {
+          const data = await api.getGuestSnapshot();
+          fullStreamLoadedRef.current = true;
+          setSnapshot(data);
+          setCards(data.cards);
+          cardsLoadedRef.current = true;
+          setCardsLoaded(true);
+          setError(null);
+          if (!bootstrappedRef.current) {
+            bootstrappedRef.current = true;
+            setRetention(data.telemetry.target_retention ?? data.stream.target_retention);
+          }
+          return data;
+        } catch (err: unknown) {
+          setError(errorMessage(err, '无法加载体验内容'));
+          return null;
+        } finally {
+          setLoading(false);
+        }
+      }
       if (shouldFlagCardsLoading) setCardsLoading(true);
       try {
         const data = await api.getSnapshot({
@@ -284,13 +264,12 @@ export function useStore(toast: ToastFn) {
   );
 
   const { triggerUndoRef, resetUndoHistory, ...undoPublic } = useUndoHistory({
-    telemetry: snapshot?.telemetry,
-    applyAuthoritativeSnapshot,
-    toast,
+    telemetry: snapshot?.telemetry, applyAuthoritativeSnapshot, toast,
   });
 
   const refreshVocab = useCallback(
     async (topicId?: string | null) => {
+      if (guestModeRef.current) return null;
       const key = topicId ?? '__global__';
       try {
         const payload = await api.getVocab(topicId);
@@ -327,6 +306,7 @@ export function useStore(toast: ToastFn) {
     toast,
     onResetWorkspace: resetInMemoryWorkspace,
     onAuthenticatedBootstrap: ({ fromLogin } = {}) => {
+      guestModeRef.current = false;
       if (fromLogin) {
         setError(null);
         setLoading(true);
@@ -334,12 +314,18 @@ export function useStore(toast: ToastFn) {
       void refreshSnapshot({ horizon_sec: 0 });
       void refreshCustomFonts();
     },
-    onUnauthenticatedReady: () => setLoading(false),
+    onGuestPreviewBootstrap: () => {
+      guestModeRef.current = true;
+      setError(null);
+      setLoading(true);
+      void refreshSnapshot({ horizon_sec: 0 });
+    },
     onBootstrapError: (msg) => {
       setError(msg);
       setLoading(false);
     },
   });
+  guestModeRef.current = requiresHostedSignIn(authPublic.authStatus);
 
   // Theme application: [data-theme="dark"] vs light
   useEffect(() => {
@@ -610,7 +596,7 @@ export function useStore(toast: ToastFn) {
     const key = `${horizonSec}|${retention}|${streamScopeKey}`;
     if (streamQueryRef.current === key) return;
     streamQueryRef.current = key;
-    if (!bootstrappedRef.current) return;
+    if (!bootstrappedRef.current || guestModeRef.current) return;
     let alive = true;
     const t = window.setTimeout(() => {
       void api
@@ -641,41 +627,15 @@ export function useStore(toast: ToastFn) {
     : vocabByTopic.__global__ ?? null;
 
   return {
-    ...authPublic,
-    snapshot,
-    setSnapshot,
-    applyAuthoritativeSnapshot,
-    ...navPublic,
-    cards,
-    cardsLoaded,
-    cardsLoading,
-    vocab: activeVocab,
-    globalVocab: vocabByTopic.__global__ ?? null,
-    loading,
-    error,
-    retention,
-    setRetention,
-    horizonSec,
-    setHorizonSec,
-    theme,
-    setTheme,
-    readFontFamily,
-    readFontCustomFamily,
-    customFonts,
-    setReadFontFamily,
-    refreshCustomFonts,
-    ...undoPublic,
-    activeHookTopicId,
-    setActiveHookTopicId,
-    importTextbook,
-    refreshSnapshot,
-    refreshCards,
-    refreshVocab,
-    patchTopicOptimistic,
-    createTopic,
-    duplicateTopic,
-    moveTopic,
-    deleteTopic,
+    ...authPublic, ...navPublic, ...undoPublic,
+    snapshot, setSnapshot, applyAuthoritativeSnapshot,
+    cards, cardsLoaded, cardsLoading,
+    vocab: activeVocab, globalVocab: vocabByTopic.__global__ ?? null,
+    loading, error, retention, setRetention, horizonSec, setHorizonSec,
+    theme, setTheme, readFontFamily, readFontCustomFamily, customFonts,
+    setReadFontFamily, refreshCustomFonts, activeHookTopicId, setActiveHookTopicId,
+    importTextbook, refreshSnapshot, refreshCards, refreshVocab,
+    patchTopicOptimistic, createTopic, duplicateTopic, moveTopic, deleteTopic,
   };
 }
 

@@ -75,7 +75,7 @@ export async function probeHealth(baseUrl, timeoutMs = 1500) {
  */
 export async function waitForHealth(
   baseUrl,
-  { timeoutMs = 60000, requireWorker = false, getLogs } = {},
+  { timeoutMs = 60000, requireWorker = false, requireDbOk = true, getLogs } = {},
 ) {
   const deadline = Date.now() + timeoutMs;
   let last = '';
@@ -87,7 +87,7 @@ export async function waitForHealth(
       });
       const payload = await res.json();
       const data = payload?.data || {};
-      if (data.alive && data.db_ok && (!requireWorker || data.worker_alive)) {
+      if (data.alive && (!requireDbOk || data.db_ok) && (!requireWorker || data.worker_alive)) {
         return data;
       }
       last = JSON.stringify(data);
@@ -162,7 +162,9 @@ export function createSeededTempDataDir(seedDir, prefix = 'symbiote-ephemeral-da
  *   dataDir: string;
  *   logFile?: string;
  *   requireWorker?: boolean;
+ *   requireDbOk?: boolean;
  *   removeDataDirOnStop?: boolean;
+ *   extraEnv?: Record<string, string>;
  * }} options
  */
 export async function startEphemeralServer({
@@ -170,7 +172,9 @@ export async function startEphemeralServer({
   dataDir,
   logFile,
   requireWorker = false,
+  requireDbOk = true,
   removeDataDirOnStop = false,
+  extraEnv = {},
 }) {
   ensureLoopbackNoProxy(process.env);
   const port = await findFreePort();
@@ -181,6 +185,7 @@ export async function startEphemeralServer({
     SYMBIOTE_HOST: '127.0.0.1',
     SYMBIOTE_PORT: String(port),
     SYMBIOTE_PARENT_PID: String(process.pid),
+    ...extraEnv,
   });
 
   /** @type {number | null} */
@@ -233,6 +238,7 @@ export async function startEphemeralServer({
   try {
     const health = await waitForHealth(baseUrl, {
       requireWorker,
+      requireDbOk,
       getLogs: () =>
         logFile && fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8') : recentLogs,
     });

@@ -11,7 +11,7 @@ import { flushOfflineReviewQueue, readOfflineReviewQueue } from '../lib/offlineR
 import { ErrorBoundary } from '../ui/ErrorBoundary.tsx';
 import { AppSecondaryWorkspaces, canIdlePrefetch, prefetchWorkspace } from './AppSecondaryWorkspaces.tsx';
 import { DURATION_MS, usePresence } from '../ui/motion.ts';
-import { BootSkeleton, CardLibrarySkeleton, FlashcardSkeleton } from '../ui/Skeleton.tsx';
+import { BootSkeleton } from '../ui/Skeleton.tsx';
 import type { ToastFn, ToastOptions } from '../ui/Toast.tsx';
 import {
   AppModals,
@@ -128,11 +128,8 @@ export function App() {
 
   const store = useStore(toast);
   const { layout, updateLayout, reorderMarginTabs, applyPreset, resetLayout } = useLayoutConfig();
-  const {
-    prefs: readingPrefs,
-    updatePrefs: updateReadingPrefs,
-    resetPrefs: resetReadingPrefs,
-  } = useReadingPrefs();
+  const { prefs: readingPrefs, updatePrefs: updateReadingPrefs, resetPrefs: resetReadingPrefs } =
+    useReadingPrefs();
 
   const [zenMode, setZenMode] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -146,21 +143,9 @@ export function App() {
   const [historyTarget, setHistoryTarget] = useState<RevisionHistoryTarget | null>(null);
 
   const {
-    drawerOpen,
-    supportsLibraryDrawer,
-    effectiveDrawerOpen,
-    effectiveDrawerPinned,
-    setDrawerOpen,
-    toggleKnowledgeDrawer,
-    toggleDrawerPin,
-    isMobileViewport,
-    readingScrolled,
-  } = useAppViewport({
-    mode: store.mode,
-    activeTopicId: store.activeTopic?.id ?? null,
-    layout,
-    updateLayout,
-  });
+    drawerOpen, supportsLibraryDrawer, effectiveDrawerOpen, effectiveDrawerPinned,
+    setDrawerOpen, toggleKnowledgeDrawer, toggleDrawerPin, isMobileViewport, readingScrolled,
+  } = useAppViewport({ mode: store.mode, activeTopicId: store.activeTopic?.id ?? null, layout, updateLayout });
 
   const openHistory = useCallback(
     (entityType: RevisionEntityType, entityId: string, title: string) => {
@@ -190,7 +175,13 @@ export function App() {
     },
     [store.openNote, updateLayout],
   );
-  const openCaptureModal = useCallback(() => setCaptureOpen(true), []);
+  const openCaptureModal = useCallback(() => {
+    if (requiresHostedSignIn(store.authStatus)) {
+      store.openAuthModal();
+      return;
+    }
+    setCaptureOpen(true);
+  }, [store.authStatus, store.openAuthModal]);
   const openSystemSection = useCallback(
     (tab: 'appearance' | 'engine') => {
       store.setSystemTab(tab);
@@ -350,21 +341,6 @@ export function App() {
 
   if (store.authChecking) return <BootSkeleton />;
 
-  if (requiresHostedSignIn(store.authStatus)) {
-    return (
-      <>
-        <Suspense fallback={<BootSkeleton />}>
-          <AuthModal authStatus={store.authStatus} onAuthenticated={store.handleAuthSuccess} />
-        </Suspense>
-        {toastMounted && (
-          <Suspense fallback={null}>
-            <LazyToastHost theme={isDarkTheme ? 'dark' : 'light'} onReady={handleToastReady} />
-          </Suspense>
-        )}
-      </>
-    );
-  }
-
   if (store.loading && !store.snapshot) return <BootSkeleton />;
 
   if (store.error && !store.snapshot) {
@@ -470,6 +446,8 @@ export function App() {
             onPrefetchSystem={() => prefetchWorkspace('system')}
             onPrefetchCapture={prefetchQuickCaptureModal}
             onOpenCapture={openCaptureModal}
+            showGuestAuthAction={requiresHostedSignIn(store.authStatus)}
+            onOpenAuth={store.openAuthModal}
           />
         )}
 
@@ -639,6 +617,16 @@ export function App() {
         onRefreshSnapshot={store.refreshSnapshot}
         toast={toast}
       />
+
+      {store.authModalOpen && store.authStatus && requiresHostedSignIn(store.authStatus) && (
+        <Suspense fallback={null}>
+          <AuthModal
+            authStatus={store.authStatus}
+            onAuthenticated={store.handleAuthSuccess}
+            onClose={store.closeAuthModal}
+          />
+        </Suspense>
+      )}
 
       {toastMounted && (
         <Suspense fallback={null}>
