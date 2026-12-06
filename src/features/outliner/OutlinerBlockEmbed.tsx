@@ -1,4 +1,4 @@
-import { AlertTriangle, CornerDownRight, Link2, Pin } from 'lucide-react';
+import { AlertTriangle, CornerDownRight, LayoutDashboard, Link2, Pin } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MAX_EMBED_DEPTH, parseBlockRefs } from '../../../shared/blockRefs.ts';
 import type { OutlinerNode } from '../../../shared/types.ts';
@@ -6,6 +6,7 @@ import { api } from '../../api/client.ts';
 import { errorMessage, truncate } from '../../ui/Formatters.ts';
 import type { ToastFn } from '../../ui/Toast.tsx';
 import { usePinboard } from '../pinboard/PinboardContext.tsx';
+import { sendOutlinerItemToWhiteboard } from './outlinerWhiteboardSync.ts';
 
 export interface OutlinerRefChipProps {
   targetId: string;
@@ -51,7 +52,11 @@ export function OutlinerRefChip({
       ? `未找到块 ${targetId}`
       : `((${targetId}))`;
 
-  const handleClick = () => {
+  const handleClick = (shiftKey: boolean) => {
+    if (shiftKey && pinboard?.enabled) {
+      void pinboard.pinByLinkTarget({ kind: 'block', value: targetId });
+      return;
+    }
     if (localHit && onJumpToLocalBlock) {
       onJumpToLocalBlock(localHit.id);
       return;
@@ -70,7 +75,7 @@ export function OutlinerRefChip({
       title={resolved ? `点击预览或跳转源块：${resolved.text}` : `未解析块引用 ((${targetId}))`}
       onClick={(e) => {
         e.stopPropagation();
-        handleClick();
+        handleClick(e.shiftKey);
       }}
     >
       <Link2 size={11} strokeWidth={1.75} aria-hidden="true" />
@@ -193,11 +198,32 @@ export function OutlinerBlockEmbed({
         <div className="ol-embed-actions">
           {saveStatus === 'saving' && <span className="ol-embed-status mono">同步中…</span>}
           {saveStatus === 'saved' && <span className="ol-embed-status mono">已回写</span>}
+          {block && (
+            <button
+              type="button"
+              className="ol-embed-pin"
+              title="发送到空间白板生成活体同步卡片"
+              aria-label="发送嵌入块到白板"
+              onClick={() => {
+                void sendOutlinerItemToWhiteboard({
+                  text: draft || block.text,
+                  docId: block.doc_id,
+                  docKind: 'note',
+                  docTitle: truncate(draft || targetId, 24),
+                  blockId: block.id,
+                })
+                  .then((res) => toast?.(`已发送到白板「${res.boardTitle}」`))
+                  .catch((err: unknown) => toast?.(errorMessage(err, '发送到白板失败'), true));
+              }}
+            >
+              <LayoutDashboard size={11} strokeWidth={1.75} />
+            </button>
+          )}
           {block && pinboard?.enabled && (
             <button
               type="button"
               className="ol-embed-pin"
-              title="在 Pinboard 打开嵌入源文档"
+              title="在右侧分屏打开嵌入源文档"
               onClick={() =>
                 pinboard.pinItem({ kind: 'note', id: block.doc_id }, truncate(draft || targetId, 24))
               }

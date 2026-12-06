@@ -248,9 +248,17 @@ export function InlineContent({
           role="link"
           tabIndex={0}
           onClick={(e: MouseEvent) => {
-            if (!options?.onWikiClick) return;
             const host = (e.currentTarget as HTMLElement).closest('.blk-body');
             if (host?.getAttribute('contenteditable') === 'true') return;
+            if (e.shiftKey) {
+              e.preventDefault();
+              e.stopPropagation();
+              window.dispatchEvent(
+                new CustomEvent('lectio:shift-pin-link', { detail: { kind: 'wiki', value: target } }),
+              );
+              return;
+            }
+            if (!options?.onWikiClick) return;
             e.stopPropagation();
             options.onWikiClick(target);
           }}

@@ -1,4 +1,4 @@
-import { CalendarDays, ChevronDown, ChevronUp, RotateCcw, X } from 'lucide-react';
+import { CalendarDays, ChevronDown, ChevronUp, PanelRightClose, PanelRightOpen, RotateCcw, X } from 'lucide-react';
 import { useMemo } from 'react';
 import type { AtomicNote, Extract, Topic } from '../../../shared/types.ts';
 import type { ToastFn } from '../../ui/Toast.tsx';
@@ -159,11 +159,24 @@ export function PinnedCardLayer({
 
   return (
     <>
-      {dockedItems.length > 0 && (
-        <aside className="pin-dock-rail" aria-label="右侧悬浮置顶编辑层">
+      {dockedItems.length > 0 && state.sidebarCollapsed && (
+        <button
+          type="button"
+          className="pin-split-collapsed-tab"
+          title="展开右侧分屏对比工作栏"
+          aria-label="展开右侧分屏对比工作栏"
+          onClick={pinboard.toggleSidebarCollapse}
+        >
+          <PanelRightOpen size={14} strokeWidth={1.75} />
+          <span className="num">分屏 · {dockedItems.length}</span>
+        </button>
+      )}
+
+      {dockedItems.length > 0 && !state.sidebarCollapsed && (
+        <aside className="pin-dock-rail" aria-label="右侧分屏对比工作栏">
           <div className="pin-dock-head">
             <span className="pin-dock-title num">
-              Pin · {state.items.length}/{PINBOARD_MAX_ITEMS}
+              分屏 · {state.items.length}/{PINBOARD_MAX_ITEMS}
             </span>
             <div className="pin-dock-actions">
               <button
@@ -186,6 +199,15 @@ export function PinnedCardLayer({
                   <RotateCcw size={12} strokeWidth={1.75} />
                 </button>
               )}
+              <button
+                type="button"
+                className="pin-quiet-btn"
+                title="折叠右侧分屏对比栏"
+                aria-label="折叠右侧分屏对比栏"
+                onClick={pinboard.toggleSidebarCollapse}
+              >
+                <PanelRightClose size={12} strokeWidth={1.75} />
+              </button>
               <button
                 type="button"
                 className="pin-quiet-btn"

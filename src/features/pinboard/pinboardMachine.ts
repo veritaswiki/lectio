@@ -62,6 +62,7 @@ export function createInitialPinboardState(
     focusedKey,
     infoKey: null,
     mobileSheetOpen: false,
+    sidebarCollapsed: false,
     undoStack: [],
   };
 }
@@ -76,6 +77,7 @@ export function pinboardReducer(state: PinboardState, action: PinboardAction): P
           ...state,
           items: [...state.items.filter((it) => it.key !== key), existing],
           focusedKey: key,
+          sidebarCollapsed: false,
         };
       }
       const entry: PinnedCardEntry = {
@@ -94,6 +96,7 @@ export function pinboardReducer(state: PinboardState, action: PinboardAction): P
         mode,
         items,
         focusedKey: key,
+        sidebarCollapsed: false,
         undoStack: pushUndo(state.undoStack, '置顶卡片', state),
       };
     }
@@ -132,6 +135,7 @@ export function pinboardReducer(state: PinboardState, action: PinboardAction): P
         mode,
         items,
         focusedKey: lastKey,
+        sidebarCollapsed: false,
         undoStack: changed ? pushUndo(state.undoStack, `批量置顶 ${added.length} 张`, state) : state.undoStack,
       };
     }
@@ -242,6 +246,12 @@ export function pinboardReducer(state: PinboardState, action: PinboardAction): P
     case 'SET_MOBILE_SHEET_OPEN':
       if (state.mode !== 'collapsed_mobile') return state;
       return { ...state, mobileSheetOpen: action.open && state.items.length > 0 };
+
+    case 'TOGGLE_SIDEBAR_COLLAPSE':
+      return { ...state, sidebarCollapsed: !state.sidebarCollapsed };
+
+    case 'SET_SIDEBAR_COLLAPSE':
+      return { ...state, sidebarCollapsed: action.collapsed };
 
     case 'UNDO': {
       if (state.undoStack.length === 0) return state;

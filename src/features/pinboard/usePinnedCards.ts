@@ -47,6 +47,8 @@ export interface PinboardController {
   toggleInfo: (key: string) => void;
   closeInfo: () => void;
   setMobileSheetOpen: (open: boolean) => void;
+  toggleSidebarCollapse: () => void;
+  pinByLinkTarget: (input: { kind: 'wiki' | 'block' | 'tag'; value: string }) => Promise<boolean>;
   undo: () => void;
   pinDailyNote: () => Promise<void>;
   appendQuoteToPinnedNote: (input: { text: string; sourceTitle: string }) => Promise<boolean>;
@@ -172,6 +174,93 @@ export function usePinnedCards({
     dispatch({ type: 'SET_MOBILE_SHEET_OPEN', open });
   }, []);
 
+  const toggleSidebarCollapse = useCallback(() => {
+    dispatch({ type: 'TOGGLE_SIDEBAR_COLLAPSE' });
+  }, []);
+
+  const pinByLinkTarget = useCallback(
+    async ({ kind, value }: { kind: 'wiki' | 'block' | 'tag'; value: string }): Promise<boolean> => {
+      if (!enabled) return false;
+      const clean = value.trim().replace(/^#/, '');
+      if (!clean) return false;
+      const openMobileIfNeeded = () => {
+        if (state.mode === 'collapsed_mobile') {
+          dispatch({ type: 'SET_MOBILE_SHEET_OPEN', open: true });
+        }
+      };
+      if (kind === 'wiki') {
+        const lower = clean.toLowerCase();
+        const hitNote = notes.find((n) => n.title.trim().toLowerCase() === lower);
+        if (hitNote) {
+          dispatch({ type: 'PIN_ITEM', target: { kind: 'note', id: hitNote.id } });
+          openMobileIfNeeded();
+          toast(`已在右侧分屏打开「${hitNote.title}」`);
+          return true;
+        }
+        const hitTopic = topics.find((t) => t.title.trim().toLowerCase() === lower);
+        if (hitTopic) {
+          dispatch({ type: 'PIN_ITEM', target: { kind: 'topic', id: hitTopic.id } });
+          openMobileIfNeeded();
+          toast(`已在右侧分屏打开「${hitTopic.title}」`);
+          return true;
+        }
+        toast(`未找到双链目标「${clean}」`, true);
+        return false;
+      }
+      if (kind === 'block') {
+        try {
+          const blk = await api.getOutlinerBlock(clean);
+          const isTopic = topics.some((t) => t.id === blk.doc_id);
+          dispatch({ type: 'PIN_ITEM', target: { kind: isTopic ? 'topic' : 'note', id: blk.doc_id } });
+          openMobileIfNeeded();
+          toast(`已在右侧分屏打开块引用 ((${clean.slice(-8)}))`);
+          return true;
+        } catch {
+          toast(`未找到块引用 ((${clean}))`, true);
+          return false;
+        }
+      }
+      const lowerTag = clean.toLowerCase();
+      const targets: PinTarget[] = [];
+      for (const n of notes) {
+        if (
+          String(n.tags || '').split(',').map((s) => s.trim().toLowerCase()).includes(lowerTag) ||
+          n.body.toLowerCase().includes(`#${lowerTag}`)
+        ) {
+          targets.push({ kind: 'note', id: n.id });
+          if (targets.length >= 2) break;
+        }
+      }
+      if (targets.length < 2) {
+        for (const t of topics) {
+          if (t.body && t.body.toLowerCase().includes(`#${lowerTag}`)) {
+            targets.push({ kind: 'topic', id: t.id });
+            if (targets.length >= 2) break;
+          }
+        }
+      }
+      if (targets.length > 0) {
+        dispatch({ type: 'PIN_BATCH', targets });
+        openMobileIfNeeded();
+        toast(`已在右侧分屏打开 #${clean} 相关 ${targets.length} 项`);
+        return true;
+      }
+      toast(`暂未找到包含 #${clean} 的笔记或文档`);
+      return false;
+    },
+    [enabled, notes, state.mode, toast, topics],
+  );
+
+  useEffect(() => {
+    if (!enabled || typeof window === 'undefined') return;
+    const onShiftLink = (e: Event) => {
+      const detail = (e as CustomEvent<{ kind: 'wiki' | 'block' | 'tag'; value: string }>).detail;
+      if (detail?.kind && detail?.value) void pinByLinkTarget(detail);
+    };
+    window.addEventListener('lectio:shift-pin-link', onShiftLink);
+    return () => window.removeEventListener('lectio:shift-pin-link', onShiftLink);
+  }, [enabled, pinByLinkTarget]);
+
   const pinDailyNote = useCallback(async () => {
     if (!enabled || dailyBusy) return;
     setDailyBusy(true);
@@ -294,6 +383,8 @@ export function usePinnedCards({
     toggleInfo,
     closeInfo,
     setMobileSheetOpen,
+    toggleSidebarCollapse,
+    pinByLinkTarget,
     undo,
     pinDailyNote,
     appendQuoteToPinnedNote,

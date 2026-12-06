@@ -81,6 +81,8 @@ export interface AppSecondaryWorkspacesProps {
   onLexiconSubTabChange: (tab: LexiconSubTab) => void;
   openTopicById: (id: string) => void;
   openNoteWithMargin: (id: string) => void;
+  openWhiteboardById: (id: string) => void;
+  openGraphModal: () => void;
   openSystemSection: (section: 'appearance' | 'engine') => void;
   openPalette: (tab?: PaletteTab) => void;
   openCaptureModal: () => void;
@@ -104,6 +106,8 @@ export function AppSecondaryWorkspaces({
   onLexiconSubTabChange,
   openTopicById,
   openNoteWithMargin,
+  openWhiteboardById,
+  openGraphModal,
   openSystemSection,
   openPalette,
   openCaptureModal,
@@ -124,6 +128,7 @@ export function AppSecondaryWorkspaces({
                 store.setMode('memory');
                 toast(`已锁定大纲分支复习范围：${scope.title}`);
               }}
+              onOpenWhiteboard={openWhiteboardById}
               onRefreshSnapshot={store.refreshSnapshot}
               toast={toast}
             />
@@ -142,6 +147,9 @@ export function AppSecondaryWorkspaces({
               cards={store.cards}
               targetRetention={store.retention}
               onOpenTopic={openTopicById}
+              onOpenNote={openNoteWithMargin}
+              onOpenDaily={() => store.setMode('daily')}
+              onOpenGraph={openGraphModal}
               onStartScopedReview={(scope) => {
                 store.setReviewScope(scope);
                 store.setMode('memory');

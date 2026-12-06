@@ -43,6 +43,8 @@ export interface WhiteboardCanvasProps {
   heatByItemId: Map<string, MemoryHeatSummary>;
   onAddNewCardAt: (pt: WorldPoint) => void;
   onOpenTopic: (topicId: string) => void;
+  onOpenNote?: (noteId: string) => void;
+  onSendToDaily?: (title: string, content: string, refId?: string | null) => void;
   onOpenSubboard: (boardId: string) => void;
   onReviewSection: (section: WhiteboardSection) => void;
   onRefreshSnapshot: () => Promise<unknown>;
@@ -50,7 +52,7 @@ export interface WhiteboardCanvasProps {
 
 export function WhiteboardCanvas({
   state, dispatch, stageSizeRef, topics, notes, extracts, boards, heatByItemId,
-  onAddNewCardAt, onOpenTopic, onOpenSubboard, onReviewSection, onRefreshSnapshot,
+  onAddNewCardAt, onOpenTopic, onOpenNote, onSendToDaily, onOpenSubboard, onReviewSection, onRefreshSnapshot,
 }: WhiteboardCanvasProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [stageSize, setStageSize] = useState({ w: 1200, h: 720 });
@@ -287,6 +289,8 @@ export function WhiteboardCanvas({
             onExitEdit={() => dispatch({ type: 'EXIT_EDIT' })}
             onPatchContent={(id, content) => dispatch({ type: 'PATCH_ITEM', id, patch: { content }, pushHistory: true })}
             onOpenTopic={onOpenTopic}
+            onOpenNote={onOpenNote}
+            onSendToDaily={onSendToDaily}
             onOpenSubboard={onOpenSubboard}
             onRefreshSnapshot={onRefreshSnapshot}
           />

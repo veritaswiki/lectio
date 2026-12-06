@@ -294,5 +294,32 @@ export async function handleVaultAndExportRoutes(
     return true;
   }
 
+  if (method === 'GET' && pathname === ROUTE_PATHS.exportRoamJson) {
+    const payload = store.exportRoamJson();
+    const jsonBuf = Buffer.from(JSON.stringify(payload, null, 2), 'utf8');
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Disposition': 'attachment; filename="lectio-roam-export.json"',
+      'Content-Length': String(jsonBuf.length),
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(jsonBuf);
+    return true;
+  }
+
+  if (method === 'GET' && pathname === ROUTE_PATHS.exportMarkdownBundle) {
+    const zipBuf = store.exportMarkdownBundleZip();
+    res.writeHead(200, {
+      'Content-Type': 'application/zip',
+      'Content-Disposition': 'attachment; filename="lectio-markdown-bundle.zip"',
+      'Content-Length': String(zipBuf.length),
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(zipBuf);
+    return true;
+  }
+
   return false;
 }

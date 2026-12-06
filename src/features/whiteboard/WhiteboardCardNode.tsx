@@ -1,4 +1,4 @@
-import { ArrowUpRight, BookOpen, FileText, FolderKanban, Link2, Pin, Quote, Type } from 'lucide-react';
+import { ArrowUpRight, BookOpen, CalendarDays, FileText, FolderKanban, Link2, Pin, Quote, Type } from 'lucide-react';
 import { type PointerEvent, useEffect, useState } from 'react';
 import type { AtomicNote, Extract, Topic, WhiteboardItem } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
@@ -23,6 +23,8 @@ export interface WhiteboardCardNodeProps {
   onExitEdit: () => void;
   onPatchContent: (id: string, content: string) => void;
   onOpenTopic: (topicId: string) => void;
+  onOpenNote?: (noteId: string) => void;
+  onSendToDaily?: (title: string, content: string, refId?: string | null) => void;
   onOpenSubboard: (boardId: string) => void;
   onRefreshSnapshot: () => Promise<unknown>;
 }
@@ -34,7 +36,7 @@ const KIND_LABELS: Record<WhiteboardItem['kind'], string> = {
 export function WhiteboardCardNode({
   item, note, extract, topic, subboardTitle, heat, selected, editing, connectMode, connectSource,
   onPointerDownCard, onStartConnect, onCompleteConnect, onEnterEdit, onExitEdit, onPatchContent,
-  onOpenTopic, onOpenSubboard, onRefreshSnapshot,
+  onOpenTopic, onOpenNote, onSendToDaily, onOpenSubboard, onRefreshSnapshot,
 }: WhiteboardCardNodeProps) {
   const pinboard = usePinboard();
   const resolvedTitle =
@@ -125,11 +127,47 @@ export function WhiteboardCardNode({
           <button type="button" className="wb-card-btn" title="从此卡片拉出连线" aria-label="拉出连线" onPointerDown={(e) => onStartConnect(e, item)}>
             <Link2 size={12} strokeWidth={1.75} />
           </button>
-          {(item.kind === 'topic' || item.kind === 'subboard') && item.ref_id && (
-            <button type="button" className="wb-card-btn" title={item.kind === 'subboard' ? '进入嵌套子白板' : '打开源文档精读'} aria-label={item.kind === 'subboard' ? '进入子白板' : '打开源文档'} onClick={() => (item.kind === 'subboard' ? onOpenSubboard(item.ref_id!) : onOpenTopic(item.ref_id!))}>
-              <ArrowUpRight size={12} strokeWidth={1.75} />
+          {onSendToDaily && (
+            <button
+              type="button"
+              className="wb-card-btn"
+              title="加入今日日记大纲"
+              aria-label="加入今日日记"
+              onClick={() => onSendToDaily(resolvedTitle, resolvedBody, item.ref_id)}
+            >
+              <CalendarDays size={12} strokeWidth={1.75} />
             </button>
           )}
+          {((item.kind === 'topic' || item.kind === 'subboard') && item.ref_id) ||
+          (item.kind === 'card' && item.ref_id && onOpenNote) ||
+          (item.kind === 'extract' && extract?.topic_id) ? (
+            <button
+              type="button"
+              className="wb-card-btn"
+              title={
+                item.kind === 'subboard'
+                  ? '进入嵌套子白板'
+                  : item.kind === 'card'
+                    ? '回跳大纲/笔记'
+                    : '回跳源文档精读'
+              }
+              aria-label={
+                item.kind === 'subboard'
+                  ? '进入子白板'
+                  : item.kind === 'card'
+                    ? '回跳大纲笔记'
+                    : '回跳源文档'
+              }
+              onClick={() => {
+                if (item.kind === 'subboard' && item.ref_id) onOpenSubboard(item.ref_id);
+                else if (item.kind === 'topic' && item.ref_id) onOpenTopic(item.ref_id);
+                else if (item.kind === 'extract' && extract?.topic_id) onOpenTopic(extract.topic_id);
+                else if (item.kind === 'card' && item.ref_id) onOpenNote?.(item.ref_id);
+              }}
+            >
+              <ArrowUpRight size={12} strokeWidth={1.75} />
+            </button>
+          ) : null}
         </div>
       </header>
       <div className="wb-card-body">

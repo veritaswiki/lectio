@@ -49,6 +49,8 @@ export const ROUTE_PATHS = {
   exportProjectZip: '/api/export/project.zip',
   exportAnkiTsv: '/api/export/anki.tsv',
   exportRevlogCsv: '/api/export/revlog.csv',
+  exportRoamJson: '/api/export/roam-json',
+  exportMarkdownBundle: '/api/export/markdown-bundle',
 } as const;
 
 export const ROUTE_PATTERNS = {

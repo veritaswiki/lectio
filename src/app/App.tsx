@@ -140,6 +140,7 @@ export function App() {
   const [captureOpen, setCaptureOpen] = useState(false);
   const [customizerOpen, setCustomizerOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
+  const [graphOpen, setGraphOpen] = useState(false);
   const [activeWhiteboardId, setActiveWhiteboardId] = useState<string | null>(null);
   const [lexiconSubTab, setLexiconSubTab] = useState<LexiconSubTab>('vocab');
   const [historyTarget, setHistoryTarget] = useState<RevisionHistoryTarget | null>(null);
@@ -257,6 +258,7 @@ export function App() {
       setCaptureOpen,
       setCustomizerOpen,
       setLexiconSubTab,
+      onOpenGraph: () => setGraphOpen(true),
       toast,
     }),
     [
@@ -555,6 +557,8 @@ export function App() {
             onLexiconSubTabChange={setLexiconSubTab}
             openTopicById={openTopicById}
             openNoteWithMargin={openNoteWithMargin}
+            openWhiteboardById={openWhiteboardById}
+            openGraphModal={() => setGraphOpen(true)}
             openSystemSection={openSystemSection}
             openPalette={openPalette}
             openCaptureModal={openCaptureModal}
@@ -615,6 +619,11 @@ export function App() {
         onUndo={store.triggerUndo}
         historyTarget={historyTarget}
         onCloseHistory={() => setHistoryTarget(null)}
+        graphOpen={graphOpen}
+        onCloseGraph={() => setGraphOpen(false)}
+        notes={snap.notes}
+        cards={store.cards}
+        onOpenWhiteboard={openWhiteboardById}
         toast={toast}
       />
 

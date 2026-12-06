@@ -1,7 +1,9 @@
 import { useEffect } from 'react';
 import type { AtomicNote, Card, Extract, Topic } from '../../../shared/types.ts';
 import type { ReviewScope } from '../../app/workspaceTypes.ts';
+import { errorMessage } from '../../ui/Formatters.ts';
 import type { ToastFn } from '../../ui/Toast.tsx';
+import { appendWhiteboardCardToDailyNote } from '../outliner/outlinerWhiteboardSync.ts';
 import { useWhiteboardController } from './useWhiteboardController.ts';
 import { WhiteboardCanvas } from './WhiteboardCanvas.tsx';
 import { WhiteboardChrome } from './WhiteboardChrome.tsx';
@@ -14,6 +16,9 @@ export interface WhiteboardViewProps {
   cards: readonly Card[];
   targetRetention: number;
   onOpenTopic: (topicId: string) => void;
+  onOpenNote?: (noteId: string) => void;
+  onOpenDaily?: () => void;
+  onOpenGraph?: () => void;
   onStartScopedReview: (scope: ReviewScope) => void;
   onRefreshSnapshot: () => Promise<unknown>;
   toast: ToastFn;
@@ -27,6 +32,9 @@ export function WhiteboardView({
   cards,
   targetRetention,
   onOpenTopic,
+  onOpenNote,
+  onOpenDaily,
+  onOpenGraph,
   onStartScopedReview,
   onRefreshSnapshot,
   toast,
@@ -80,6 +88,17 @@ export function WhiteboardView({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [addNewCardAt, createSubboardNode, dispatch, fitViewport, groupSelectionIntoSection, stageSizeRef, state.mode, state.viewport]);
 
+  const handleSendToDaily = (title: string, content: string, refId?: string | null) => {
+    void appendWhiteboardCardToDailyNote({ title, content, refId })
+      .then((res) => {
+        void onRefreshSnapshot();
+        toast(`已加入今日日记「${res.noteTitle}」`, {
+          action: onOpenDaily ? { label: '打开日记', onClick: onOpenDaily } : undefined,
+        });
+      })
+      .catch((err: unknown) => toast(errorMessage(err, '写入今日日记失败'), true));
+  };
+
   if (!ctrl.enabled) {
     return (
       <div className="wb-workspace is-disabled">
@@ -115,6 +134,7 @@ export function WhiteboardView({
         onCreateSubboard={() => void createSubboardNode()}
         onPlaceExisting={ctrl.placeExistingRef}
         onReviewBoard={() => ctrl.startBoardOrSectionReview()}
+        onOpenGraph={onOpenGraph}
         onFitAll={() => fitViewport(false)}
       />
 
@@ -132,6 +152,8 @@ export function WhiteboardView({
           heatByItemId={ctrl.heatByItemId}
           onAddNewCardAt={(pt) => void addNewCardAt(pt, 'card')}
           onOpenTopic={onOpenTopic}
+          onOpenNote={onOpenNote}
+          onSendToDaily={handleSendToDaily}
           onOpenSubboard={(id) => void ctrl.loadBoardById(id)}
           onReviewSection={(sec) => ctrl.startBoardOrSectionReview(sec)}
           onRefreshSnapshot={onRefreshSnapshot}

@@ -30,6 +30,7 @@ import {
 import { OutlinerRow } from './OutlinerRow.tsx';
 import { OutlinerToolbar } from './OutlinerToolbar.tsx';
 import { extractRoamTemplatesFromNotes, filterOutlinerTemplates } from './outlinerTypes.ts';
+import { sendOutlinerItemToWhiteboard } from './outlinerWhiteboardSync.ts';
 
 export interface OutlinerWorkspaceProps {
   docId: string;
@@ -41,6 +42,7 @@ export interface OutlinerWorkspaceProps {
   cards: readonly Card[];
   onMarkdownSaved?: (markdown: string) => void;
   onStartScopedReview?: (scope: ReviewScope) => void;
+  onOpenWhiteboard?: (boardId: string) => void;
   onRefreshSnapshot: () => Promise<unknown>;
   toast: ToastFn;
 }
@@ -55,6 +57,7 @@ export function OutlinerWorkspace({
   cards,
   onMarkdownSaved,
   onStartScopedReview,
+  onOpenWhiteboard,
   onRefreshSnapshot,
   toast,
 }: OutlinerWorkspaceProps) {
@@ -232,6 +235,28 @@ export function OutlinerWorkspace({
       pinboard.pinItem({ kind: docKind, id: docId }, docTitle);
     },
     [docId, docKind, docTitle, notes, pinboard, topics],
+  );
+
+  const handleSendToWhiteboard = useCallback(
+    async (nodeId: string, text: string) => {
+      try {
+        const res = await sendOutlinerItemToWhiteboard({
+          text,
+          docId,
+          docKind,
+          docTitle,
+          blockId: nodeId,
+        });
+        toast(`已发送到白板「${res.boardTitle}」`, {
+          action: onOpenWhiteboard
+            ? { label: '打开白板', onClick: () => onOpenWhiteboard(res.boardId) }
+            : undefined,
+        });
+      } catch (err: unknown) {
+        toast(errorMessage(err, '发送到白板失败'), true);
+      }
+    },
+    [docId, docKind, docTitle, onOpenWhiteboard, toast],
   );
 
   const handleOpenBlockRefs = useCallback(
@@ -440,6 +465,7 @@ export function OutlinerWorkspace({
                 onToggleCollapse={(nodeId) => dispatch({ type: 'TOGGLE_COLLAPSE', nodeId })}
                 onZoom={(nodeId) => dispatch({ type: 'ZOOM_TO', nodeId })}
                 onShiftPin={handleShiftPin}
+                onSendToWhiteboard={(id, txt) => void handleSendToWhiteboard(id, txt)}
                 onOpenBlockRefs={(blockId) => void handleOpenBlockRefs(blockId)}
                 onLocalBlockUpdated={(blockId, nextText) =>
                   dispatch({ type: 'UPDATE_TEXT', nodeId: blockId, text: nextText })

@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Pin } from 'lucide-react';
+import { ChevronDown, ChevronRight, LayoutDashboard, Pin } from 'lucide-react';
 import {
   useEffect,
   useLayoutEffect,
@@ -15,6 +15,7 @@ import type { NamespaceDisplayMode, OutlinerNode } from '../../../shared/types.t
 import type { ToastFn } from '../../ui/Toast.tsx';
 import type { ReviewScope } from '../../app/workspaceTypes.ts';
 import { OutlinerBlockEmbed, OutlinerRefChip } from './OutlinerBlockEmbed.tsx';
+import { usePinboard } from '../pinboard/PinboardContext.tsx';
 import { OutlinerBlockWidgets } from './OutlinerBlockWidgets.tsx';
 
 export interface OutlinerRowProps {
@@ -38,6 +39,7 @@ export interface OutlinerRowProps {
   onToggleCollapse: (nodeId: string) => void;
   onZoom: (nodeId: string) => void;
   onShiftPin: (nodeId: string, text: string) => void;
+  onSendToWhiteboard?: (nodeId: string, text: string) => void;
   onOpenBlockRefs: (nodeId: string) => void;
   onLocalBlockUpdated?: (blockId: string, text: string) => void;
   toast?: ToastFn;
@@ -60,10 +62,12 @@ export function OutlinerRow({
   onToggleCollapse,
   onZoom,
   onShiftPin,
+  onSendToWhiteboard,
   onOpenBlockRefs,
   onLocalBlockUpdated,
   toast,
 }: OutlinerRowProps) {
+  const pinboard = usePinboard();
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const { node, depth, hasChildren, childrenCount } = item;
 
@@ -98,17 +102,79 @@ export function OutlinerRow({
     () => refTokens.filter((t) => t.refType === 'embed'),
     [refTokens],
   );
+  const hasInlineLinks = node.text.includes('[[') || /(?:^|\s)#[a-zA-Z0-9_\u4e00-\u9fa5/-]+/.test(node.text);
   const hasRichDisplay =
-    refTokens.length > 0 || (namespaceMode !== 'full' && node.text.includes('/'));
+    refTokens.length > 0 || hasInlineLinks || (namespaceMode !== 'full' && node.text.includes('/'));
 
   const renderedPreview = useMemo<ReactNode[] | null>(() => {
     if (focused || !hasRichDisplay) return null;
+    const renderPlainSegment = (seg: string, keyPrefix: string): ReactNode[] => {
+      const formatted = formatTextNamespaces(seg, namespaceMode);
+      const tokenRe = /\[\[([^\[\]]+)\]\]|(?<=^|[\s(（[【])#([a-zA-Z0-9_\u4e00-\u9fa5/-]{1,40})/g;
+      const out: ReactNode[] = [];
+      let last = 0;
+      let m: RegExpExecArray | null = tokenRe.exec(formatted);
+      let idx = 0;
+      while (m !== null) {
+        if (m.index > last) out.push(<span key={`${keyPrefix}-p-${idx}`}>{formatted.slice(last, m.index)}</span>);
+        if (m[1]) {
+          const wikiTarget = m[1].trim();
+          out.push(
+            <button
+              key={`${keyPrefix}-w-${idx}`}
+              type="button"
+              className="ol-inline-link"
+              title={`Shift+Click 在右侧分屏对照打开 [[${wikiTarget}]]`}
+              onClick={(e) => {
+                if (e.shiftKey && pinboard?.enabled) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void pinboard.pinByLinkTarget({ kind: 'wiki', value: wikiTarget });
+                  return;
+                }
+                e.stopPropagation();
+                onFocus(node.id);
+              }}
+            >
+              [[{wikiTarget}]]
+            </button>,
+          );
+        } else if (m[2]) {
+          const tagName = m[2].trim();
+          out.push(
+            <button
+              key={`${keyPrefix}-g-${idx}`}
+              type="button"
+              className="ol-inline-tag mono"
+              title={`Shift+Click 在右侧分屏对照打开 #${tagName}`}
+              onClick={(e) => {
+                if (e.shiftKey && pinboard?.enabled) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void pinboard.pinByLinkTarget({ kind: 'tag', value: tagName });
+                  return;
+                }
+                e.stopPropagation();
+                onFocus(node.id);
+              }}
+            >
+              #{tagName}
+            </button>,
+          );
+        }
+        last = tokenRe.lastIndex;
+        idx += 1;
+        m = tokenRe.exec(formatted);
+      }
+      if (last < formatted.length) out.push(<span key={`${keyPrefix}-e`}>{formatted.slice(last)}</span>);
+      return out;
+    };
+
     const parts: ReactNode[] = [];
     let cursor = 0;
     refTokens.forEach((tok, idx) => {
       if (tok.index > cursor) {
-        const plain = formatTextNamespaces(node.text.slice(cursor, tok.index), namespaceMode);
-        parts.push(<span key={`t-${idx}`}>{plain}</span>);
+        parts.push(...renderPlainSegment(node.text.slice(cursor, tok.index), `s-${idx}`));
       }
       if (tok.refType === 'ref') {
         parts.push(
@@ -124,14 +190,10 @@ export function OutlinerRow({
       cursor = tok.index + tok.length;
     });
     if (cursor < node.text.length) {
-      parts.push(
-        <span key="t-tail">
-          {formatTextNamespaces(node.text.slice(cursor), namespaceMode)}
-        </span>,
-      );
+      parts.push(...renderPlainSegment(node.text.slice(cursor), 'tail'));
     }
     return parts;
-  }, [focused, hasRichDisplay, localBlocksById, namespaceMode, node.text, onZoom, refTokens, toast]);
+  }, [focused, hasRichDisplay, localBlocksById, namespaceMode, node.id, node.text, onFocus, onZoom, pinboard, refTokens, toast]);
 
   const handleBulletClick = (e: MouseEvent<HTMLButtonElement>) => {
     if (e.shiftKey) {
@@ -266,6 +328,7 @@ export function OutlinerRow({
               onChangeText={(id, nextText) => onChangeText(id, nextText)}
               onFocusBlock={onFocus}
               onStartScopedReview={onStartScopedReview}
+              onSendToWhiteboard={onSendToWhiteboard}
               toast={toast}
             />
           )}
@@ -317,11 +380,23 @@ export function OutlinerRow({
           </button>
         )}
 
+        {onSendToWhiteboard && (
+          <button
+            type="button"
+            className="ol-pin-mini ol-send-wb-btn"
+            title="一键发送到空间白板生成活体同步卡片"
+            aria-label="发送此块到白板"
+            onClick={() => onSendToWhiteboard(node.id, node.text)}
+          >
+            <LayoutDashboard size={11} strokeWidth={1.75} />
+          </button>
+        )}
+
         <button
           type="button"
           className="ol-pin-mini"
-          title="Shift+Click 或点击此按钮置顶到 Pinboard"
-          aria-label="置顶此节点到 Pinboard"
+          title="Shift+Click 或点击此按钮置顶到右侧分屏工作栏"
+          aria-label="置顶此节点到右侧分屏工作栏"
           onClick={() => onShiftPin(node.id, node.text)}
         >
           <Pin size={11} strokeWidth={1.75} />
