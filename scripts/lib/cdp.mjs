@@ -151,10 +151,43 @@ export class CdpClient {
 }
 
 /** @param {{ width?: number; height?: number; chromeBin?: string }} [options] */
+const activeChromes = new Set();
+let signalHooksInstalled = false;
+
+function cleanupChromeSync(entry) {
+  const child = entry?.child;
+  if (child && child.pid) {
+    try {
+      if (process.platform !== 'win32') process.kill(-child.pid, 'SIGKILL');
+      else child.kill('SIGKILL');
+    } catch { /* ignore */ }
+  }
+  if (entry?.userDataDir) {
+    try { fs.rmSync(entry.userDataDir, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+}
+
+function ensureSignalCleanupHooks() {
+  if (signalHooksInstalled) return;
+  signalHooksInstalled = true;
+  process.once('exit', () => {
+    for (const entry of activeChromes) cleanupChromeSync(entry);
+    activeChromes.clear();
+  });
+  for (const sig of ['SIGINT', 'SIGTERM']) {
+    process.once(sig, () => {
+      for (const entry of activeChromes) cleanupChromeSync(entry);
+      activeChromes.clear();
+      process.exit(sig === 'SIGINT' ? 130 : 143);
+    });
+  }
+}
+
 export async function launchChrome({ width = 1440, height = 1000, chromeBin } = {}) {
   const chrome = chromeBin || findChrome();
   if (!chrome) throw new Error('找不到 Chrome/Chromium；可用 CHROME_BIN 指定');
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'symbiote-chrome-'));
+  ensureSignalCleanupHooks();
   const child = spawn(
     chrome,
     [
@@ -171,7 +204,7 @@ export async function launchChrome({ width = 1440, height = 1000, chromeBin } = 
       `--user-data-dir=${userDataDir}`,
       'about:blank',
     ],
-    { env: withLoopbackNoProxy(process.env), stdio: ['ignore', 'ignore', 'pipe'] },
+    { env: withLoopbackNoProxy(process.env), stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32' },
   );
 
   let stderr = '';
@@ -195,7 +228,9 @@ export async function launchChrome({ width = 1440, height = 1000, chromeBin } = 
     });
   });
 
-  return { child, chrome, userDataDir, browserWs, stderr: () => stderr };
+  const entry = { child, chrome, userDataDir, browserWs, stderr: () => stderr };
+  activeChromes.add(entry);
+  return entry;
 }
 
 /**
@@ -213,8 +248,14 @@ export async function closeChrome(chrome, browser) {
   const child = chrome?.child;
   if (child && child.exitCode === null && child.signalCode === null) {
     await new Promise((resolve) => {
+      const killGroup = (sig) => {
+        if (child.pid && process.platform !== 'win32') {
+          try { process.kill(-child.pid, sig); return; } catch { /* fallback */ }
+        }
+        try { child.kill(sig); } catch { /* ignore */ }
+      };
       const timer = setTimeout(() => {
-        try { child.kill('SIGKILL'); } catch { /* ignore */ }
+        killGroup('SIGKILL');
         resolve(undefined);
       }, 3000);
       child.once('exit', () => {
@@ -222,16 +263,15 @@ export async function closeChrome(chrome, browser) {
         resolve(undefined);
       });
       try {
-        child.kill('SIGTERM');
+        killGroup('SIGTERM');
       } catch {
         clearTimeout(timer);
         resolve(undefined);
       }
     });
   }
-  if (chrome?.userDataDir) {
-    try { fs.rmSync(chrome.userDataDir, { recursive: true, force: true }); } catch { /* ignore */ }
-  }
+  if (chrome) activeChromes.delete(chrome);
+  cleanupChromeSync(chrome);
 }
 
 /**

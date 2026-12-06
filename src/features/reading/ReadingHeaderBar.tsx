@@ -2,6 +2,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  FileText,
   ListTree,
   PanelRightOpen,
   Search,
@@ -38,6 +39,8 @@ export interface ReadingHeaderBarProps {
   focusDimMode: boolean;
   outlinerMode?: boolean;
   onToggleOutlinerMode?: () => void;
+  pdfMode?: boolean;
+  onTogglePdfMode?: () => void;
   onClearFocusDim: () => void;
   marginOpen: boolean;
   showTouchMarginToggle: boolean;
@@ -81,6 +84,8 @@ export function ReadingHeaderBar({
   focusDimMode,
   outlinerMode = false,
   onToggleOutlinerMode,
+  pdfMode = false,
+  onTogglePdfMode,
   onClearFocusDim,
   marginOpen,
   showTouchMarginToggle,
@@ -267,6 +272,19 @@ export function ReadingHeaderBar({
                 onClick={onToggleOutlinerMode}
               >
                 <ListTree size={15} strokeWidth={1.75} />
+              </button>
+            )}
+
+            {onTogglePdfMode && (
+              <button
+                type="button"
+                className={`doc-tool-btn${pdfMode ? ' is-on' : ''}`}
+                title={pdfMode ? '关闭 PDF 精读与遮挡面板' : '打开 PDF 精读与矩形遮挡制卡面板'}
+                aria-label={pdfMode ? '关闭 PDF 精读面板' : '打开 PDF 精读面板'}
+                aria-pressed={pdfMode}
+                onClick={onTogglePdfMode}
+              >
+                <FileText size={15} strokeWidth={1.75} />
               </button>
             )}
 

@@ -62,6 +62,7 @@ import {
   mergeCausalDelta,
   updateEngineScaleConfig,
 } from './domains/semanticAndSyncService.ts';
+import { runStructuredQuery } from './domains/structuredQueryService.ts';
 import {
   createSavedSubset,
   deleteSavedSubset,
@@ -100,6 +101,9 @@ export class SymbioteStoreExtensions {
   }
   async querySubset(input: Parameters<typeof querySubset>[1]) {
     return querySubset(this.ctx, input);
+  }
+  async runStructuredQuery(input: Parameters<typeof runStructuredQuery>[1]) {
+    return runStructuredQuery(this.ctx, input);
   }
   listMediaItems(kind?: Parameters<typeof listMediaItems>[1]) {
     return listMediaItems(this.ctx, kind);

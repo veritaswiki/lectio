@@ -109,6 +109,16 @@ export async function handleAdvancedRoutes(
 
   if (method === 'POST' && pathname === '/api/subset/query') {
     const body = assertJsonObject(await readJsonBody(req));
+    const structuredQuery = optionalString(body, 'query')?.trim();
+    if (structuredQuery) {
+      const data = await store.runStructuredQuery({
+        query: structuredQuery,
+        limit: optionalNumber(body, 'limit'),
+        now_ms: optionalNumber(body, 'now_ms'),
+      });
+      sendJson(res, 200, { ok: true, data });
+      return true;
+    }
     const target = optionalEnum(body, 'target', SUBSET_TARGETS, 'target') ?? 'topics';
     const rules = Array.isArray(body.rules) ? (body.rules as SubsetRule[]) : [];
     const data = await store.querySubset({ target, rules });
