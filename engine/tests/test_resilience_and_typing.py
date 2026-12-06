@@ -805,5 +805,53 @@ class TestModelFluencyAndValidatorInvariants(unittest.TestCase):
         ):
             self.assertTrue(hasattr(model_mod, sym), f"engine.model missing {sym}")
 
+    def test_load_checkpoint_rejects_truncated_sidecar_json_and_preserves_live_state(self) -> None:
+        from engine.checkpoint import companion_paths
+        from engine.model import RwkvSrsEngine
+        engine = RwkvSrsEngine(model_path=Path("fake_v1.safetensors"), runtime=_FakeRuntime())
+        try:
+            engine.register_cards([{"card_id": 10, "note_id": 10, "deck_id": 1}])
+            engine.process_review(
+                {"card_id": 10, "timestamp_ms": 1_700_000_000_000, "duration_ms": 1200, "rating": 3}
+            )
+            before_status = engine.status()
+            with tempfile.TemporaryDirectory() as tmp:
+                ckpt = Path(tmp) / "state.bin"
+                engine.save_checkpoint(ckpt)
+                sidecar_path, _ = companion_paths(ckpt)
+                # Truncate JSON sidecar mid-object
+                sidecar_path.write_text('{"version": 1, "cards": [', encoding="utf-8")
+                with self.assertRaises((ValueError, json.JSONDecodeError)):
+                    engine.load_checkpoint(ckpt)
+                self.assertEqual(engine.status(), before_status)
+                self.assertIn(10, engine.cards)
+                self.assertIn(10, engine.curves)
+        finally:
+            engine.close()
+
+    def test_rebuild_filters_orphan_events_and_clears_undo_stack(self) -> None:
+        from engine.model import RwkvSrsEngine
+        engine = RwkvSrsEngine(model_path=Path("fake_v1.safetensors"), runtime=_FakeRuntime())
+        try:
+            engine.register_cards([{"card_id": 1, "note_id": 1, "deck_id": 1}])
+            engine.process_review(
+                {"card_id": 1, "timestamp_ms": 1_700_000_000_000, "duration_ms": 1000, "rating": 3}
+            )
+            self.assertEqual(engine.status()["undo_depth"], 1)
+            res = engine.rebuild(
+                cards=[{"card_id": 1, "note_id": 1, "deck_id": 1}],
+                events=[
+                    {"card_id": 1, "timestamp_ms": 1_700_000_000_000, "duration_ms": 1000, "rating": 3},
+                    {"card_id": 999, "timestamp_ms": 1_700_000_001_000, "duration_ms": 900, "rating": 4},
+                ],
+            )
+            self.assertEqual(res["retained_review_count"], 1)
+            self.assertEqual(res["catalog_card_count"], 1)
+            self.assertEqual(engine.status()["undo_depth"], 0)
+            self.assertEqual(set(engine.cards.keys()), {1})
+            self.assertEqual(len(engine.history_events), 1)
+        finally:
+            engine.close()
+
 if __name__ == "__main__":
     unittest.main()

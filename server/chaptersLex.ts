@@ -44,7 +44,7 @@ export interface ParagraphSpan {
 }
 
 /** 归一化用于匹配：全角空格/数字转半角、连续空白压成一个、去首尾空白 */
-export function normalizeForMatch(line: string): string {
+function normalizeForMatch(line: string): string {
   return line
     .replace(/[　 ]/g, ' ')
     .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
