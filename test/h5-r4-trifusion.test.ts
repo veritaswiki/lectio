@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { describe, it } from 'node:test';
-import { buildKnowledgeGraph } from '../shared/knowledgeGraph.ts';
+import { buildKnowledgeGraph, parseTagList } from '../shared/knowledgeGraph.ts';
 import type { OutlinerNode } from '../shared/types.ts';
 import { createApiHandler } from '../server/router.ts';
 import { SymbioteStore } from '../server/store.ts';
@@ -244,5 +244,32 @@ describe('Wave H5–H6 / R4 — Trifusion Finale (Roam/MD Export, Knowledge Grap
     st = pinboardReducer(st, { type: 'PIN_ITEM', target: { kind: 'topic', id: 'topic_1' }, now: 2000 });
     assert.equal(st.items.length, 2);
     assert.equal(st.sidebarCollapsed, false);
+  });
+
+  it('parses comma/JSON/array tags intact without character shattering and enforces hub separation', () => {
+    assert.deepEqual(parseTagList('哲学,认知科学,fsrs'), ['哲学', '认知科学', 'fsrs']);
+    assert.deepEqual(parseTagList('["#NYU", "延展心灵", ",,", ""]'), ['NYU', '延展心灵']);
+    assert.deepEqual(parseTagList(['fsrs', 'FSRS', 'neuro,memory']), ['fsrs', 'neuro', 'memory']);
+
+    const now = Date.now();
+    const graph = buildKnowledgeGraph({
+      topics: [
+        { id: 't1', title: 'NYU 心灵哲学双雄', body: '[[延展心灵假说]] #fsrs', folder_id: null, is_folder: false, ord: 0, created_at: now, updated_at: now } as never,
+        { id: 't2', title: '延展心灵假说', body: '[[NYU 心灵哲学双雄]] #fsrs', folder_id: null, is_folder: false, ord: 1, created_at: now, updated_at: now } as never,
+      ],
+      notes: [
+        { id: 'n1', title: '间隔重复原理', body: '核心机制', tags: '哲学,认知科学,fsrs' as unknown as string[], created_at: now, updated_at: now } as never,
+      ],
+      cards: [],
+    });
+
+    const tagLabels = graph.nodes.filter((nd) => nd.kind === 'tag').map((nd) => nd.label).sort();
+    assert.deepEqual(tagLabels, ['#fsrs', '#哲学', '#认知科学']);
+    assert.equal(tagLabels.some((l) => l === '#,' || l.length <= 2), false);
+
+    const nT1 = graph.nodes.find((nd) => nd.id === 'topic:t1')!;
+    const nT2 = graph.nodes.find((nd) => nd.id === 'topic:t2')!;
+    const dist = Math.hypot(nT1.x - nT2.x, nT1.y - nT2.y);
+    assert.ok(dist >= 100, `Expected hub separation >= 100px, got ${dist.toFixed(1)}`);
   });
 });

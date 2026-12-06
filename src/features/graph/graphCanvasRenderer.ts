@@ -16,6 +16,7 @@ export interface GraphPalette {
   none: string;
   tag: string;
   board: string;
+  labelBg: string;
 }
 
 export interface GraphViewport {
@@ -38,6 +39,7 @@ export function readGraphThemePalette(): GraphPalette {
       none: '#6E7A8A',
       tag: '#4E6B96',
       board: '#7A5EA8',
+      labelBg: 'rgba(248,246,241,0.88)',
     };
   }
   const styles = getComputedStyle(document.documentElement);
@@ -56,6 +58,7 @@ export function readGraphThemePalette(): GraphPalette {
     none: isDark ? '#8393AA' : '#6E7A8A',
     tag: isDark ? '#6F98D4' : '#4E6B96',
     board: isDark ? '#A78BFA' : '#7A5EA8',
+    labelBg: isDark ? 'rgba(8,14,23,0.84)' : 'rgba(248,246,241,0.88)',
   };
 }
 
@@ -134,8 +137,6 @@ export function drawKnowledgeGraphCanvas(
   }
   ctx.setLineDash([]);
 
-  ctx.font = `500 ${Math.max(10, Math.round(11 / Math.sqrt(viewport.zoom)))}px sans-serif`;
-  ctx.textAlign = 'center';
   for (const nd of nodes) {
     const r = nodeRadius(nd.degree);
     const isHov = hovered?.id === nd.id;
@@ -148,11 +149,56 @@ export function drawKnowledgeGraphCanvas(
       ctx.strokeStyle = pal.ink1;
       ctx.stroke();
     }
-    if (viewport.zoom >= 0.72 || isHov || nd.degree >= 2) {
-      const txt = nd.label.length > 18 ? `${nd.label.slice(0, 17)}…` : nd.label;
-      ctx.fillStyle = isHov ? pal.ink1 : pal.ink2;
-      ctx.fillText(txt, nd.x, nd.y + r + 13);
+  }
+
+  // Second pass: draw priority-sorted capsule labels with bounding-box collision avoidance
+  const fontSize = Math.max(10, Math.round(11 / Math.sqrt(viewport.zoom)));
+  ctx.font = `500 ${fontSize}px sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const labelOrder = [...nodes].sort((a, b) => {
+    const aHov = hovered?.id === a.id ? 1 : 0;
+    const bHov = hovered?.id === b.id ? 1 : 0;
+    if (aHov !== bHov) return bHov - aHov;
+    return b.degree - a.degree || a.id.localeCompare(b.id);
+  });
+
+  const placed: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+  const collides = (rect: { x1: number; y1: number; x2: number; y2: number }) =>
+    placed.some(
+      (p) => !(rect.x2 + 4 < p.x1 || rect.x1 - 4 > p.x2 || rect.y2 + 3 < p.y1 || rect.y1 - 3 > p.y2),
+    );
+
+  for (const nd of labelOrder) {
+    const isHov = hovered?.id === nd.id;
+    if (!(viewport.zoom >= 0.72 || isHov || nd.degree >= 2)) continue;
+    const r = nodeRadius(nd.degree);
+    const maxLen = nd.kind === 'tag' ? 16 : 14;
+    const txt = nd.label.length > maxLen ? `${nd.label.slice(0, maxLen - 1)}…` : nd.label;
+    const padX = 5 / viewport.zoom;
+    const boxH = (fontSize + 6) / viewport.zoom;
+    const boxW = ctx.measureText(txt).width + padX * 2;
+    const belowY = nd.y + r + boxH * 0.5 + 5 / viewport.zoom;
+    const aboveY = nd.y - r - boxH * 0.5 - 5 / viewport.zoom;
+
+    let chosenY: number | null = null;
+    for (const cy of [belowY, aboveY]) {
+      const rect = { x1: nd.x - boxW / 2, y1: cy - boxH / 2, x2: nd.x + boxW / 2, y2: cy + boxH / 2 };
+      if (isHov || !collides(rect)) {
+        placed.push(rect);
+        chosenY = cy;
+        break;
+      }
     }
+    if (chosenY === null) continue;
+
+    ctx.fillStyle = pal.labelBg;
+    ctx.beginPath();
+    ctx.roundRect(nd.x - boxW / 2, chosenY - boxH / 2, boxW, boxH, 4 / viewport.zoom);
+    ctx.fill();
+    ctx.fillStyle = isHov ? pal.ink1 : pal.ink2;
+    ctx.fillText(txt, nd.x, chosenY + 0.5 / viewport.zoom);
   }
   ctx.restore();
 }

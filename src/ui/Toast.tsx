@@ -75,3 +75,8 @@ export function Toast({
     />
   );
 }
+
+export function dismissAllToasts(): void {
+  lastPassiveId = null;
+  sonnerToast.dismiss();
+}

@@ -162,12 +162,26 @@ async function main() {
     await delay(500);
 
     const graphMetrics = await evaluate(`(() => {
+      const modal = document.querySelector('.kg-modal');
       const canvas = document.querySelector('.kg-canvas');
       const stat = document.querySelector('.kg-stat-pill')?.textContent || '';
       const rect = canvas ? canvas.getBoundingClientRect() : { width: 0, height: 0 };
-      return { width: rect.width, height: rect.height, stat, sw: document.documentElement.scrollWidth };
+      const tags = (modal?.getAttribute('data-tag-labels') || '').split('|').filter(Boolean);
+      const badTags = tags.filter((t) => t === '#,' || t.length <= 2);
+      const activeToasts = document.querySelectorAll('[data-sonner-toast]').length;
+      return { width: rect.width, height: rect.height, stat, tags, badTags, activeToasts, sw: document.documentElement.scrollWidth };
     })()`);
-    record('Knowledge Graph Canvas2D renders non-empty in Dark mode', graphMetrics.width > 200 && graphMetrics.height > 150 && graphMetrics.sw <= 1440, JSON.stringify(graphMetrics));
+    record(
+      'Knowledge Graph Canvas2D renders intact tags (0 char/comma fragments) & 0 obscuring toast',
+      graphMetrics.width > 200 &&
+        graphMetrics.height > 150 &&
+        graphMetrics.tags.includes('#fsrs') &&
+        graphMetrics.tags.includes('#neuro') &&
+        graphMetrics.badTags.length === 0 &&
+        graphMetrics.activeToasts === 0 &&
+        graphMetrics.sw <= 1440,
+      JSON.stringify(graphMetrics),
+    );
 
     await screenshot(path.join(SCREENSHOT_DIR, 'desktop-1440-dark.png'));
     record('Captured desktop-1440-dark.png (2× DPR, Knowledge Graph)', true);
@@ -189,8 +203,34 @@ async function main() {
     await evaluate(`Array.from(document.querySelectorAll('[cmdk-item], .cmdk-item, [role="option"]')).find(el => el.textContent.includes('知识星图'))?.click()`);
     await waitUntil(`Boolean(document.querySelector('.kg-modal canvas.kg-canvas'))`, 'mobile graph modal', 8000);
     await delay(450);
-    const swMobileDark = await evaluate(`document.documentElement.scrollWidth`);
-    record('Mobile 390 Dark Knowledge Graph zero horizontal overflow', swMobileDark <= 390, `sw=${swMobileDark}`);
+    const mobileGraphMetrics = await evaluate(`(() => {
+      const head = document.querySelector('.kg-head');
+      const title = document.querySelector('.kg-title-group h2');
+      const closeBtn = document.querySelector('.kg-close-btn');
+      const legend = document.querySelector('.kg-legend');
+      const zoom = document.querySelector('.kg-zoom-controls');
+      const hRect = head ? head.getBoundingClientRect() : { height: 999 };
+      const tRect = title ? title.getBoundingClientRect() : { top: 0 };
+      const cRect = closeBtn ? closeBtn.getBoundingClientRect() : { top: 999 };
+      const lRect = legend ? legend.getBoundingClientRect() : { top: 0 };
+      const zRect = zoom ? zoom.getBoundingClientRect() : { bottom: 999 };
+      return {
+        sw: document.documentElement.scrollWidth,
+        headHeight: Math.round(hRect.height),
+        sameRow: Math.abs(tRect.top - cRect.top) <= 10,
+        zoomAboveLegend: zRect.bottom <= lRect.top + 1,
+        activeToasts: document.querySelectorAll('[data-sonner-toast]').length,
+      };
+    })()`);
+    record(
+      'Mobile 390 Dark Knowledge Graph single-row header, unobscured legend & 0 overflow',
+      mobileGraphMetrics.sw <= 390 &&
+        mobileGraphMetrics.headHeight <= 56 &&
+        mobileGraphMetrics.sameRow &&
+        mobileGraphMetrics.zoomAboveLegend &&
+        mobileGraphMetrics.activeToasts === 0,
+      JSON.stringify(mobileGraphMetrics),
+    );
     await screenshot(path.join(SCREENSHOT_DIR, 'mobile-390-dark.png'));
     record('Captured mobile-390-dark.png (2× DPR)', true);
 

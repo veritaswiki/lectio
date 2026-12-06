@@ -68,12 +68,61 @@ export interface KnowledgeGraphInput {
 
 const HASH_TAG_RE = /(?:^|[\s(（[【])#([a-zA-Z0-9_\u4e00-\u9fa5/-]{1,40})/g;
 
+const TAG_HAS_ALNUM_RE = /[\p{L}\p{N}]/u;
+
+function cleanSingleTag(raw: string): string | null {
+  const cleaned = raw.trim().replace(/^#+/, '').replace(/^[\s,，;；]+|[\s,，;；]+$/g, '');
+  if (!cleaned || !TAG_HAS_ALNUM_RE.test(cleaned)) return null;
+  if (/^[,，;；.。!！?？:：/\\|()\[\]{}]+$/.test(cleaned)) return null;
+  return cleaned;
+}
+
+/**
+ * Robustly normalizes tag collections stored as string[], JSON array strings,
+ * or comma/whitespace-delimited strings without ever iterating string characters.
+ */
+export function parseTagList(raw: unknown): string[] {
+  const seen = new Map<string, string>();
+  const add = (candidate: string) => {
+    const clean = cleanSingleTag(candidate);
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) seen.set(key, clean);
+  };
+  const visit = (val: unknown) => {
+    if (val === null || val === undefined) return;
+    if (Array.isArray(val)) {
+      for (const item of val) visit(item);
+      return;
+    }
+    if (typeof val !== 'string') return;
+    const trimmed = val.trim();
+    if (!trimmed) return;
+    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          visit(parsed);
+          return;
+        }
+      } catch {
+        // Fall through to delimiter splitting.
+      }
+    }
+    for (const part of trimmed.split(/[,，;；\s]+/)) {
+      add(part);
+    }
+  };
+  visit(raw);
+  return Array.from(seen.values());
+}
+
 export function extractHashTagsFromText(text: string): string[] {
   const out = new Set<string>();
   HASH_TAG_RE.lastIndex = 0;
   let m: RegExpExecArray | null = HASH_TAG_RE.exec(text);
   while (m !== null) {
-    const tag = m[1]?.trim();
+    const tag = m[1] ? cleanSingleTag(m[1]) : null;
     if (tag) out.add(tag);
     m = HASH_TAG_RE.exec(text);
   }
@@ -122,7 +171,7 @@ export function computeGraphLayout(
   const n = nodes.length;
   if (n === 0) return;
   const sorted = [...nodes].sort((a, b) => b.degree - a.degree || a.id.localeCompare(b.id));
-  const ringStep = 135;
+  const ringStep = 165;
   sorted.forEach((node, idx) => {
     if (idx === 0 && n > 1) {
       node.x = 0;
@@ -131,25 +180,32 @@ export function computeGraphLayout(
     }
     const ring = Math.floor(Math.sqrt(idx)) + 1;
     const angle = idx * 2.399963229728653; // Golden angle spiral
-    const radius = ring * ringStep * 0.68;
+    const radius = (ring + 0.3) * ringStep * 0.72;
     node.x = Math.round(Math.cos(angle) * radius * 10) / 10;
     node.y = Math.round(Math.sin(angle) * radius * 10) / 10;
   });
 
   if (n > 160) return;
   const byId = new Map(nodes.map((nd) => [nd.id, nd]));
-  const iterations = Math.min(28, Math.max(8, Math.floor(600 / Math.max(1, n))));
+  const iterations = Math.min(44, Math.max(16, Math.floor(900 / Math.max(1, n))));
   for (let iter = 0; iter < iterations; iter++) {
     for (let i = 0; i < n; i++) {
       const a = nodes[i]!;
+      const aHub = a.degree >= 2 || a.kind === 'topic' || a.kind === 'note';
       for (let j = i + 1; j < n; j++) {
         const b = nodes[j]!;
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const distSq = dx * dx + dy * dy + 16;
-        const dist = Math.sqrt(distSq);
-        if (dist < 160) {
-          const push = ((160 - dist) / dist) * 0.14;
+        const bHub = b.degree >= 2 || b.kind === 'topic' || b.kind === 'note';
+        const minDist = aHub && bHub ? 175 : aHub || bHub ? 145 : 115;
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        const dist = Math.sqrt(dx * dx + dy * dy + 4);
+        if (dist < minDist) {
+          if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) {
+            const seedAngle = ((i * 31 + j * 17) % 360) * (Math.PI / 180);
+            dx = Math.cos(seedAngle);
+            dy = Math.sin(seedAngle);
+          }
+          const push = ((minDist - dist) / dist) * 0.24;
           a.x -= dx * push;
           a.y -= dy * push;
           b.x += dx * push;
@@ -164,11 +220,41 @@ export function computeGraphLayout(
       const dx = t.x - s.x;
       const dy = t.y - s.y;
       const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-      const pull = ((dist - 125) / dist) * 0.04;
+      const targetLen = s.degree >= 2 && t.degree >= 2 ? 185 : 145;
+      const pull = ((dist - targetLen) / dist) * 0.03;
       s.x += dx * pull;
       s.y += dy * pull;
       t.x -= dx * pull;
       t.y -= dy * pull;
+    }
+  }
+
+  // Final deterministic hard separation pass so center hubs never overlap each other
+  for (let pass = 0; pass < 8; pass++) {
+    for (let i = 0; i < n; i++) {
+      const a = nodes[i]!;
+      const aHub = a.degree >= 2 || a.kind === 'topic' || a.kind === 'note';
+      for (let j = i + 1; j < n; j++) {
+        const b = nodes[j]!;
+        const bHub = b.degree >= 2 || b.kind === 'topic' || b.kind === 'note';
+        const hardMin = aHub && bHub ? 112 : 68;
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist < hardMin) {
+          if (dist < 0.01) {
+            const ang = ((i + 1) * 1.618 + j) % (Math.PI * 2);
+            dx = Math.cos(ang);
+            dy = Math.sin(ang);
+          }
+          const norm = Math.sqrt(dx * dx + dy * dy) || 1;
+          const shift = (hardMin - dist) * 0.52;
+          a.x -= (dx / norm) * shift;
+          a.y -= (dy / norm) * shift;
+          b.x += (dx / norm) * shift;
+          b.y += (dy / norm) * shift;
+        }
+      }
     }
   }
 }
@@ -261,9 +347,7 @@ export function buildKnowledgeGraph(input: KnowledgeGraphInput): KnowledgeGraphD
 
   for (const n of input.notes) {
     const nid = `note:${n.id}`;
-    for (const tag of n.tags) {
-      const clean = tag.trim().replace(/^#/, '');
-      if (!clean) continue;
+    for (const clean of parseTagList(n.tags)) {
       const tagNodeId = `tag:${clean.toLowerCase()}`;
       ensureNode(tagNodeId, clean, 'tag', `#${clean}`);
       addEdge(nid, tagNodeId, 'tag');

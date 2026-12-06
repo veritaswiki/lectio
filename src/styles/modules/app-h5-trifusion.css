@@ -60,20 +60,30 @@
   overflow: hidden;
 }
 
-.kg-head,
+.kg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: nowrap;
+}
+
 .kg-toolbar,
 .kg-legend {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   padding: 10px 14px;
   border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
 }
 
-.kg-title-group { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.kg-title-group h2 { margin: 0; font-size: var(--text-body); font-weight: 650; overflow-wrap: anywhere; }
+.kg-title-group { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; overflow: hidden; }
+.kg-title-group svg { flex-shrink: 0; }
+.kg-title-group h2 { margin: 0; font-size: var(--text-body); font-weight: 650; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .kg-stat-pill,
 .kg-pill,
@@ -156,5 +166,6 @@
 @media (max-width: 639px) {
   .kg-backdrop { padding: 8px; }
   .kg-modal { height: 92dvh; border-radius: var(--r-lg); }
+  .kg-head, .kg-toolbar, .kg-legend { padding: 8px 10px; gap: 6px; }
   .kg-leg-hint { margin-left: 0; }
 }

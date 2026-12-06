@@ -1,3 +1,4 @@
+import { dismissAllToasts } from '../../ui/Toast.tsx';
 import { Minus, Plus, RotateCcw, Search, Sparkles, X } from 'lucide-react';
 import {
   type PointerEvent,
@@ -189,11 +190,19 @@ export function KnowledgeGraphModal({
     setViewport((vp) => ({ ...vp, zoom: Math.max(0.35, Math.min(2.6, vp.zoom * factor)) }));
   };
 
+  useEffect(() => {
+    if (open) dismissAllToasts();
+  }, [open]);
+
   if (!open) return null;
 
   return (
     <div className="kg-backdrop" role="dialog" aria-modal="true" aria-label="知识星图总览" onClick={onClose}>
-      <div className="kg-modal" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="kg-modal"
+        data-tag-labels={graph.nodes.filter((nd) => nd.kind === 'tag').map((nd) => nd.label).join('|')}
+        onClick={(e) => e.stopPropagation()}
+      >
         <header className="kg-head">
           <div className="kg-title-group">
             <Sparkles size={15} strokeWidth={1.8} />
