@@ -309,7 +309,12 @@ export function parseExternalVaultMarkdown(
     for (const line of fm[1]!.split('\n')) {
       if (/^[ \t]/.test(line)) continue;
       const idx = line.indexOf(':');
-      if (idx > 0) meta[line.slice(0, idx).trim()] = unquoteYaml(line.slice(idx + 1));
+      if (idx > 0) {
+        const key = line.slice(0, idx).trim();
+        if (key && key !== '__proto__' && key !== 'constructor' && key !== 'prototype') {
+          meta[key] = unquoteYaml(line.slice(idx + 1));
+        }
+      }
     }
     body = body.slice(fm[0].length);
   }
