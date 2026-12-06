@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, Pin } from 'lucide-react';
-import { useEffect, useRef, type KeyboardEvent, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent } from 'react';
 import type { OutlinerTreeItem } from '../../../shared/outliner.ts';
 import { parseRoamAttributeLine } from '../../../shared/parser.ts';
 
@@ -11,7 +11,7 @@ export interface OutlinerRowProps {
   onFocus: (nodeId: string) => void;
   onChangeText: (nodeId: string, text: string, caretOffset?: number) => void;
   onKeyCommand: (
-    e: KeyboardEvent<HTMLInputElement>,
+    e: KeyboardEvent<HTMLTextAreaElement>,
     nodeId: string,
     text: string,
   ) => void;
@@ -32,7 +32,7 @@ export function OutlinerRow({
   onZoom,
   onShiftPin,
 }: OutlinerRowProps) {
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const { node, depth, hasChildren, childrenCount } = item;
 
   useEffect(() => {
@@ -40,6 +40,19 @@ export function OutlinerRow({
       inputRef.current.focus();
     }
   }, [focused]);
+
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    const fit = () => {
+      el.style.height = '0px';
+      el.style.height = `${Math.max(26, el.scrollHeight)}px`;
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [node.text]);
 
   const attr = parseRoamAttributeLine(node.text);
   const handleBulletClick = (e: MouseEvent<HTMLButtonElement>) => {
@@ -120,9 +133,9 @@ export function OutlinerRow({
       </div>
 
       <div className="ol-content">
-        <input
+        <textarea
           ref={inputRef}
-          type="text"
+          rows={1}
           className="ol-input"
           value={node.text}
           placeholder="输入想法、Key:: Val 属性，或键入 ;; 插入模板…"

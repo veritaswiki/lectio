@@ -345,9 +345,63 @@
 @media (max-width: 768px) {
   .tagdb-shell {
     grid-template-columns: 1fr;
+    grid-auto-rows: max-content;
+    min-height: 0;
+    height: auto;
   }
   .tagdb-rail {
+    height: auto;
+    min-height: 0;
     border-right: 0;
     border-bottom: 1px solid var(--border);
   }
+  .tagdb-main {
+    padding: 12px 12px 76px;
+    overflow-x: visible;
+  }
+  .tagdb-head-left {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+    gap: 8px;
+  }
+  .tagdb-search { width: 100%; }
+  .tagdb-table-wrap { border: 0; overflow: visible; }
+  .tagdb-table, .tagdb-table tbody, .tagdb-table tr { display: block; width: 100%; }
+  .tagdb-table thead { display: none; }
+  .tagdb-table tbody { display: flex; flex-direction: column; gap: 10px; }
+  .tagdb-table tr {
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--bg-surface);
+  }
+  .tagdb-table td {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .tagdb-table td:last-child { border-bottom: 0; padding-bottom: 0; }
+  .tagdb-table td::before {
+    content: attr(data-label);
+    flex: 0 0 auto;
+    font-size: 11px;
+    color: var(--ink-3);
+    padding-top: 3px;
+  }
+  .tagdb-table td.tagdb-cell-title { flex-direction: column; gap: 2px; }
+  .tagdb-cell-btn {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    text-align: right;
+  }
+  .tagdb-cell-btn.is-title { text-align: left; font-weight: 600; }
+  .tagdb-col-actions, .tagdb-cell-actions { width: 100%; justify-content: flex-end; align-items: center; }
+  .tagdb-cell-input { font-size: 16px; min-width: 0; }
 }

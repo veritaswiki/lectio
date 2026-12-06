@@ -112,7 +112,7 @@ export function TagTableView({
                   }
                 }}
               >
-                <td className="tagdb-cell-title">
+                <td className="tagdb-cell-title" data-label="条目">
                   {titleEditing ? (
                     <input
                       type="text"
@@ -150,7 +150,7 @@ export function TagTableView({
                     editingCell?.rowId === row.id && editingCell.field === col.key;
                   const val = row.values[col.key] ?? '';
                   return (
-                    <td key={col.key}>
+                    <td key={col.key} data-label={col.label}>
                       {isEditing ? (
                         <input
                           type={col.type === 'number' ? 'number' : col.type === 'date' ? 'date' : 'text'}
@@ -181,7 +181,7 @@ export function TagTableView({
                   );
                 })}
 
-                <td className="tagdb-cell-actions">
+                <td className="tagdb-cell-actions" data-label="操作">
                   {row.entity_id && onShiftPinRow && (
                     <button
                       type="button"
@@ -209,7 +209,7 @@ export function TagTableView({
           })}
 
           <tr className="tagdb-new-row">
-            <td>
+            <td className="tagdb-cell-title" data-label="新增条目">
               <input
                 type="text"
                 className="tagdb-cell-input"
@@ -226,7 +226,7 @@ export function TagTableView({
               />
             </td>
             {schema.columns.map((col) => (
-              <td key={col.key}>
+              <td key={col.key} data-label={col.label}>
                 <input
                   type={col.type === 'number' ? 'number' : col.type === 'date' ? 'date' : 'text'}
                   className="tagdb-cell-input"
@@ -245,7 +245,7 @@ export function TagTableView({
                 />
               </td>
             ))}
-            <td className="tagdb-cell-actions">
+            <td className="tagdb-cell-actions" data-label="操作">
               <button
                 type="button"
                 className="btn btn-sm btn-accent-solid"

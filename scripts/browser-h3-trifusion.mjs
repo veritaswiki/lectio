@@ -144,11 +144,15 @@ async function main() {
     await evaluate(`Array.from(document.querySelectorAll('.topbar-nav-item')).find(el => el.textContent.includes('日记'))?.click()`);
     await waitUntil(`Boolean(document.querySelector('.daily-shell'))`, "wait", 8000);
     await delay(500);
-    const dailyMetrics = await evaluate(`({
-      visible: Boolean(document.querySelector('.daily-shell')),
-      sw: document.documentElement.scrollWidth
-    })`);
-    record('Daily Outliner view opens with zero horizontal overflow', dailyMetrics.visible && dailyMetrics.sw <= 1440, JSON.stringify(dailyMetrics));
+    const dailyMetrics = await evaluate(`(() => {
+      const ws = document.querySelector('.ol-workspace');
+      return {
+        visible: Boolean(document.querySelector('.daily-shell')),
+        wsWidth: ws ? Math.round(ws.getBoundingClientRect().width) : 0,
+        sw: document.documentElement.scrollWidth,
+      };
+    })()`);
+    record('Daily Outliner desktop width >= 720px & zero overflow', dailyMetrics.visible && dailyMetrics.wsWidth >= 720 && dailyMetrics.sw <= 1440, JSON.stringify(dailyMetrics));
 
     // Desktop Dark Outliner screenshot
     await evaluate(`if (document.documentElement.dataset.theme !== 'dark') document.querySelector('button[aria-label="切换主题"]')?.click()`);
@@ -182,8 +186,20 @@ async function main() {
     await evaluate(`Array.from(document.querySelectorAll('.topbar-nav-item')).find(el => el.textContent.includes('日记'))?.click()`);
     await waitUntil(`Boolean(document.querySelector('.daily-shell'))`, "wait", 8000);
     await delay(450);
-    const swMobileWhite = await evaluate(`document.documentElement.scrollWidth`);
-    record('Mobile 390 White Outliner zero overflow', swMobileWhite <= 390, `sw=${swMobileWhite}`);
+    const mobileOutlinerCheck = await evaluate(`(() => {
+      const sw = document.documentElement.scrollWidth;
+      const dockItems = Array.from(document.querySelectorAll('.floating-dock-item'));
+      const dockBoundsOk = dockItems.length === 5 && dockItems.every((el) => {
+        const r = el.getBoundingClientRect();
+        return r.left >= 0 && r.right <= 390.5 && r.height >= 43.5;
+      });
+      const inputs = Array.from(document.querySelectorAll('.ol-input'));
+      const noHorizontalClip = inputs.length > 0 && inputs.every((el) => el.scrollWidth <= el.clientWidth + 1);
+      const cntEl = document.querySelector('.ol-footer-count');
+      const footerSingleLine = Boolean(cntEl && cntEl.getBoundingClientRect().height <= 24);
+      return { sw, dockCount: dockItems.length, dockBoundsOk, noHorizontalClip, footerSingleLine };
+    })()`);
+    record('Mobile 390 White Outliner (0 overflow + 5 dock in 0..390 + unclipped wrap + single-line count)', mobileOutlinerCheck.sw <= 390 && mobileOutlinerCheck.dockBoundsOk && mobileOutlinerCheck.noHorizontalClip && mobileOutlinerCheck.footerSingleLine, JSON.stringify(mobileOutlinerCheck));
     await screenshot(path.join(SCREENSHOT_DIR, 'mobile-390-white-outliner.png'));
     record('Captured mobile-390-white-outliner.png (2× DPR)', true);
 
@@ -193,8 +209,19 @@ async function main() {
     await waitUntil(`Array.from(document.querySelectorAll('button')).some(b => b.textContent.includes('标签属性库'))`, "wait", 8000);
     await evaluate(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('标签属性库'))?.click()`);
     await delay(500);
-    const swMobileDark = await evaluate(`document.documentElement.scrollWidth`);
-    record('Mobile 390 Dark Break-UI zero overflow', swMobileDark <= 390, `sw=${swMobileDark}`);
+    const mobileDarkCheck = await evaluate(`(() => {
+      const sw = document.documentElement.scrollWidth;
+      const rail = document.querySelector('.tagdb-rail');
+      const railH = rail ? Math.round(rail.getBoundingClientRect().height) : 999;
+      const dockItems = Array.from(document.querySelectorAll('.floating-dock-item'));
+      const dockBoundsOk = dockItems.length === 5 && dockItems.every((el) => {
+        const r = el.getBoundingClientRect();
+        return r.left >= 0 && r.right <= 390.5;
+      });
+      const stackedCells = document.querySelectorAll('.tagdb-table td[data-label]').length;
+      return { sw, railH, dockBoundsOk, stackedCells };
+    })()`);
+    record('Mobile 390 Dark Break-UI TagDB (0 overflow + compact rail + stacked cards + 5 dock in 0..390)', mobileDarkCheck.sw <= 390 && mobileDarkCheck.railH <= 165 && mobileDarkCheck.dockBoundsOk && mobileDarkCheck.stackedCells > 0, JSON.stringify(mobileDarkCheck));
     await screenshot(path.join(SCREENSHOT_DIR, 'mobile-390-dark-breakui.png'));
     record('Captured mobile-390-dark-breakui.png (2× DPR)', true);
 

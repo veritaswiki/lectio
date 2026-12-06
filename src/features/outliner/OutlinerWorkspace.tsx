@@ -216,7 +216,7 @@ export function OutlinerWorkspace({
   }, [cards, docId, docKind, docTitle, onStartScopedReview, state.nodes, state.zoomRootId]);
 
   const handleRowKeyCommand = useCallback(
-    (e: KeyboardEvent<HTMLInputElement>, nodeId: string, text: string) => {
+    (e: KeyboardEvent<HTMLTextAreaElement>, nodeId: string, text: string) => {
       if (state.templatePicker && state.templatePicker.nodeId === nodeId) {
         if (e.key === 'Escape') {
           e.preventDefault();
@@ -342,7 +342,7 @@ export function OutlinerWorkspace({
 
       <footer className="ol-footer mono">
         <span>Tab / ⇧Tab 缩进 · Enter 新建 · ⌘. 折叠 · ⇧Click 置顶到 Pinboard · ;; 模板</span>
-        <span className="tabular-nums">{state.nodes.length} 块</span>
+        <span className="ol-footer-count tabular-nums">{state.nodes.length} 块</span>
       </footer>
     </section>
   );
