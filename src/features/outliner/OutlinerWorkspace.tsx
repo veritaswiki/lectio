@@ -1,10 +1,11 @@
-import { Sparkles } from 'lucide-react';
+import { Link2, Sparkles } from 'lucide-react';
 import {
   useCallback,
   useEffect,
   useMemo,
   useReducer,
   useRef,
+  useState,
   type KeyboardEvent,
 } from 'react';
 import {
@@ -28,7 +29,7 @@ import {
 } from './outlinerMachine.ts';
 import { OutlinerRow } from './OutlinerRow.tsx';
 import { OutlinerToolbar } from './OutlinerToolbar.tsx';
-import { filterOutlinerTemplates } from './outlinerTypes.ts';
+import { extractRoamTemplatesFromNotes, filterOutlinerTemplates } from './outlinerTypes.ts';
 
 export interface OutlinerWorkspaceProps {
   docId: string;
@@ -61,8 +62,20 @@ export function OutlinerWorkspace({
   const [state, dispatch] = useReducer(outlinerReducer, undefined, () =>
     createInitialOutlinerState(docId, parseMarkdownToOutliner(docId, initialMarkdown)),
   );
+  const [refCounts, setRefCounts] = useState<Record<string, number>>({});
+  const [blockRefHits, setBlockRefHits] = useState<OutlinerNode[]>([]);
   const saveTimerRef = useRef<number | null>(null);
   const hydratingRef = useRef(true);
+  const ctrlCChordAtRef = useRef<number>(0);
+
+  const refreshRefCounts = useCallback(async (targetDocId: string) => {
+    try {
+      const counts = await api.getBlockRefCounts(targetDocId);
+      setRefCounts(counts);
+    } catch {
+      setRefCounts({});
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -75,6 +88,7 @@ export function OutlinerWorkspace({
           loaded.length > 0 ? loaded : parseMarkdownToOutliner(docId, initialMarkdown);
         dispatch({ type: 'LOAD_NODES', docId, nodes });
         hydratingRef.current = false;
+        void refreshRefCounts(docId);
       })
       .catch(() => {
         if (!active) return;
@@ -88,7 +102,7 @@ export function OutlinerWorkspace({
     return () => {
       active = false;
     };
-  }, [docId, initialMarkdown]);
+  }, [docId, initialMarkdown, refreshRefCounts]);
 
   const persistNodes = useCallback(
     async (nodesToSave: OutlinerNode[]) => {
@@ -97,13 +111,14 @@ export function OutlinerWorkspace({
         const res = await api.saveOutlinerDoc(docId, nodesToSave);
         onMarkdownSaved?.(serializeOutlinerToMarkdown(res.nodes));
         dispatch({ type: 'SET_SAVE_STATE', saveState: 'saved' });
+        void refreshRefCounts(docId);
         if (res.synced_cards_count > 0) void onRefreshSnapshot();
       } catch (err: unknown) {
         dispatch({ type: 'SET_SAVE_STATE', saveState: 'error' });
         toast(errorMessage(err, '保存大纲失败'), true);
       }
     },
-    [docId, onMarkdownSaved, onRefreshSnapshot, toast],
+    [docId, onMarkdownSaved, onRefreshSnapshot, refreshRefCounts, toast],
   );
 
   useEffect(() => {
@@ -121,6 +136,43 @@ export function OutlinerWorkspace({
     };
   }, [persistNodes, state.docId, state.nodes, state.proseDraft, state.saveState, state.viewMode]);
 
+  // Live block search for `((` autocomplete popover
+  useEffect(() => {
+    if (!state.blockRefPicker) {
+      setBlockRefHits([]);
+      return;
+    }
+    const q = state.blockRefPicker.query.trim();
+    const excludeId = state.blockRefPicker.nodeId;
+    const localMatches = state.nodes
+      .filter((n) => n.id !== excludeId && n.text.trim().length > 0 && (!q || n.text.toLowerCase().includes(q.toLowerCase())))
+      .slice(0, 6);
+    setBlockRefHits(localMatches);
+
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void api
+        .searchOutlinerBlocks(q)
+        .then((remote) => {
+          if (!active) return;
+          const seen = new Set(localMatches.map((m) => m.id));
+          const merged = [...localMatches];
+          for (const item of remote) {
+            if (item.id === excludeId || seen.has(item.id) || !item.text.trim()) continue;
+            seen.add(item.id);
+            merged.push(item);
+            if (merged.length >= 10) break;
+          }
+          setBlockRefHits(merged);
+        })
+        .catch(() => {});
+    }, 120);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [state.blockRefPicker, state.nodes]);
+
   const visibleItems = useMemo(
     () => flattenVisibleOutliner(state.nodes, state.zoomRootId),
     [state.nodes, state.zoomRootId],
@@ -128,6 +180,10 @@ export function OutlinerWorkspace({
   const breadcrumb = useMemo(
     () => getZoomBreadcrumb(state.nodes, state.zoomRootId),
     [state.nodes, state.zoomRootId],
+  );
+  const localBlocksById = useMemo(
+    () => new Map(state.nodes.map((n) => [n.id, n])),
+    [state.nodes],
   );
   const parentById = useMemo(
     () => new Map(state.nodes.map((n) => [n.id, n.parent_id])),
@@ -147,9 +203,13 @@ export function OutlinerWorkspace({
   );
 
   const detectedAttrs = useMemo(() => extractOutlinerAttributes(state.nodes), [state.nodes]);
+  const roamNoteTemplates = useMemo(() => extractRoamTemplatesFromNotes(notes), [notes]);
   const templateMatches = useMemo(
-    () => (state.templatePicker ? filterOutlinerTemplates(state.templatePicker.query) : []),
-    [state.templatePicker],
+    () =>
+      state.templatePicker
+        ? filterOutlinerTemplates(state.templatePicker.query, roamNoteTemplates)
+        : [],
+    [roamNoteTemplates, state.templatePicker],
   );
 
   const handleShiftPin = useCallback(
@@ -172,6 +232,31 @@ export function OutlinerWorkspace({
       pinboard.pinItem({ kind: docKind, id: docId }, docTitle);
     },
     [docId, docKind, docTitle, notes, pinboard, topics],
+  );
+
+  const handleOpenBlockRefs = useCallback(
+    async (blockId: string) => {
+      try {
+        const summary = await api.getBlockRefs(blockId);
+        if (summary.incoming.length === 0) {
+          toast('当前块暂无其他引用处');
+          return;
+        }
+        if (pinboard?.enabled) {
+          const targets = summary.incoming.map((entry) => ({
+            kind: entry.source_doc_kind,
+            id: entry.source_doc_id,
+          }));
+          pinboard.pinBatch(targets);
+          toast(`已在 Pinboard 打开 ${summary.incoming.length} 处块引用来源`);
+        } else {
+          toast(`此块被引用 ${summary.total_count} 次`);
+        }
+      } catch (err: unknown) {
+        toast(errorMessage(err, '读取块引用列表失败'), true);
+      }
+    },
+    [pinboard, toast],
   );
 
   const handleSyncAttrsToTagDb = useCallback(async () => {
@@ -217,6 +302,43 @@ export function OutlinerWorkspace({
 
   const handleRowKeyCommand = useCallback(
     (e: KeyboardEvent<HTMLTextAreaElement>, nodeId: string, text: string) => {
+      // Roam chord: Ctrl+C followed by Ctrl+L cycles namespace display (a/b/c -> c -> a/…/c)
+      if (e.ctrlKey && !e.metaKey && !e.altKey) {
+        const keyLower = e.key.toLowerCase();
+        if (keyLower === 'c' && e.currentTarget.selectionStart === e.currentTarget.selectionEnd) {
+          ctrlCChordAtRef.current = Date.now();
+        } else if (keyLower === 'l' && Date.now() - ctrlCChordAtRef.current <= 1200) {
+          e.preventDefault();
+          ctrlCChordAtRef.current = 0;
+          dispatch({ type: 'CYCLE_NAMESPACE_MODE' });
+          toast('已切换命名空间路径显示模式 (Ctrl+C Ctrl+L)');
+          return;
+        } else if (e.key === ',') {
+          e.preventDefault();
+          dispatch({ type: 'CYCLE_BLOCK_VERSION', nodeId });
+          toast('已切换块级多版本 (Ctrl+,)');
+          return;
+        }
+      }
+
+      if (state.blockRefPicker && state.blockRefPicker.nodeId === nodeId) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          dispatch({ type: 'CLOSE_BLOCK_REF_PICKER' });
+          return;
+        }
+        if (e.key === 'Enter' && blockRefHits.length > 0) {
+          e.preventDefault();
+          dispatch({
+            type: 'INSERT_BLOCK_REF',
+            nodeId,
+            targetBlockId: blockRefHits[0]!.id,
+            asEmbed: e.shiftKey,
+          });
+          return;
+        }
+      }
+
       if (state.templatePicker && state.templatePicker.nodeId === nodeId) {
         if (e.key === 'Escape') {
           e.preventDefault();
@@ -229,6 +351,7 @@ export function OutlinerWorkspace({
           return;
         }
       }
+
       if (e.key === 'Tab') {
         e.preventDefault();
         dispatch({ type: e.shiftKey ? 'OUTDENT_NODE' : 'INDENT_NODE', nodeId });
@@ -255,7 +378,7 @@ export function OutlinerWorkspace({
         dispatch({ type: 'ZOOM_TO', nodeId: zoomNode?.parent_id ?? null });
       }
     },
-    [state.nodes, state.templatePicker, state.zoomRootId, templateMatches],
+    [blockRefHits, state.blockRefPicker, state.nodes, state.templatePicker, state.zoomRootId, templateMatches, toast],
   );
 
   return (
@@ -293,23 +416,83 @@ export function OutlinerWorkspace({
         </div>
       ) : (
         <div className="ol-tree" role="tree" aria-label="嵌套大纲节点列表">
-          {visibleItems.map((item) => (
-            <OutlinerRow
-              key={item.node.id}
-              item={item}
-              ancestorIds={ancestorsOf(item.node.id, item.depth)}
-              focused={state.focusedNodeId === item.node.id}
-              focusMode={state.focusMode}
-              onFocus={(id) => dispatch({ type: 'FOCUS_NODE', nodeId: id })}
-              onChangeText={(nodeId, text, caretOffset) =>
-                dispatch({ type: 'UPDATE_TEXT', nodeId, text, caretOffset })
-              }
-              onKeyCommand={handleRowKeyCommand}
-              onToggleCollapse={(nodeId) => dispatch({ type: 'TOGGLE_COLLAPSE', nodeId })}
-              onZoom={(nodeId) => dispatch({ type: 'ZOOM_TO', nodeId })}
-              onShiftPin={handleShiftPin}
-            />
-          ))}
+          {visibleItems.map((item) => {
+            const vTrack = state.blockVersions[item.node.id];
+            const versionLabel = vTrack ? `v${vTrack.index + 1}/${vTrack.versions.length}` : null;
+            return (
+              <OutlinerRow
+                key={item.node.id}
+                item={item}
+                ancestorIds={ancestorsOf(item.node.id, item.depth)}
+                focused={state.focusedNodeId === item.node.id}
+                focusMode={state.focusMode}
+                namespaceMode={state.namespaceMode}
+                refCount={refCounts[item.node.id] ?? 0}
+                versionLabel={versionLabel}
+                localBlocksById={localBlocksById}
+                onFocus={(id) => dispatch({ type: 'FOCUS_NODE', nodeId: id })}
+                onChangeText={(nodeId, text, caretOffset) =>
+                  dispatch({ type: 'UPDATE_TEXT', nodeId, text, caretOffset })
+                }
+                onKeyCommand={handleRowKeyCommand}
+                onToggleCollapse={(nodeId) => dispatch({ type: 'TOGGLE_COLLAPSE', nodeId })}
+                onZoom={(nodeId) => dispatch({ type: 'ZOOM_TO', nodeId })}
+                onShiftPin={handleShiftPin}
+                onOpenBlockRefs={(blockId) => void handleOpenBlockRefs(blockId)}
+                onLocalBlockUpdated={(blockId, nextText) =>
+                  dispatch({ type: 'UPDATE_TEXT', nodeId: blockId, text: nextText })
+                }
+                toast={toast}
+              />
+            );
+          })}
+        </div>
+      )}
+
+      {state.blockRefPicker !== null && (
+        <div className="ol-template-pop" role="listbox" aria-label="块引用实时补全">
+          <div className="ol-template-head">
+            <Link2 size={12} strokeWidth={1.75} />
+            <span>键入 (( 检索块引用（Enter 插入引用 · ⇧Enter 插入活嵌入 · Esc 关闭）</span>
+          </div>
+          {blockRefHits.length === 0 ? (
+            <div className="ol-refs-empty">未找到匹配块，继续输入关键词…</div>
+          ) : (
+            blockRefHits.map((blk) => (
+              <div key={blk.id} className="ol-blockref-opt-row">
+                <button
+                  type="button"
+                  role="option"
+                  className="ol-template-opt"
+                  onClick={() =>
+                    dispatch({
+                      type: 'INSERT_BLOCK_REF',
+                      nodeId: state.blockRefPicker!.nodeId,
+                      targetBlockId: blk.id,
+                    })
+                  }
+                >
+                  <span>{truncate(blk.text, 56)}</span>
+                  <span className="mono ol-template-meta">{blk.id.slice(-8)}</span>
+                </button>
+                <button
+                  type="button"
+                  className="ol-embed-insert-btn mono"
+                  title="以 {{[[embed]]: ((uid))}} 活嵌入插入"
+                  onClick={() =>
+                    dispatch({
+                      type: 'INSERT_BLOCK_REF',
+                      nodeId: state.blockRefPicker!.nodeId,
+                      targetBlockId: blk.id,
+                      asEmbed: true,
+                    })
+                  }
+                >
+                  嵌入
+                </button>
+              </div>
+            ))
+          )}
         </div>
       )}
 
@@ -317,7 +500,7 @@ export function OutlinerWorkspace({
         <div className="ol-template-pop" role="listbox" aria-label="模板选择">
           <div className="ol-template-head">
             <Sparkles size={12} strokeWidth={1.75} />
-            <span>键入 ;; 触发模板（Enter 插入 · Esc 关闭）</span>
+            <span>键入 ;; 触发 roam/templates 模板插槽（Enter 插入 · Esc 关闭）</span>
           </div>
           {templateMatches.map((tpl) => (
             <button
@@ -341,7 +524,9 @@ export function OutlinerWorkspace({
       )}
 
       <footer className="ol-footer mono">
-        <span>Tab / ⇧Tab 缩进 · Enter 新建 · ⌘. 折叠 · ⇧Click 置顶到 Pinboard · ;; 模板</span>
+        <span>
+          Tab 缩进 · (( 块引 · ;; 模板 · Ctrl+, 多版本 · Ctrl+C Ctrl+L 命名空间({state.namespaceMode})
+        </span>
         <span className="ol-footer-count tabular-nums">{state.nodes.length} 块</span>
       </footer>
     </section>

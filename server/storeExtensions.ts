@@ -25,12 +25,18 @@ import {
   deleteTagRow,
   deleteTagSchema,
   generateCardsFromTagSchema,
+  checkBlockEmbedCycle,
+  getBlockRefCountsForDoc,
+  getBlockRefs,
+  getDocReferences,
   getOutlinerBlock,
   getOutlinerDoc,
+  linkUnlinkedMention,
   listTagRows,
   listTagSchemas,
   saveOutlinerDoc,
   searchOutlinerBlocks,
+  updateOutlinerBlockText,
   upsertTagRow,
 } from './domains/outlinerAndTagTablesService.ts';
 import {
@@ -121,6 +127,24 @@ export class SymbioteStoreExtensions {
   }
   searchOutlinerBlocks(query?: string) {
     return searchOutlinerBlocks(this.ctx, query);
+  }
+  getBlockRefs(blockId: string) {
+    return getBlockRefs(this.ctx, blockId);
+  }
+  getBlockRefCountsForDoc(docId: string) {
+    return getBlockRefCountsForDoc(this.ctx, docId);
+  }
+  checkBlockEmbedCycle(sourceBlockId: string, targetBlockId: string) {
+    return checkBlockEmbedCycle(this.ctx, sourceBlockId, targetBlockId);
+  }
+  getDocReferences(docId: string) {
+    return getDocReferences(this.ctx, docId);
+  }
+  async updateOutlinerBlockText(blockId: string, text: string) {
+    return updateOutlinerBlockText(this.ctx, blockId, text);
+  }
+  async linkUnlinkedMention(input: Parameters<typeof linkUnlinkedMention>[1]) {
+    return linkUnlinkedMention(this.ctx, input);
   }
   listTagSchemas() {
     return listTagSchemas(this.ctx);

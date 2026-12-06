@@ -10,6 +10,8 @@ import type {
   MediaItem,
   MediaKind,
   NoteRevision,
+  BlockRefsSummary,
+  DocReferencesResult,
   OutlinerNode,
   PdfAnnotation,
   ReadingActivityPayload,
@@ -264,6 +266,21 @@ export const contentApi = {
 
   searchOutlinerBlocks: (query = '') =>
     request<OutlinerNode[]>(`/api/outliner/search?q=${encodeURIComponent(query)}`),
+
+  getBlockRefs: (blockId: string) =>
+    request<BlockRefsSummary>(`/api/outliner/block/${encodeURIComponent(blockId)}/refs`),
+
+  getBlockRefCounts: (docId: string) =>
+    request<Record<string, number>>(`/api/outliner/${encodeURIComponent(docId)}/ref-counts`),
+
+  getDocReferences: (docId: string) =>
+    request<DocReferencesResult>(`/api/outliner/${encodeURIComponent(docId)}/references`),
+
+  updateOutlinerBlockText: (blockId: string, text: string) =>
+    patchJson<OutlinerNode>(`/api/outliner/block/${encodeURIComponent(blockId)}`, { text }),
+
+  linkUnlinkedMention: (input: { targetTitle: string; docId: string; blockId?: string | null }) =>
+    postJson<{ updated: boolean; text: string }>('/api/outliner/references/link', input),
 
   // ── RemNote Tag Property Tables ─────────────────────────────────
   listTagSchemas: () => request<TagSchema[]>('/api/tag-schemas'),

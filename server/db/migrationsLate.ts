@@ -484,3 +484,16 @@ export function migrateToV22(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_wb_edges_board ON whiteboard_edges(board_id, created_at ASC);
   `);
 }
+
+export function migrateToV23(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS block_refs (
+      source_block_id TEXT NOT NULL REFERENCES outliner_blocks(id) ON DELETE CASCADE,
+      target_block_id TEXT NOT NULL REFERENCES outliner_blocks(id) ON DELETE CASCADE,
+      ref_type TEXT NOT NULL CHECK(ref_type IN ('ref', 'embed')),
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (source_block_id, target_block_id, ref_type)
+    );
+    CREATE INDEX IF NOT EXISTS idx_block_refs_target ON block_refs(target_block_id, ref_type);
+  `);
+}

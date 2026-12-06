@@ -14,6 +14,7 @@ import { safeParseJson, uid } from '../db/rows.ts';
 import { NotFoundError, ValidationError } from '../errors.ts';
 import { createCardsBatch } from './cardsService.ts';
 import { updateNote } from './notesService.ts';
+import { syncBlockRefsForDoc } from './outlinerBlockRefsService.ts';
 import {
   captureRowsByColumn,
   captureSingleTableSnapshot,
@@ -181,6 +182,8 @@ function saveOutlinerDocSync(
         del.run(String(prev.id), docId);
       }
     }
+
+    syncBlockRefsForDoc(ctx, docId, normalized, now);
   });
   return normalized;
 }
@@ -440,3 +443,15 @@ export async function generateCardsFromTagSchema(
   const { cards: created } = await createCardsBatch(ctx, batchInputs);
   return { created_count: created.length, cards: created };
 }
+
+export {
+  checkBlockEmbedCycle,
+  getBlockRefCountsForDoc,
+  getBlockRefs,
+  syncBlockRefsForDoc,
+  updateOutlinerBlockText,
+} from './outlinerBlockRefsService.ts';
+export {
+  getDocReferences,
+  linkUnlinkedMention,
+} from './outlinerReferencesService.ts';
