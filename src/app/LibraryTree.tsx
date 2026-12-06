@@ -1,25 +1,13 @@
-import {
-  ArrowUpDown,
-  ChevronsDownUp,
-  ChevronsUpDown,
-  FilePlus,
-  FileText,
-  FolderPlus,
-  Layers2,
-  SquareDashed,
-  TextQuote,
-} from 'lucide-react';
-import { type CSSProperties, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Card, Extract, RevisionEntityType, Topic, TopicStatus } from '../../shared/types.ts';
-import { api } from '../api/client.ts';
 import { readStorageString, STORAGE_KEYS, writeStorageString } from '../lib/storage.ts';
 import { errorMessage } from '../ui/Formatters.ts';
 import type { ToastFn } from '../ui/Toast.tsx';
-import type { ElementParametersTarget } from './ElementParametersDialog.tsx';
 import { LibraryTreeDialogs } from './LibraryTreeDialogs.tsx';
+import { LibraryTreeExtractMenu, LibraryTreeToolbar } from './LibraryTreeToolbar.tsx';
+import { useLibraryTreeActions } from './useLibraryTreeActions.ts';
 import { LibraryTreeMenu, type LibraryTreeMenuState } from './LibraryTreeMenu.tsx';
 import { LibraryTreeHoistBar, LibraryTreeRow, type DropTargetState } from './LibraryTreeRow.tsx';
-import type { MoveElementTarget } from './MoveElementDialog.tsx';
 import {
   allExpandableIds,
   allFolderIds,
@@ -129,23 +117,9 @@ export function LibraryTree({
   const [hoistedId, setHoistedId] = useState<string | null>(null);
   const [menu, setMenu] = useState<LibraryTreeMenuState | null>(null);
   const [extractMenu, setExtractMenu] = useState<{ node: LibraryNode; x: number; y: number } | null>(null);
-  const extractMenuRef = useRef<HTMLDivElement | null>(null);
-  const [renamingId, setRenamingId] = useState<string | null>(null);
-  const [renameDraft, setRenameDraft] = useState('');
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTargetState>(null);
   const [dropRootHot, setDropRootHot] = useState(false);
-
-  const [newDocParent, setNewDocParent] = useState<string | null | undefined>(undefined);
-  const [newFolderParent, setNewFolderParent] = useState<string | null | undefined>(undefined);
-  const [priorityNode, setPriorityNode] = useState<LibraryNode | null>(null);
-  const [deleteNode, setDeleteNode] = useState<LibraryNode | null>(null);
-  const [deleteCardNode, setDeleteCardNode] = useState<LibraryNode | null>(null);
-  const [doneConfirmNode, setDoneConfirmNode] = useState<LibraryNode | null>(null);
-  const [deleteBusy, setDeleteBusy] = useState(false);
-  const [statsNode, setStatsNode] = useState<LibraryNode | null>(null);
-  const [moveTarget, setMoveTarget] = useState<MoveElementTarget | null>(null);
-  const [paramsTarget, setParamsTarget] = useState<ElementParametersTarget | null>(null);
 
   const hoistedNode = useMemo(() => (hoistedId ? findTreeNode(tree, hoistedId) : null), [hoistedId, tree]);
   const hoistAncestors = useMemo(() => (hoistedNode ? ancestorNodesOf(tree, hoistedNode.id) : []), [hoistedNode, tree]);
@@ -153,22 +127,6 @@ export function LibraryTree({
   useEffect(() => {
     if (hoistedId && !hoistedNode) setHoistedId(null);
   }, [hoistedId, hoistedNode]);
-
-  useEffect(() => {
-    if (!extractMenu) return;
-    const onDown = (e: MouseEvent) => {
-      if (extractMenuRef.current && !extractMenuRef.current.contains(e.target as Node)) setExtractMenu(null);
-    };
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') setExtractMenu(null);
-    };
-    window.addEventListener('mousedown', onDown);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('mousedown', onDown);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [extractMenu]);
 
   // Auto-expand ONLY the ancestor chain of the active Extract / Card / Document without exploding unrelated branches
   const activeTargetId = activeCardId ?? activeTopicId;
@@ -274,68 +232,59 @@ export function LibraryTree({
     setExpanded(collectBranchExpandIds(tree, node));
   }, [tree]);
 
-  const refreshTreeData = useCallback(async () => {
-    if (onRefreshSnapshot) await onRefreshSnapshot();
-    if (onRefreshCards) await onRefreshCards();
-  }, [onRefreshCards, onRefreshSnapshot]);
-
-  const undoAction = onUndo ? { label: '撤销', onClick: () => void onUndo() } : undefined;
-
-  const toggleDismissNode = useCallback((node: LibraryNode) => {
-    if (!isTopicBackedNode(node) || node.kind === 'folder') return;
-    const nextStatus: TopicStatus = node.topic.status === 'open' ? 'done' : 'open';
-    void onPatchTopic(node.id, { status: nextStatus })
-      .then(() => toast(nextStatus === 'done' ? `已将「${node.title}」移出待读队列` : `已将「${node.title}」恢复到待读队列`, { action: undoAction }))
-      .catch((err: unknown) => toast(errorMessage(err, '更新队列状态失败'), true));
-  }, [onPatchTopic, toast, undoAction]);
-
-  const executeDoneNode = useCallback((node: LibraryNode) => {
-    if (!isTopicBackedNode(node) || node.kind === 'folder') return;
-    void api.completeTopicDone(node.id)
-      .then(async (res) => {
-        await refreshTreeData();
-        toast(`已消化清空「${node.title}」正文并移出待读（保留 ${res.preserved_children} 篇子文档 · ${res.preserved_cards} 张卡片）`, { action: undoAction });
-      })
-      .catch((err: unknown) => toast(errorMessage(err, '执行消化清空失败'), true));
-  }, [refreshTreeData, toast, undoAction]);
-
-  const handleDoneNode = useCallback((node: LibraryNode) => {
-    if (isTopicBackedNode(node) && node.kind !== 'folder') setDoneConfirmNode(node);
-  }, []);
-
-  const handleDuplicateNode = useCallback((node: LibraryNode) => {
-    if (!onDuplicateTopic || !isTopicBackedNode(node)) return;
-    void onDuplicateTopic(node.id, true)
-      .then((copy) => {
-        setExpanded((prev) => new Set(prev).add(node.id));
-        if (!copy.is_folder) onOpenTopic(copy.id);
-      })
-      .catch((err: unknown) => toast(errorMessage(err, '复制节点失败'), true));
-  }, [onDuplicateTopic, onOpenTopic, toast]);
-
-  const handleMoveFromDialog = useCallback(async (target: MoveElementTarget, destinationParentId: string | null) => {
-    if (target.kind === 'card') {
-      await api.updateCard(target.id, { topic_id: destinationParentId });
-      await refreshTreeData();
-    } else {
-      await onMoveTopic(target.id, destinationParentId);
-    }
-    if (destinationParentId) setExpanded((prev) => new Set(prev).add(destinationParentId));
-    toast('已移动至目标位置', { action: undoAction });
-  }, [onMoveTopic, refreshTreeData, toast, undoAction]);
-
-  const openMoveDialogForNode = useCallback((node: LibraryNode) => {
-    if (node.kind === 'card' && node.card) {
-      setMoveTarget({ kind: 'card', id: node.card.id, title: node.title, currentParentId: node.card.topic_id ?? null });
-    } else if (isTopicBackedNode(node)) {
-      setMoveTarget({ kind: 'topic', id: node.id, title: node.title, currentParentId: node.topic.parent_id ?? null });
-    }
-  }, []);
-
-  const openParamsDialogForNode = useCallback((node: LibraryNode) => {
-    if (node.kind === 'card' && node.card) setParamsTarget({ kind: 'card', card: node.card });
-    else if (isTopicBackedNode(node)) setParamsTarget({ kind: 'topic', topic: node.topic });
-  }, []);
+  const {
+    renamingId,
+    setRenamingId,
+    renameDraft,
+    setRenameDraft,
+    newDocParent,
+    setNewDocParent,
+    newFolderParent,
+    setNewFolderParent,
+    priorityNode,
+    setPriorityNode,
+    deleteNode,
+    setDeleteNode,
+    deleteCardNode,
+    setDeleteCardNode,
+    doneConfirmNode,
+    setDoneConfirmNode,
+    deleteBusy,
+    statsNode,
+    setStatsNode,
+    moveTarget,
+    setMoveTarget,
+    paramsTarget,
+    setParamsTarget,
+    refreshTreeData,
+    undoAction,
+    toggleDismissNode,
+    executeDoneNode,
+    handleDoneNode,
+    handleDuplicateNode,
+    handleMoveFromDialog,
+    openMoveDialogForNode,
+    openParamsDialogForNode,
+    promoteInlineExtract,
+    deleteInlineExtract,
+    commitRename,
+    executeDelete,
+    executeDeleteCard,
+  } = useLibraryTreeActions({
+    hoistedId,
+    setHoistedId,
+    setExpanded,
+    onOpenTopic,
+    onUndo,
+    onRefreshSnapshot,
+    onRefreshCards,
+    onMoveTopic,
+    onRenameTopic,
+    onPatchTopic,
+    onDuplicateTopic,
+    onDeleteTopic,
+    toast,
+  });
 
   const openMenuForNode = useCallback((node: LibraryNode, x: number, y: number) => {
     if (node.extract) {
@@ -353,69 +302,6 @@ export function LibraryTree({
     else if (node.extract) onOpenTopic(node.parentTopicId ?? node.topic.id);
     else onOpenTopic(node.id);
   }, [onOpenTopic, onSelectCard, toggleExpand]);
-
-  const promoteInlineExtract = useCallback((node: LibraryNode) => {
-    if (!node.extract) return;
-    const ex = node.extract;
-    void api.promoteExtractToTopic(ex.id)
-      .then(async (res) => {
-        await refreshTreeData();
-        setExpanded((prev) => new Set(prev).add(ex.topic_id));
-        onOpenTopic(res.child_topic.id);
-        toast(`已升级为独立摘录文档「${res.child_topic.title}」`);
-      })
-      .catch((err: unknown) => toast(errorMessage(err, '升级摘录失败'), true));
-  }, [onOpenTopic, refreshTreeData, toast]);
-
-  const deleteInlineExtract = useCallback((node: LibraryNode) => {
-    if (!node.extract) return;
-    void api.deleteExtract(node.extract.id)
-      .then(async () => {
-        await refreshTreeData();
-        toast('已将摘录移入垃圾箱', { action: undoAction });
-      })
-      .catch((err: unknown) => toast(errorMessage(err, '丢弃摘录失败'), true));
-  }, [refreshTreeData, toast, undoAction]);
-
-  const commitRename = useCallback(async (id: string) => {
-    const clean = renameDraft.trim();
-    setRenamingId(null);
-    if (!clean) return;
-    try {
-      await onRenameTopic(id, clean);
-    } catch (err: unknown) {
-      toast(errorMessage(err, '重命名失败'), true);
-    }
-  }, [onRenameTopic, renameDraft, toast]);
-
-  const executeDelete = useCallback(async (cascade: boolean) => {
-    if (!deleteNode || deleteBusy) return;
-    setDeleteBusy(true);
-    try {
-      await onDeleteTopic(deleteNode.id, { cascade });
-      if (hoistedId === deleteNode.id) setHoistedId(null);
-      setDeleteNode(null);
-    } catch (err: unknown) {
-      toast(errorMessage(err, '删除失败'), true);
-    } finally {
-      setDeleteBusy(false);
-    }
-  }, [deleteBusy, deleteNode, hoistedId, onDeleteTopic, toast]);
-
-  const executeDeleteCard = useCallback(async () => {
-    if (!deleteCardNode?.card || deleteBusy) return;
-    setDeleteBusy(true);
-    try {
-      await api.deleteCard(deleteCardNode.card.id);
-      setDeleteCardNode(null);
-      await refreshTreeData();
-      toast('已将卡片移入垃圾箱', { action: undoAction });
-    } catch (err: unknown) {
-      toast(errorMessage(err, '删除卡片失败'), true);
-    } finally {
-      setDeleteBusy(false);
-    }
-  }, [deleteBusy, deleteCardNode, refreshTreeData, toast, undoAction]);
 
   const handleRowKeyDown = useCallback(
     (e: KeyboardEvent<HTMLDivElement>, node: LibraryNode, rowIdx: number, isExpanded: boolean) => {
@@ -484,89 +370,26 @@ export function LibraryTree({
     ],
   );
 
-  const sortMeta = TREE_SORTS.find((s) => s.key === sort) ?? TREE_SORTS[0]!;
   const showTools = toolsOpen || query.length > 0;
   const deleteHasDescendants = Boolean(deleteNode && deleteNode.children.some(isTopicBackedNode));
 
   return (
     <div className="tree-wrap">
       {showTools && (
-        <div className="tree-drawer">
-          <input
-            type="search"
-            className="tree-search"
-            placeholder="搜索文档、摘录或卡片…"
-            value={query}
-            aria-label="筛选文档树"
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <div className="tree-toolbar-actions">
-            <button
-              type="button"
-              className="tree-tool-btn"
-              title={`当前排序：${sortMeta.label}（点击切换）`}
-              onClick={cycleSort}
-            >
-              <ArrowUpDown size={12} strokeWidth={1.75} />
-              <span>{sortMeta.short}</span>
-            </button>
-            <button
-              type="button"
-              className={`tree-tool-btn tree-cards-toggle${showCards ? ' is-on' : ''}`}
-              title={showCards ? '隐藏目录树中的记忆卡片' : '在目录树中显示记忆卡片'}
-              aria-pressed={showCards}
-              onClick={() => setShowCards((v) => !v)}
-            >
-              <Layers2 size={12} strokeWidth={1.7} />
-              <span>显示卡片</span>
-            </button>
-            {allExpandable.length > 0 && (
-              <button
-                type="button"
-                className="tree-tool-btn"
-                title={allExpanded ? '全部收起' : '全部展开'}
-                aria-label={allExpanded ? '全部收起' : '全部展开'}
-                onClick={toggleAllFolders}
-              >
-                {allExpanded ? <ChevronsDownUp size={12} strokeWidth={1.75} /> : <ChevronsUpDown size={12} strokeWidth={1.75} />}
-              </button>
-            )}
-            <button
-              type="button"
-              className="tree-tool-btn"
-              title={hoistedNode ? `在「${hoistedNode.title}」下新建子文件夹` : '新建文件夹'}
-              aria-label="新建文件夹"
-              onClick={() => setNewFolderParent(hoistedNode ? hoistedNode.id : null)}
-            >
-              <FolderPlus size={12} strokeWidth={1.75} />
-            </button>
-            <button
-              type="button"
-              className="tree-tool-btn"
-              title={hoistedNode ? `在「${hoistedNode.title}」下新建子文档` : '新建文档'}
-              aria-label="新建文档"
-              onClick={() => setNewDocParent(hoistedNode ? hoistedNode.id : null)}
-            >
-              <FilePlus size={12} strokeWidth={1.75} />
-            </button>
-          </div>
-          <div className="tree-kind-legend" aria-label="节点图例">
-            <span className="tree-legend-item is-document" title="文档：原始阅读材料">
-              <FileText size={11} strokeWidth={1.7} aria-hidden="true" />
-              <span>文档</span>
-            </span>
-            <span className="tree-legend-sep" aria-hidden="true">·</span>
-            <span className="tree-legend-item is-extract" title="摘录：从文档或上级摘录切出的精华">
-              <TextQuote size={11} strokeWidth={1.7} aria-hidden="true" />
-              <span>摘录</span>
-            </span>
-            <span className="tree-legend-sep" aria-hidden="true">·</span>
-            <span className="tree-legend-item is-card" title="卡片：完形、问答与遮挡记忆卡">
-              <SquareDashed size={11} strokeWidth={1.7} aria-hidden="true" />
-              <span>卡片</span>
-            </span>
-          </div>
-        </div>
+        <LibraryTreeToolbar
+          query={query}
+          onQueryChange={setQuery}
+          sort={sort}
+          onCycleSort={cycleSort}
+          showCards={showCards}
+          onToggleShowCards={() => setShowCards((v) => !v)}
+          hasExpandable={allExpandable.length > 0}
+          allExpanded={allExpanded}
+          onToggleAllFolders={toggleAllFolders}
+          hoistedNode={hoistedNode}
+          onNewFolder={setNewFolderParent}
+          onNewDoc={setNewDocParent}
+        />
       )}
 
       {hoistedNode && (
@@ -667,29 +490,13 @@ export function LibraryTree({
         )}
       </div>
 
-      {extractMenu && (
-        <div
-          ref={extractMenuRef}
-          className="ctx-menu"
-          data-state="open"
-          role="menu"
-          style={{
-            '--pop-x': `${Math.max(8, Math.min(extractMenu.x, window.innerWidth - 224))}px`,
-            '--pop-y': `${Math.max(8, Math.min(extractMenu.y, window.innerHeight - 160))}px`,
-          } as CSSProperties}
-        >
-          <button type="button" role="menuitem" onClick={() => { onOpenTopic(extractMenu.node.parentTopicId ?? extractMenu.node.topic.id); setExtractMenu(null); }}>
-            打开所属文档
-          </button>
-          <button type="button" role="menuitem" onClick={() => { promoteInlineExtract(extractMenu.node); setExtractMenu(null); }}>
-            升级为独立摘录文档
-          </button>
-          <div className="ctx-sep" />
-          <button type="button" role="menuitem" className="is-danger" onClick={() => { deleteInlineExtract(extractMenu.node); setExtractMenu(null); }}>
-            丢弃摘录
-          </button>
-        </div>
-      )}
+      <LibraryTreeExtractMenu
+        extractMenu={extractMenu}
+        onClose={() => setExtractMenu(null)}
+        onOpenParentTopic={onOpenTopic}
+        onPromoteExtract={promoteInlineExtract}
+        onDeleteExtract={deleteInlineExtract}
+      />
 
       <LibraryTreeMenu
         menu={menu}

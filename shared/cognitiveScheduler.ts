@@ -13,10 +13,17 @@
 
 import { clampNumber, DAY_MS } from './constants.ts';
 import {
+  analyzeComprehensionCoverage,
+  type ComprehensionCoverage,
+} from './cognitiveComprehension.ts';
+import {
+  computeFluencyMultiplier,
+  type FluencyModulation,
+} from './cognitiveFluency.ts';
+import {
   buildProgressiveHint,
   computeMedianRtMs,
   evaluateSessionFlow,
-  isValidRtMs,
   round6,
   RT_FLUENCY_EFFORTFUL_RATIO,
   RT_FLUENCY_FLUENT_RATIO,
@@ -34,7 +41,9 @@ import {
 import { isStopword, stripMarkdownForVocab } from './vocab.ts';
 
 export {
+  analyzeComprehensionCoverage,
   buildProgressiveHint,
+  computeFluencyMultiplier,
   computeMedianRtMs,
   evaluateSessionFlow,
   RT_FLUENCY_EFFORTFUL_RATIO,
@@ -46,6 +55,8 @@ export {
   RT_FLUENCY_MIN_MS,
   RT_FLUENCY_MIN_MULTIPLIER,
   RT_FLUENCY_MIN_RATIO,
+  type ComprehensionCoverage,
+  type FluencyModulation,
   type ProgressiveHint,
   type SessionFlowSignal,
 };
@@ -83,73 +94,6 @@ function sanitizeFiniteOrDefault(
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
-// ---------------------------------------------------------------------------
-// 1. ACT-R x Bjork RT-Fluency Stability Calibration
-// ---------------------------------------------------------------------------
-
-const LOG_FLUENT_SPAN = Math.log(RT_FLUENCY_FLUENT_RATIO / RT_FLUENCY_MIN_RATIO);
-const LOG_EFFORTFUL_SPAN = Math.log(RT_FLUENCY_MAX_RATIO / RT_FLUENCY_EFFORTFUL_RATIO);
-
-export interface FluencyModulation {
-  multiplier: number; // strictly bounded [0.88, 1.12]
-  rtRatio: number;
-  band: 'fluent' | 'normal' | 'effortful';
-}
-
-/**
- * Smooth log-ratio ACT-R x Bjork stability calibration factor from response fluency.
- *
- * In ACT-R, retrieval latency scales inversely with memory activation
- * (`RT = F * exp(-f * A) + t0`), so `ln(RT / medianRT)` tracks retrieval fluency.
- * - Rating 3 (Good) / 4 (Easy): fast fluent recall (`rtRatio < 0.78`) smoothly boosts
- *   stability growth up to `1.12x`; effortful struggle (`rtRatio > 1.55`) gently
- *   dampens stability down to `0.88x` to prevent premature forgetting.
- * - Rating 2 (Hard): never boosts; effortful struggle gently nudges down to `0.92x`.
- * - Rating 1 (Again): never boosts or alters lapse reset (`1.0x`).
- */
-export function computeFluencyMultiplier(
-  durationMs: number | null | undefined,
-  medianRtMs: number | null | undefined,
-  rating: 1 | 2 | 3 | 4,
-): FluencyModulation {
-  if (!isValidRtMs(durationMs) || !isValidRtMs(medianRtMs)) {
-    return { multiplier: 1.0, rtRatio: 1.0, band: 'normal' };
-  }
-
-  const rtRatio = clampNumber(
-    durationMs / medianRtMs,
-    RT_FLUENCY_MIN_RATIO,
-    RT_FLUENCY_MAX_RATIO,
-  );
-  const band: FluencyModulation['band'] =
-    rtRatio < RT_FLUENCY_FLUENT_RATIO
-      ? 'fluent'
-      : rtRatio > RT_FLUENCY_EFFORTFUL_RATIO
-        ? 'effortful'
-        : 'normal';
-
-  let multiplier = 1.0;
-
-  if (rating === 3 || rating === 4) {
-    if (rtRatio < RT_FLUENCY_FLUENT_RATIO) {
-      const progress = Math.log(RT_FLUENCY_FLUENT_RATIO / rtRatio) / LOG_FLUENT_SPAN;
-      multiplier = 1.0 + (RT_FLUENCY_MAX_MULTIPLIER - 1.0) * clampNumber(progress, 0, 1);
-    } else if (rtRatio > RT_FLUENCY_EFFORTFUL_RATIO) {
-      const progress = Math.log(rtRatio / RT_FLUENCY_EFFORTFUL_RATIO) / LOG_EFFORTFUL_SPAN;
-      multiplier = 1.0 - (1.0 - RT_FLUENCY_MIN_MULTIPLIER) * clampNumber(progress, 0, 1);
-    }
-  } else if (rating === 2 && rtRatio > RT_FLUENCY_EFFORTFUL_RATIO) {
-    const progress = Math.log(rtRatio / RT_FLUENCY_EFFORTFUL_RATIO) / LOG_EFFORTFUL_SPAN;
-    multiplier = 1.0 - (1.0 - RT_FLUENCY_HARD_MIN_MULTIPLIER) * clampNumber(progress, 0, 1);
-  }
-
-  const bounded = clampNumber(multiplier, RT_FLUENCY_MIN_MULTIPLIER, RT_FLUENCY_MAX_MULTIPLIER);
-  return {
-    multiplier: clampNumber(round6(bounded), RT_FLUENCY_MIN_MULTIPLIER, RT_FLUENCY_MAX_MULTIPLIER),
-    rtRatio: clampNumber(round6(rtRatio), RT_FLUENCY_MIN_RATIO, RT_FLUENCY_MAX_RATIO),
-    band,
-  };
-}
 
 // ---------------------------------------------------------------------------
 // 2. Anti-Interference Sibling & Lexical-Overlap Queue Dispersion + Flow Order
@@ -602,142 +546,3 @@ export function orderForCognitiveFlow<T extends CognitiveQueueCard>(
   return [...warmups, ...dispersed];
 }
 
-// ---------------------------------------------------------------------------
-// 3. Krashen / Nation i+1 Comprehensible-Input Coverage Analyzer
-// ---------------------------------------------------------------------------
-
-export interface ComprehensionCoverage {
-  totalTokens: number;
-  uniqueWords: number;
-  knownCount: number;
-  learningCount: number;
-  unseenCount: number;
-  coveragePct: number; // 0..100
-  band: 'comfort' | 'optimal-i1' | 'stretch' | 'intensive';
-  topUnseen: Array<{ word: string; count: number; score: number }>;
-}
-
-const NOISE_AND_BRAND_TOKENS = new Set<string>([
-  'lectio', 'symbiote', 'supermemo', 'anki', 'notion', 'obsidian', 'logseq', 'remnote',
-  'lingq', 'fsrs', 'rwkv', 'markdown', 'vault', 'macos', 'ios', 'pdf', 'html', 'css',
-  'api', 'cli', 'url', 'http', 'https', 'www', 'com', 'org', 'net', 'json', 'sql',
-  'sqlite', 'tsx', 'jsx',
-]);
-
-const URL_STRIP_RE = /https?:\/\/\S+|www\.\S+/gi;
-const ENGLISH_LEXICAL_RE = /[A-Za-z][A-Za-z'’\-]*[A-Za-z]/g;
-
-function normalizeStatusLookup(
-  vocabStatusByWord: ReadonlyMap<string, string> | Record<string, string>,
-): (word: string) => string | undefined {
-  if (!vocabStatusByWord) {
-    return () => undefined;
-  }
-  if (typeof (vocabStatusByWord as ReadonlyMap<string, string>).get === 'function') {
-    const map = vocabStatusByWord as ReadonlyMap<string, string>;
-    return (word: string) => {
-      const val = map.get(word);
-      return typeof val === 'string' ? val : undefined;
-    };
-  }
-  const record = vocabStatusByWord as Record<string, string>;
-  const lowered = new Map<string, string>();
-  for (const [key, val] of Object.entries(record)) {
-    if (typeof val === 'string') {
-      lowered.set(key.trim().toLowerCase(), val);
-    }
-  }
-  return (word: string) => lowered.get(word);
-}
-
-/**
- * Analyze English lexical comprehension coverage against Krashen / Nation i+1 thresholds:
- * - `>= 98%`: `'comfort'` (effortless pleasure reading)
- * - `92%..97.9%`: `'optimal-i1'` (ideal comprehensible-input acquisition zone)
- * - `82%..91.9%`: `'stretch'` (challenging intensive input)
- * - `< 82%`: `'intensive'` (heavy vocabulary scaffolding recommended)
- */
-export function analyzeComprehensionCoverage(
-  text: string,
-  vocabStatusByWord: ReadonlyMap<string, string> | Record<string, string>,
-): ComprehensionCoverage {
-  if (typeof text !== 'string' || !text.trim()) {
-    return {
-      totalTokens: 0,
-      uniqueWords: 0,
-      knownCount: 0,
-      learningCount: 0,
-      unseenCount: 0,
-      coveragePct: 0,
-      band: 'intensive',
-      topUnseen: [],
-    };
-  }
-
-  const lookupStatus = normalizeStatusLookup(vocabStatusByWord);
-  const cleaned = stripMarkdownForVocab(text).replace(URL_STRIP_RE, ' ');
-
-  let totalTokens = 0;
-  let knownCount = 0;
-  let learningCount = 0;
-  let unseenCount = 0;
-  const uniqueSet = new Set<string>();
-  const unseenCounts = new Map<string, number>();
-
-  ENGLISH_LEXICAL_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = ENGLISH_LEXICAL_RE.exec(cleaned)) !== null) {
-    const word = match[0]
-      .toLowerCase()
-      .replace(/^['’\-]+|['’\-]+$/g, '')
-      .replace(/’/g, "'");
-    if (word.length < 3) continue;
-    if (isStopword(word) || NOISE_AND_BRAND_TOKENS.has(word)) continue;
-
-    totalTokens += 1;
-    uniqueSet.add(word);
-
-    const status = lookupStatus(word)?.toLowerCase();
-    if (status === 'known' || status === 'ignored') {
-      knownCount += 1;
-    } else if (status === 'learning') {
-      learningCount += 1;
-    } else {
-      unseenCount += 1;
-      unseenCounts.set(word, (unseenCounts.get(word) ?? 0) + 1);
-    }
-  }
-
-  const rawCoverage =
-    totalTokens > 0 ? Math.round((knownCount / totalTokens) * 1000) / 10 : 0;
-  const coveragePct = clampNumber(rawCoverage, 0, 100);
-
-  const band: ComprehensionCoverage['band'] =
-    coveragePct >= 98
-      ? 'comfort'
-      : coveragePct >= 92
-        ? 'optimal-i1'
-        : coveragePct >= 82
-          ? 'stretch'
-          : 'intensive';
-
-  const topUnseen = [...unseenCounts.entries()]
-    .map(([word, count]) => ({
-      word,
-      count,
-      score: Number((count * (1 + Math.min(word.length, 12) / 24)).toFixed(4)),
-    }))
-    .sort((a, b) => b.score - a.score || b.count - a.count || a.word.localeCompare(b.word))
-    .slice(0, 20);
-
-  return {
-    totalTokens,
-    uniqueWords: uniqueSet.size,
-    knownCount,
-    learningCount,
-    unseenCount,
-    coveragePct,
-    band,
-    topUnseen,
-  };
-}
