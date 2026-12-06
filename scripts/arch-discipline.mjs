@@ -11,7 +11,7 @@
  *  5. CSS & UI craft invariants (zero undefined CSS vars, zero raw vh units, zero narrow ToastFn drifts)
  *  6. Orphaned source file guard (0 unimported .ts/.tsx files outside explicit entrypoints)
  *  7. Server & client hygiene guard (0 raw .db.prepare() outside LRU statement caches, 0 stray console.*)
- *  8. Max file LOC ratchet (<= 800L for all .ts/.tsx files; bounded allowlist for irreducible registries)
+ *  8. Max file LOC ratchet (<= 700L for all .ts/.tsx files; zero allowlist exemptions)
  *  9. Zero-PII & open-source hygiene guard (0 personal emails, local user paths, private domains/IPs, or personal seeds)
  */
 
@@ -23,11 +23,8 @@ import ts from 'typescript';
 const CODE_EXTS = new Set(['.ts', '.tsx', '.js', '.mjs', '.cjs']);
 const TS_EXTS = new Set(['.ts', '.tsx']);
 
-const MAX_FILE_LOC = 800;
-const FILE_LOC_ALLOWLIST = new Map([
-  // Irreducible canonical shared domain type registry (1,208L)
-  ['shared/types.ts', 1220],
-]);
+const MAX_FILE_LOC = 700;
+const FILE_LOC_ALLOWLIST = new Map();
 
 const ENTRYPOINT_ALLOWLIST = new Set([
   'src/main.tsx',
