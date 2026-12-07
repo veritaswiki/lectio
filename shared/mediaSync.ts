@@ -132,13 +132,45 @@ export function parseYoutubeVideoId(rawUrl: string): string | null {
   }
 }
 
+const MEDIA_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const MEDIA_ENCODED_TOKEN_RE = /%(?:2e|2f|5c|00|3f|23)/i;
+
+function isSafeSingleMediaSegment(segment: string): boolean {
+  if (!segment || segment === '.' || segment === '..' || segment.includes('..')) return false;
+  if (segment.includes('/') || segment.includes('\\') || segment.includes('?') || segment.includes('#')) {
+    return false;
+  }
+  if (MEDIA_CONTROL_CHAR_RE.test(segment) || MEDIA_ENCODED_TOKEN_RE.test(segment)) return false;
+  try {
+    const decoded = decodeURIComponent(segment);
+    if (decoded !== segment) {
+      if (!decoded || decoded === '.' || decoded === '..' || decoded.includes('..')) return false;
+      if (decoded.includes('/') || decoded.includes('\\') || decoded.includes('?') || decoded.includes('#')) {
+        return false;
+      }
+      if (MEDIA_CONTROL_CHAR_RE.test(decoded) || MEDIA_ENCODED_TOKEN_RE.test(decoded)) return false;
+    }
+  } catch {
+    return false;
+  }
+  return true;
+}
+
 export function isSafeMediaUrl(rawUrl: string): boolean {
+  if (MEDIA_CONTROL_CHAR_RE.test(rawUrl)) return false;
   const trimmed = rawUrl.trim();
   if (!trimmed) return false;
-  if (trimmed.startsWith('/api/assets/') || trimmed.startsWith('/api/media/file/')) return true;
+  if (trimmed.startsWith('/api/assets/')) {
+    return isSafeSingleMediaSegment(trimmed.slice('/api/assets/'.length));
+  }
+  if (trimmed.startsWith('/api/media/file/')) {
+    return isSafeSingleMediaSegment(trimmed.slice('/api/media/file/'.length));
+  }
   try {
     const url = new URL(trimmed);
-    return url.protocol === 'https:' || url.protocol === 'http:';
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
+    if (url.username !== '' || url.password !== '') return false;
+    return true;
   } catch {
     return false;
   }

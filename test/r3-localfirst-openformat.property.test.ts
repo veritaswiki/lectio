@@ -37,6 +37,7 @@ import {
   validateJsonCanvas,
   whiteboardToJsonCanvas,
 } from '../shared/jsonCanvas.ts';
+import { isSafeMediaUrl } from '../shared/mediaSync.ts';
 import {
   WHITEBOARD_ANCHORS,
   WHITEBOARD_COLORS,
@@ -568,6 +569,81 @@ describe('R3 Property & Contract Suite (1,000+ seeded iterations)', () => {
       assert.equal(netErr.status, 0);
     } finally {
       globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('Layer 2 & Media URL security hardening: traversal, schemes, untrusted lectio metadata, credentials', () => {
+    const unsafeFilePaths = [
+      '/etc/passwd', '//evil.example/x', 'C:/Windows/win.ini', 'c:secret.txt',
+      'javascript:alert(1)', 'data:text/html,<script>alert(1)</script>', 'file:///etc/passwd', 'vbscript:msgbox(1)',
+      '%2e%2e/secret', '%2E%2E/secret', '%252e%252e/secret', 'notes/a%2fb.md', 'notes/a%5cb.md',
+      './secret.md', 'notes/./secret.md', 'notes//secret.md', 'notes/a.md\r\n', 'notes/\ta.md', 'notes/a\0b.md',
+    ];
+    assert.ok(unsafeFilePaths.length > 0);
+    for (const badPath of unsafeFilePaths) {
+      const fileDoc = { nodes: [{ id: 'f_bad', type: 'file', x: 0, y: 0, width: 100, height: 100, file: badPath }], edges: [] };
+      assert.equal(validateJsonCanvas(fileDoc).ok, false, `Unsafe file path must be rejected: ${badPath}`);
+      assert.throws(() => jsonCanvasToWhiteboard(fileDoc));
+      const groupDoc = { nodes: [{ id: 'g_bad', type: 'group', x: 0, y: 0, width: 100, height: 100, background: badPath }], edges: [] };
+      assert.equal(validateJsonCanvas(groupDoc).ok, false, `Unsafe group background must be rejected: ${badPath}`);
+      assert.throws(() => jsonCanvasToWhiteboard(groupDoc));
+    }
+
+    const unsafeHttpUrls = [
+      'https://user:pass@example.com/resource', 'http://admin@example.com/resource', 'https://:secret@example.com/resource',
+      'https://example.com/path\r\nInjected: 1', 'https://example.com/\tpath',
+      'javascript:alert(1)', 'data:text/html,<script>', 'file:///etc/passwd',
+    ];
+    assert.ok(unsafeHttpUrls.length > 0);
+    for (const badUrl of unsafeHttpUrls) {
+      const linkDoc = { nodes: [{ id: 'l_bad', type: 'link', x: 0, y: 0, width: 100, height: 100, url: badUrl }], edges: [] };
+      assert.equal(validateJsonCanvas(linkDoc).ok, false, `Unsafe link URL must be rejected: ${badUrl}`);
+      assert.throws(() => jsonCanvasToWhiteboard(linkDoc));
+    }
+
+    const smuggledDoc = {
+      nodes: [
+        { id: 'lnk_smuggle', type: 'link', x: 0, y: 0, width: 200, height: 120, url: 'https://example.com/safe-page', lectio: { kind: 'media', content: 'javascript:alert(1)', ref_id: '/etc/passwd' } },
+        { id: 'fil_smuggle', type: 'file', x: 240, y: 0, width: 200, height: 120, file: 'assets/safe.png', lectio: { kind: 'media', content: 'data:text/html,<script>alert(1)</script>', ref_id: '../../etc/passwd' } },
+        { id: 'sub_smuggle', type: 'file', x: 480, y: 0, width: 200, height: 120, file: 'Whiteboards/child.canvas', lectio: { kind: 'subboard', content: 'javascript:alert(2)', ref_id: '/etc/shadow' } },
+      ],
+      edges: [],
+      lectio: {
+        version: 1,
+        board: { id: 'wbd_sec', title: 'Security Board', parent_id: null, viewport_x: 0, viewport_y: 0, viewport_zoom: 1, created_at: 1, updated_at: 2 },
+        children: [null, 'malformed', { id: '', title: 'Missing ID' }, { id: 'wbd_no_title' }, { id: 'wbd_valid_child', title: 'Valid Child' }],
+      },
+    };
+    assert.equal(validateJsonCanvas(smuggledDoc).ok, true);
+    const sanitized = jsonCanvasToWhiteboard(smuggledDoc, 'wbd_sec');
+    const byId = new Map(sanitized.items.map((item) => [item.id, item]));
+    assert.equal(byId.get('lnk_smuggle')?.content, 'https://example.com/safe-page');
+    assert.equal(byId.get('lnk_smuggle')?.ref_id, null);
+    assert.equal(byId.get('fil_smuggle')?.content, 'assets/safe.png');
+    assert.equal(byId.get('fil_smuggle')?.ref_id, 'assets/safe.png');
+    assert.equal(byId.get('sub_smuggle')?.content, 'Whiteboards/child.canvas');
+    assert.equal(byId.get('sub_smuggle')?.ref_id, 'Whiteboards/child.canvas');
+    assert.equal(sanitized.children.length, 1);
+    assert.equal(sanitized.children[0]?.id, 'wbd_valid_child');
+    assert.equal(sanitized.children[0]?.title, 'Valid Child');
+
+    const safeMediaUrls = ['/api/media/file/abc.pdf', `/api/assets/${'a'.repeat(64)}.png`, 'https://cdn.example.com/a.mp3', 'http://localhost:4318/audio/track.ogg'];
+    assert.ok(safeMediaUrls.length > 0);
+    for (const okUrl of safeMediaUrls) {
+      assert.equal(isSafeMediaUrl(okUrl), true, `Safe media URL must be allowed: ${okUrl}`);
+    }
+
+    const unsafeMediaUrls = [
+      '', '   ', '/api/assets/', '/api/media/file/', '/api/assets/../../etc/passwd', '/api/media/file/a/b',
+      '/api/media/file/a%2fb', '/api/media/file/..%2fadmin', '/api/media/file/%2e%2e', '/api/media/file/%252fsecret',
+      '/api/media/file/a%5cb', '/api/media/file/abc.pdf?download=1', '/api/media/file/abc.pdf#frag',
+      '/api/assets/foo\\bar.png', '/api/assets/foo\nbar.png', '/api/media/file/abc\0.pdf',
+      'https://user:pass@cdn.example.com/a.mp3', 'https://admin@cdn.example.com/a.mp3', 'https://cdn.example.com/a.mp3\r\n',
+      'javascript:alert(1)', 'data:audio/mp3;base64,AAAA', 'file:///etc/passwd',
+    ];
+    assert.ok(unsafeMediaUrls.length > 0);
+    for (const badMediaUrl of unsafeMediaUrls) {
+      assert.equal(isSafeMediaUrl(badMediaUrl), false, `Unsafe media URL must be rejected: ${badMediaUrl}`);
     }
   });
 });
