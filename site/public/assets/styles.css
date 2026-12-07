@@ -1,15 +1,8 @@
-/* ═══════════════════════════════════════════════════════════════════
-   Lectio · lectio.wiki Static Website
-   Stone-Paper Atelier Light & Deep-Sea Observatory Dark (90/10 Neutral)
-   Strict 2-font editorial pairing · 3 body sizes · Zero !important
-   ═══════════════════════════════════════════════════════════════════ */
-
 :root {
   --font-sans: -apple-system, BlinkMacSystemFont, 'Inter', 'PingFang SC', 'Noto Sans SC', 'Segoe UI', sans-serif;
   --font-serif: 'Iowan Old Style', 'Source Serif 4', 'Noto Serif SC', Georgia, serif;
   --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
-  /* Stone-Paper Atelier Light */
   --bg-canvas: #F8F6F1;
   --bg-surface: #EFECE5;
   --bg-sheet: #FFFDFB;
@@ -24,13 +17,11 @@
   --border-strong: rgba(25, 24, 22, 0.16);
   --specular-top: inset 0 1px 0 rgba(255, 255, 255, 0.85);
 
-  /* Deep Pine-Teal Primary Accent */
   --accent: #0E6F68;
   --accent-hover: #0A5852;
   --accent-soft: rgba(14, 111, 104, 0.09);
   --accent-on: #FFFFFF;
   --ochre: #9A6B2F;
-  --ochre-soft: rgba(154, 107, 47, 0.11);
 
   --shadow-stage:
     0 2px 6px rgba(25, 24, 22, 0.045),
@@ -38,7 +29,6 @@
     0 0 0 1px rgba(25, 24, 22, 0.08);
   --shadow-focus: 0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--accent);
 
-  /* Strict 3-size body scale (Hero H1 & Brand wordmark exempt) */
   --text-heading: 1.375rem;
   --text-body: 1rem;
   --text-sm: 0.875rem;
@@ -47,7 +37,6 @@
   --r-md: 10px;
   --r-lg: 14px;
   --r-xl: 18px;
-  --r-pill: 999px;
 
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --dur-fast: 150ms;
@@ -85,7 +74,6 @@
   --cta-hover: #1E9989;
   --cta-on: #F4FFFD;
   --ochre: #D4A359;
-  --ochre-soft: rgba(212, 163, 89, 0.14);
 
   --shadow-stage:
     0 4px 12px rgba(2, 6, 14, 0.45),
@@ -199,7 +187,6 @@ pre {
   padding: 0 24px;
 }
 
-/* ── Header (Borderless at y=0, crisp separation on scroll) ──────── */
 .site-header {
   position: sticky;
   top: 0;
@@ -332,7 +319,6 @@ pre {
   display: none;
 }
 
-/* Mobile drawer */
 .mobile-drawer-backdrop {
   position: fixed;
   inset: 0;
@@ -373,7 +359,6 @@ pre {
   border-bottom: 1px solid var(--border);
 }
 
-/* ── Hero: Centered Monumental Editorial Type + Wide Real Product Stage ── */
 .hero {
   position: relative;
   margin-top: -64px;
@@ -460,7 +445,6 @@ pre {
   text-decoration-color: var(--accent);
 }
 
-/* Interactive real-product stage */
 .stage-wrap {
   max-width: 1020px;
   margin: 0 auto;
@@ -523,7 +507,6 @@ pre {
   object-position: top center;
 }
 
-/* ── Editorial Sections (Whitespace + 1px architectural hairlines) ── */
 .section {
   padding: 88px 0;
   border-top: 1px solid var(--border);
@@ -555,7 +538,6 @@ pre {
   max-width: 60ch;
 }
 
-/* Asymmetric editorial rows (zero card cages) */
 .editorial-list {
   display: flex;
   flex-direction: column;
@@ -590,7 +572,6 @@ pre {
   max-width: 62ch;
 }
 
-/* ── Dual-Track Memory Engine Interactive Lab ────────────────────── */
 .engine-split {
   display: grid;
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr);
@@ -687,7 +668,6 @@ pre {
   max-width: 54ch;
 }
 
-/* ── Deployment / Three Ways to Run ──────────────────────────────── */
 .deploy-panel {
   margin-top: 28px;
   padding: 28px 0 8px;
@@ -798,7 +778,6 @@ pre {
   opacity: 0;
 }
 
-/* ── Docs & Privacy Pages (Open directly into content, zero hero banner) ── */
 .doc-shell {
   padding: 44px 0 96px;
 }
@@ -932,7 +911,6 @@ pre {
   color: var(--ink-2);
 }
 
-/* ── Footer ──────────────────────────────────────────────────────── */
 .site-footer {
   border-top: 1px solid var(--border);
   padding: 40px 0 56px;
@@ -967,7 +945,6 @@ pre {
   color: var(--ink-1);
 }
 
-/* ── Responsive ──────────────────────────────────────────────────── */
 @media (max-width: 900px) {
   .nav-links {
     display: none;
