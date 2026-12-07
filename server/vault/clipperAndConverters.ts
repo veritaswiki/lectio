@@ -24,14 +24,39 @@ function parseAttrs(tagOpen: string): Record<string, string> {
 const stripTags = (s: string) => decodeHtmlEntities(s.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
 const oneLine = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim();
 
+const ASCII_CTRL_RE = /[\u0000-\u001f\u007f]/g;
+const EXPLICIT_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+const ALLOWED_HREF_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
+const STRIP_PAIRED_DANGEROUS_TAGS_RE =
+  /<(script|style|noscript|svg|nav|footer|aside|form|iframe|object|embed|template|math)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
+const STRIP_SELF_CLOSING_DANGEROUS_TAGS_RE =
+  /<(script|style|noscript|svg|nav|footer|aside|form|iframe|object|embed|template|math)\b[^>]*\/?>/gi;
+const MAX_JSON_RENDER_DEPTH = 32;
+const MAX_JSON_RENDER_LINES = 20_000;
+
+function encodeMarkdownUrl(url: string): string {
+  return url
+    .replace(/\s/g, '%20')
+    .replace(/\(/g, '%28')
+    .replace(/\)/g, '%29')
+    .replace(/</g, '%3C')
+    .replace(/>/g, '%3E');
+}
+
 function resolveHref(raw: string, baseUrl?: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed || /^(javascript|vbscript|data):/i.test(trimmed)) return '';
-  if (!baseUrl) return trimmed;
+  const cleaned = raw.replace(ASCII_CTRL_RE, '').trim();
+  if (!cleaned) return '';
+  if (EXPLICIT_SCHEME_RE.test(cleaned)) {
+    const scheme = cleaned.slice(0, cleaned.indexOf(':') + 1).toLowerCase();
+    if (!ALLOWED_HREF_PROTOCOLS.has(scheme)) return '';
+  }
+  if (!baseUrl) return encodeMarkdownUrl(cleaned);
   try {
-    return new URL(trimmed, baseUrl).href;
+    const parsed = new URL(cleaned, baseUrl);
+    if (!ALLOWED_HREF_PROTOCOLS.has(parsed.protocol)) return '';
+    return encodeMarkdownUrl(parsed.href);
   } catch {
-    return trimmed;
+    return EXPLICIT_SCHEME_RE.test(cleaned) ? '' : encodeMarkdownUrl(cleaned);
   }
 }
 
@@ -119,9 +144,13 @@ export function htmlToCleanMarkdown(
     try { siteName = new URL(baseUrl).hostname.replace(/^www\./i, ''); } catch { siteName = ''; }
   }
 
-  let cleaned = html
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<(script|style|noscript|svg|nav|footer|aside|form)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+  let cleaned = html.replace(/<!--[\s\S]*?-->/g, '');
+  for (let i = 0; i < 4; i++) {
+    const next = cleaned.replace(STRIP_PAIRED_DANGEROUS_TAGS_RE, '');
+    if (next === cleaned) break;
+    cleaned = next;
+  }
+  cleaned = cleaned.replace(STRIP_SELF_CLOSING_DANGEROUS_TAGS_RE, '');
 
   const articleMatch = /<article\b[^>]*>([\s\S]*?)<\/article>/i.exec(cleaned);
   const mainMatch = /<main\b[^>]*>([\s\S]*?)<\/main>/i.exec(cleaned);
@@ -238,15 +267,19 @@ export function csvOrTsvToMarkdown(raw: string, fallbackTitle: string, isTsv: bo
   return { title, body: lines.join('\n').trim() };
 }
 
-function renderJsonNode(node: unknown, depth: number, out: string[]): void {
+function renderJsonNode(node: unknown, depth: number, out: string[], stackDepth = 0): void {
   if (node === null || node === undefined) return;
+  if (depth >= MAX_JSON_RENDER_DEPTH || stackDepth >= MAX_JSON_RENDER_DEPTH || out.length >= MAX_JSON_RENDER_LINES) return;
   if (typeof node !== 'object') {
     const s = String(node).trim();
     if (s) out.push(s, '');
     return;
   }
   if (Array.isArray(node)) {
-    for (const item of node) renderJsonNode(item, depth, out);
+    for (const item of node) {
+      if (out.length >= MAX_JSON_RENDER_LINES) return;
+      renderJsonNode(item, depth, out, stackDepth + 1);
+    }
     return;
   }
   const obj = node as Record<string, unknown>;
@@ -254,29 +287,32 @@ function renderJsonNode(node: unknown, depth: number, out: string[]): void {
   const back = obj.back ?? obj.answer;
   if (typeof front === 'string' && typeof back === 'string' && front.trim() && back.trim()) {
     out.push(`- ${oneLine(front)} >> ${oneLine(back)}`);
-    if (Array.isArray(obj.children)) renderJsonNode(obj.children, depth + 1, out);
+    if (Array.isArray(obj.children)) renderJsonNode(obj.children, depth + 1, out, stackDepth + 1);
     return;
   }
   const term = obj.term ?? obj.key;
   const def = obj.definition ?? obj.def ?? obj.value;
   if (typeof term === 'string' && typeof def === 'string' && term.trim() && def.trim()) {
     out.push(`- ${oneLine(term)} :: ${oneLine(def)}`);
-    if (Array.isArray(obj.children)) renderJsonNode(obj.children, depth + 1, out);
+    if (Array.isArray(obj.children)) renderJsonNode(obj.children, depth + 1, out, stackDepth + 1);
     return;
   }
   const heading = typeof obj.title === 'string' ? obj.title : typeof obj.name === 'string' ? obj.name : '';
   if (heading.trim() && depth > 0) out.push('', `${'#'.repeat(Math.min(6, depth + 1))} ${oneLine(heading)}`, '');
   for (const k of ['body', 'text', 'content', 'markdown', 'summary'] as const) {
+    if (out.length >= MAX_JSON_RENDER_LINES) return;
     if (typeof obj[k] === 'string' && (obj[k] as string).trim()) out.push((obj[k] as string).trim(), '');
   }
   let structured = Boolean(heading || obj.body || obj.text || obj.content || obj.markdown);
   for (const k of ['children', 'blocks', 'items', 'cards', 'notes', 'entries', 'rows'] as const) {
-    if (Array.isArray(obj[k])) { structured = true; renderJsonNode(obj[k], depth + 1, out); }
+    if (out.length >= MAX_JSON_RENDER_LINES) return;
+    if (Array.isArray(obj[k])) { structured = true; renderJsonNode(obj[k], depth + 1, out, stackDepth + 1); }
   }
   if (!structured) {
     for (const [k, v] of Object.entries(obj)) {
+      if (out.length >= MAX_JSON_RENDER_LINES) return;
       if (v === null || v === undefined) continue;
-      if (typeof v === 'object') { out.push('', `${'#'.repeat(Math.min(6, depth + 2))} ${k}`, ''); renderJsonNode(v, depth + 1, out); }
+      if (typeof v === 'object') { out.push('', `${'#'.repeat(Math.min(6, depth + 2))} ${k}`, ''); renderJsonNode(v, depth + 1, out, stackDepth + 1); }
       else out.push(`- **${k}**: ${oneLine(v)}`);
     }
   }
