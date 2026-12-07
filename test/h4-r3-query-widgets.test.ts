@@ -156,8 +156,12 @@ describe('Wave H4 / R3 — Structured Query, Native Block Widgets, PDF Occlusion
         assert.equal(json.data.blocks[0]!.block.id, 'blk_neuro_1');
         assert.ok(json.data.cards.some((c) => c.id === cardId));
       } finally {
-        await new Promise<void>((resolve) => server.close(() => resolve()));
-        store.close();
+        try {
+          await new Promise<void>((resolve) => server.close(() => resolve()));
+        } finally {
+          await store.close();
+          assert.equal(store.rwkv.isAlive, false);
+        }
       }
     });
   });
@@ -285,7 +289,8 @@ describe('Wave H4 / R3 — Structured Query, Native Block Widgets, PDF Occlusion
         assert.ok(res.cards.length === 1);
         assert.ok(res.cards[0]!.back.includes('((pdf_uid_9911))'));
       } finally {
-        store.close();
+        await store.close();
+        assert.equal(store.rwkv.isAlive, false);
       }
     });
   });

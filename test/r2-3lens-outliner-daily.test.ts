@@ -255,8 +255,8 @@ describe('R2 Living Daily Stream Read-Only Aggregation & Zero-Pollution Invarian
 
   it('I3 regression: opening Daily Stream + Living Digest on real SymbioteStore creates 0 synthetic cards', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lectio-r2-daily-i3-'));
+    const store = new SymbioteStore(tmpDir);
     try {
-      const store = new SymbioteStore(tmpDir);
       await store.init();
       const beforeSnap = await store.getSnapshot({ includeCards: true });
       const beforeCards = beforeSnap.cards.length;
@@ -278,9 +278,13 @@ describe('R2 Living Daily Stream Read-Only Aggregation & Zero-Pollution Invarian
       assert.equal(snap.cards.length, beforeCards, 'Daily Stream MUST NOT inflate card count');
       assert.equal(snap.extracts.length, beforeExtracts, 'Daily Stream MUST NOT create synthetic extracts');
       assert.ok(digest.totalCount > 0, 'fresh seeded store has real today activity in Living Daily Digest');
-      store.close();
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+      try {
+        await store.close();
+        assert.equal(store.rwkv.isAlive, false);
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
     }
   });
 });

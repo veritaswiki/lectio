@@ -501,15 +501,20 @@ describe('多源公开词典解析、SQLite 缓存、vocab_words.pos 与方案 A
     await withTempDir(async (dir) => {
       const dbPath = path.join(dir, 'symbiote.db');
       const bootstrap = new SymbioteStore(dir);
-      bootstrap.upsertVocab({ word: 'legacy', meaning: '遗留', status: 'learning' });
-      await bootstrap.close();
+      try {
+        bootstrap.upsertVocab({ word: 'legacy', meaning: '遗留', status: 'learning' });
+      } finally {
+        await bootstrap.close();
+      }
 
-      // 回退为 v16 结构：删除 dict_cache 与 vocab_words.pos，user_version 拨回 16
       const raw = new DatabaseSync(dbPath);
-      raw.exec('DROP TABLE IF EXISTS dict_cache');
-      raw.exec('ALTER TABLE vocab_words DROP COLUMN pos');
-      raw.exec('PRAGMA user_version = 16');
-      raw.close();
+      try {
+        raw.exec('DROP TABLE IF EXISTS dict_cache');
+        raw.exec('ALTER TABLE vocab_words DROP COLUMN pos');
+        raw.exec('PRAGMA user_version = 16');
+      } finally {
+        raw.close();
+      }
 
       const store = new SymbioteStore(dir);
       try {
@@ -640,6 +645,7 @@ describe('多源公开词典解析、SQLite 缓存、vocab_words.pos 与方案 A
         }
       } finally {
         await store.close();
+        assert.equal(store.rwkv.isAlive, false);
       }
     }, 'symbiote-v17-');
   });

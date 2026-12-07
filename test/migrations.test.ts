@@ -16,29 +16,35 @@ import {
 
 describe('schema 迁移（PRAGMA user_version）', () => {
   it('v1 老库升级到 v9：补齐全部新列/索引/FTS/词表，保留旧数据，且重复打开幂等', async () => {
-    await withTempDir((dir) => {
+    await withTempDir(async (dir) => {
       const dbPath = path.join(dir, 'symbiote.db');
 
-      // 造一个真实的 v1 老库：先建立初始数据，再删去 v2+ 列并拨回 user_version = 1
       const bootstrap = new SymbioteStore(dir);
-      const seeded = bootstrap.createTopic({
-        title: '迁移前就在的主题',
-        body: '老库正文',
-        priority: 70,
-      });
-      bootstrap.db.close();
+      let seeded: ReturnType<SymbioteStore['createTopic']>;
+      try {
+        seeded = bootstrap.createTopic({
+          title: '迁移前就在的主题',
+          body: '老库正文',
+          priority: 70,
+        });
+      } finally {
+        await bootstrap.close();
+      }
 
       const rollback = new DatabaseSync(dbPath);
-      rollback.exec('DROP INDEX IF EXISTS idx_topics_queue');
-      rollback.exec('ALTER TABLE topics DROP COLUMN last_edited_at');
-      rollback.exec('ALTER TABLE topics DROP COLUMN is_folder');
-      rollback.exec('PRAGMA user_version = 1');
-      const beforeColumns = queryRows<TableColumnRow>(rollback, 'PRAGMA table_info(topics)');
-      assert.ok(
-        !beforeColumns.some((c) => c.name === 'last_edited_at'),
-        '前置条件：v1 库里不该有 last_edited_at',
-      );
-      rollback.close();
+      try {
+        rollback.exec('DROP INDEX IF EXISTS idx_topics_queue');
+        rollback.exec('ALTER TABLE topics DROP COLUMN last_edited_at');
+        rollback.exec('ALTER TABLE topics DROP COLUMN is_folder');
+        rollback.exec('PRAGMA user_version = 1');
+        const beforeColumns = queryRows<TableColumnRow>(rollback, 'PRAGMA table_info(topics)');
+        assert.ok(
+          !beforeColumns.some((c) => c.name === 'last_edited_at'),
+          '前置条件：v1 库里不该有 last_edited_at',
+        );
+      } finally {
+        rollback.close();
+      }
 
       const store = new SymbioteStore(dir);
       let again: SymbioteStore | null = null;
@@ -107,8 +113,15 @@ describe('schema 迁移（PRAGMA user_version）', () => {
         assert.equal(columnsAgain.filter((c) => c.name === 'last_edited_at').length, 1);
         assert.equal(columnsAgain.filter((c) => c.name === 'is_folder').length, 1);
       } finally {
-        again?.db.close();
-        store.db.close();
+        try {
+          if (again) {
+            await again.close();
+            assert.equal(again.rwkv.isAlive, false);
+          }
+        } finally {
+          await store.close();
+          assert.equal(store.rwkv.isAlive, false);
+        }
       }
     }, 'symbiote-migrate-');
   });
@@ -126,41 +139,48 @@ describe('schema 迁移（PRAGMA user_version）', () => {
     await withTempDir(async (dir) => {
       const dbPath = path.join(dir, 'symbiote.db');
       const bootstrap = new SymbioteStore(dir);
-      const target = bootstrap.createTopic({
-        title: '工具一 · 行为预判与动力学总览',
-        body: '核心正文',
-        priority: 80,
-      });
-      const srcTopic = bootstrap.createTopic({
-        title: '目录 MOC',
-        body: '参见 [[01-工具一-行为预判与动力学总览]] 与 [[孤立链接]]',
-        priority: 70,
-      });
-      bootstrap.db
-        .prepare(
-          `INSERT INTO notes (id, numeric_id, topic_id, title, body, tags, revision_count, created_at, updated_at)
-           VALUES ('nte_mig', 2001, ?, '笔记来源', '指向 [[工具一 · 行为预判与动力学总览]]', '', 1, 1000, 1000)`,
-        )
-        .run(target.id);
-      bootstrap.db
-        .prepare(
-          `INSERT INTO topic_blocks (uid, topic_id, ord, text, created_at)
-           VALUES ('blk_orphan_1', 'top_deleted_missing', 0, '孤儿段', 1000)`,
-        )
-        .run();
-      bootstrap.setSetting('read_font_family', 'sans');
-      bootstrap.db.close();
+      let srcTopic: ReturnType<SymbioteStore['createTopic']>;
+      try {
+        const target = bootstrap.createTopic({
+          title: '工具一 · 行为预判与动力学总览',
+          body: '核心正文',
+          priority: 80,
+        });
+        srcTopic = bootstrap.createTopic({
+          title: '目录 MOC',
+          body: '参见 [[01-工具一-行为预判与动力学总览]] 与 [[孤立链接]]',
+          priority: 70,
+        });
+        bootstrap.db
+          .prepare(
+            `INSERT INTO notes (id, numeric_id, topic_id, title, body, tags, revision_count, created_at, updated_at)
+             VALUES ('nte_mig', 2001, ?, '笔记来源', '指向 [[工具一 · 行为预判与动力学总览]]', '', 1, 1000, 1000)`,
+          )
+          .run(target.id);
+        bootstrap.db
+          .prepare(
+            `INSERT INTO topic_blocks (uid, topic_id, ord, text, created_at)
+             VALUES ('blk_orphan_1', 'top_deleted_missing', 0, '孤儿段', 1000)`,
+          )
+          .run();
+        bootstrap.setSetting('read_font_family', 'sans');
+      } finally {
+        await bootstrap.close();
+      }
 
-      // 回滚到 v10 状态（删除 wiki_links 并拨回 user_version = 10）
       const raw = new DatabaseSync(dbPath);
-      raw.exec('DROP TABLE IF EXISTS wiki_links');
-      raw.exec('PRAGMA user_version = 10');
-      raw.close();
+      try {
+        raw.exec('DROP TABLE IF EXISTS wiki_links');
+        raw.exec('PRAGMA user_version = 10');
+      } finally {
+        raw.close();
+      }
 
       const { StoreContext } = await import('../server/db/context.ts');
       const upgraded = new SymbioteStore(dir);
-      const ctxCheck = new StoreContext(dir);
+      let ctxCheck: InstanceType<typeof StoreContext> | null = null;
       try {
+        ctxCheck = new StoreContext(dir);
         const ver = queryRow<PragmaUserVersionRow>(upgraded.db, 'PRAGMA user_version');
         assert.equal(Number(ver?.user_version), SCHEMA_VERSION);
         assert.equal(upgraded.getSetting('read_font_family'), 'sans', '已有设置不应被默认值覆盖');
@@ -190,8 +210,12 @@ describe('schema 迁移（PRAGMA user_version）', () => {
         // 直接调用 migrateToV11 幂等
         migrateToV11(upgraded.db);
       } finally {
-        await ctxCheck.close();
-        upgraded.db.close();
+        try {
+          await ctxCheck?.close();
+        } finally {
+          await upgraded.close();
+          assert.equal(upgraded.rwkv.isAlive, false);
+        }
       }
     }, 'symbiote-v11-');
   });
