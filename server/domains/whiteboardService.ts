@@ -296,8 +296,31 @@ export function updateWhiteboard(
 }
 
 export function deleteWhiteboard(ctx: StoreContext, boardId: string): { deleted: boolean; id: string } {
-  assertBoardExists(ctx, boardId);
-  ctx.stmt('DELETE FROM whiteboards WHERE id = ?').run(boardId);
+  const existing = assertBoardExists(ctx, boardId);
+  const now = Date.now();
+  ctx.db.exec('BEGIN');
+  try {
+    ctx.stmt('UPDATE whiteboards SET parent_id = ?, updated_at = ? WHERE parent_id = ?')
+      .run(existing.parent_id, now, boardId);
+    const subboardItems = ctx
+      .stmt("SELECT id, board_id FROM whiteboard_items WHERE kind = 'subboard' AND ref_id = ?")
+      .all(boardId) as unknown as Array<{ id: string; board_id: string }>;
+    if (subboardItems.length > 0) {
+      const delOrphanEdges = ctx.stmt(
+        'DELETE FROM whiteboard_edges WHERE board_id = ? AND (source_item_id = ? OR target_item_id = ?)',
+      );
+      const delSubItem = ctx.stmt('DELETE FROM whiteboard_items WHERE id = ? AND board_id = ?');
+      for (const item of subboardItems) {
+        delOrphanEdges.run(item.board_id, item.id, item.id);
+        delSubItem.run(item.id, item.board_id);
+      }
+    }
+    ctx.stmt('DELETE FROM whiteboards WHERE id = ?').run(boardId);
+    ctx.db.exec('COMMIT');
+  } catch (err) {
+    ctx.db.exec('ROLLBACK');
+    throw err;
+  }
   return { deleted: true, id: boardId };
 }
 
@@ -362,8 +385,15 @@ export function applyWhiteboardBatch(
 
     if (deleteItemIds.length > 0) {
       const delItem = ctx.stmt('DELETE FROM whiteboard_items WHERE id = ? AND board_id = ?');
+      const delOrphanEdges = ctx.stmt(
+        'DELETE FROM whiteboard_edges WHERE board_id = ? AND (source_item_id = ? OR target_item_id = ?)',
+      );
       for (const id of deleteItemIds) {
-        if (typeof id === 'string' && id.trim()) delItem.run(id.trim(), boardId);
+        if (typeof id === 'string' && id.trim()) {
+          const cleanId = id.trim();
+          delItem.run(cleanId, boardId);
+          delOrphanEdges.run(boardId, cleanId, cleanId);
+        }
       }
     }
 
