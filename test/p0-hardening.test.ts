@@ -45,6 +45,13 @@ import {
 } from '../src/api/http.ts';
 import { CLIENT_EVENTS } from '../src/lib/clientEvents.ts';
 import {
+  buildFallbackWorkspaceSnapshot,
+  clearLocalVault,
+  loadWorkspaceSnapshot,
+  persistWorkspaceSnapshotFromLive,
+  type LocalWorkspaceSnapshot,
+} from '../src/lib/localVaultStore.ts';
+import {
   enqueueOfflineReview,
   flushOfflineReviewQueue,
   isPermanentClientError,
@@ -1138,6 +1145,176 @@ describe('P0 Backend Security, Engine & Cache Hardening', () => {
     } finally {
       clearHttpEtagCache();
       globalThis.fetch = origFetch;
+    }
+  });
+
+  it('offlineReviewQueue 并发 flush 单飞防重放，且 flush 期间新入队复习不会被覆盖丢失', async () => {
+    const storeMap = new Map<string, string>();
+    const fakeStorage = {
+      get length() {
+        return storeMap.size;
+      },
+      key(i: number) {
+        return Array.from(storeMap.keys())[i] ?? null;
+      },
+      getItem(k: string) {
+        return storeMap.has(k) ? storeMap.get(k)! : null;
+      },
+      setItem(k: string, v: string) {
+        storeMap.set(k, v);
+      },
+      removeItem(k: string) {
+        storeMap.delete(k);
+      },
+      clear() {
+        storeMap.clear();
+      },
+    };
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      localStorage: fakeStorage,
+      dispatchEvent() {
+        return true;
+      },
+    };
+
+    try {
+      enqueueOfflineReview({ card_id: 'crd_sf_1', rating: 3, duration_ms: 900 });
+      enqueueOfflineReview({ card_id: 'crd_sf_2', rating: 4, duration_ms: 1100 });
+
+      let releaseFirst: () => void = () => {};
+      const firstStarted = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      let unlockFirst: () => void = () => {};
+      const waitFirst = new Promise<void>((resolve) => {
+        unlockFirst = resolve;
+      });
+
+      const submitted: string[] = [];
+      const submitFn = async (item: { card_id: string }) => {
+        submitted.push(item.card_id);
+        if (item.card_id === 'crd_sf_1') {
+          releaseFirst();
+          await waitFirst;
+        }
+      };
+
+      const p1 = flushOfflineReviewQueue(submitFn);
+      await firstStarted;
+      const p2 = flushOfflineReviewQueue(submitFn);
+      const p3 = flushOfflineReviewQueue(submitFn);
+
+      enqueueOfflineReview({ card_id: 'crd_midflight_3', rating: 2, duration_ms: 700 });
+      unlockFirst();
+
+      const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+      assert.deepEqual(submitted, ['crd_sf_1', 'crd_sf_2']);
+      assert.equal(r1.synced, 2);
+      assert.equal(r2.synced, 2);
+      assert.equal(r3.synced, 2);
+      assert.equal(r1.remaining, 1);
+      assert.deepEqual(
+        readOfflineReviewQueue().map((q) => q.card_id),
+        ['crd_midflight_3'],
+      );
+
+      const secondFlush = await flushOfflineReviewQueue(async (item) => {
+        submitted.push(item.card_id);
+      });
+      assert.equal(secondFlush.synced, 1);
+      assert.equal(secondFlush.remaining, 0);
+      assert.deepEqual(submitted, ['crd_sf_1', 'crd_sf_2', 'crd_midflight_3']);
+      assert.equal(readOfflineReviewQueue().length, 0);
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
+    }
+  });
+
+  it('localVaultStore persistWorkspaceSnapshotFromLive 与 buildFallbackWorkspaceSnapshot 正确往返并拒绝畸形/空快照', async () => {
+    await clearLocalVault();
+    try {
+      assert.equal(buildFallbackWorkspaceSnapshot(null), null);
+      assert.equal(
+        buildFallbackWorkspaceSnapshot({
+          version: 1,
+          saved_at: 1_700_000_000_000,
+          topics: [],
+          cards: [],
+          notes: [],
+          whiteboards: [],
+          outliner_blocks: [],
+        }),
+        null,
+      );
+      assert.equal(
+        buildFallbackWorkspaceSnapshot({
+          version: 1,
+          saved_at: 1_700_000_000_000,
+          topics: [null, { bad: true }],
+          cards: ['not-an-object'],
+          notes: [{ id: '' }],
+          whiteboards: [],
+          outliner_blocks: [],
+        } as LocalWorkspaceSnapshot),
+        null,
+      );
+      assert.equal(
+        buildFallbackWorkspaceSnapshot({
+          version: 2,
+          saved_at: 1_700_000_000_000,
+          topics: [{ id: 'top_1' }],
+          cards: [],
+          notes: [],
+          whiteboards: [],
+          outliner_blocks: [],
+        } as unknown as LocalWorkspaceSnapshot),
+        null,
+      );
+
+      const liveSnap = {
+        topics: [
+          { id: 'top_live_1', title: 'Offline Doc', is_folder: 0, status: 'open' },
+          { id: 'top_live_folder', title: 'Folder', is_folder: 1, status: 'open' },
+        ],
+        cards: [{ id: 'crd_live_1', front: 'Q', back: 'A' }],
+        notes: [{ id: 'note_live_1', title: 'Note 1', body: 'Body' }],
+      } as unknown as Parameters<typeof persistWorkspaceSnapshotFromLive>[0];
+
+      await persistWorkspaceSnapshotFromLive(liveSnap);
+      const cached = await loadWorkspaceSnapshot();
+      assert.ok(cached !== null);
+      const fallback = buildFallbackWorkspaceSnapshot(cached);
+      assert.ok(fallback !== null);
+      assert.equal(fallback.topics.length, 2);
+      assert.equal(fallback.reading_queue.length, 1);
+      assert.equal(fallback.reading_queue[0]!.id, 'top_live_1');
+      assert.equal(fallback.cards.length, 1);
+      assert.equal(fallback.cards_loaded, true);
+      assert.equal(fallback.notes.length, 1);
+      assert.equal(fallback.extracts.length, 0);
+      assert.equal(fallback.engine.degraded, true);
+      assert.equal(fallback.stream.stream_queue.length, 0);
+      assert.equal(fallback.telemetry.total_topics_count, 2);
+      assert.equal(fallback.telemetry.total_cards_count, 1);
+
+      await persistWorkspaceSnapshotFromLive({
+        topics: [{ id: 'top_live_1', title: 'Offline Doc Updated', is_folder: 0, status: 'open' }],
+        cards: [],
+        cards_loaded: false,
+        notes: [{ id: 'note_live_1', title: 'Note 1', body: 'Body' }],
+      } as unknown as Parameters<typeof persistWorkspaceSnapshotFromLive>[0]);
+      const partialFallback = buildFallbackWorkspaceSnapshot(await loadWorkspaceSnapshot());
+      assert.ok(partialFallback !== null);
+      assert.equal(partialFallback.topics.length, 1);
+      assert.equal(partialFallback.cards.length, 1);
+      assert.equal(partialFallback.cards_loaded, true);
+    } finally {
+      await clearLocalVault();
     }
   });
 });

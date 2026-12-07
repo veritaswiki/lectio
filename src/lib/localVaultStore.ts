@@ -6,6 +6,7 @@
  * when `indexedDB` is unavailable (Node tests or restricted private mode).
  */
 import type { SyncEntityType, SyncOp } from '../../shared/causalSync.ts';
+import type { AtomicNote, Card, Topic, WorkspaceSnapshot } from '../../shared/types.ts';
 
 export interface LocalWorkspaceSnapshot {
   version: 1;
@@ -133,7 +134,25 @@ function runIdbRequest<T>(req: IDBRequest<T>): Promise<T> {
 function createIndexedDbAdapter(): VaultStorageAdapter {
   let dbPromise: Promise<IDBDatabase> | null = null;
   const getDb = () => {
-    if (!dbPromise) dbPromise = openVaultDb();
+    if (!dbPromise) {
+      const pending: Promise<IDBDatabase> = openVaultDb().then(
+        (db) => {
+          db.onclose = () => {
+            if (dbPromise === pending) dbPromise = null;
+          };
+          db.onversionchange = () => {
+            if (dbPromise === pending) dbPromise = null;
+            db.close();
+          };
+          return db;
+        },
+        (err: unknown) => {
+          if (dbPromise === pending) dbPromise = null;
+          throw err;
+        },
+      );
+      dbPromise = pending;
+    }
     return dbPromise;
   };
 
@@ -230,6 +249,118 @@ export async function saveWorkspaceSnapshot(
 
 export async function loadWorkspaceSnapshot(): Promise<LocalWorkspaceSnapshot | null> {
   return withFallback((adapter) => adapter.getSnapshot());
+}
+
+function isEntityRecord(value: unknown): value is Record<string, unknown> & { id: string } {
+  return Boolean(
+    value &&
+      typeof value === 'object' &&
+      typeof (value as { id?: unknown }).id === 'string' &&
+      (value as { id: string }).id.length > 0,
+  );
+}
+
+export async function persistWorkspaceSnapshotFromLive(snap: WorkspaceSnapshot): Promise<void> {
+  const existing = snap.cards_loaded === false ? await loadWorkspaceSnapshot().catch(() => null) : null;
+  await saveWorkspaceSnapshot({
+    topics: snap.topics,
+    cards: snap.cards_loaded === false && existing ? existing.cards : snap.cards,
+    notes: snap.notes,
+    whiteboards: existing?.whiteboards ?? [],
+    outliner_blocks: existing?.outliner_blocks ?? [],
+  });
+}
+
+export function buildFallbackWorkspaceSnapshot(
+  cached: LocalWorkspaceSnapshot | null | undefined,
+): WorkspaceSnapshot | null {
+  if (!cached || typeof cached !== 'object' || cached.version !== 1) return null;
+  if (!Array.isArray(cached.topics) || !Array.isArray(cached.cards) || !Array.isArray(cached.notes)) {
+    return null;
+  }
+  const topics = cached.topics.filter(isEntityRecord) as unknown as Topic[];
+  const cards = cached.cards.filter(isEntityRecord) as unknown as Card[];
+  const notes = cached.notes.filter(isEntityRecord) as unknown as AtomicNote[];
+  if (topics.length === 0 && cards.length === 0 && notes.length === 0) return null;
+
+  const savedAt = typeof cached.saved_at === 'number' && Number.isFinite(cached.saved_at)
+    ? cached.saved_at
+    : Date.now();
+  const readingQueue = topics.filter(
+    (t) => !t.is_folder && t.status !== 'archived' && t.status !== 'done',
+  );
+
+  return {
+    engine: {
+      active_mode: 'fsrs-6',
+      requested_mode: 'fsrs-6',
+      effective_mode: 'fsrs-6',
+      degraded: true,
+      degraded_reason: 'offline-local-vault',
+      worker_alive: false,
+      model_name: 'FSRS-6 (Offline Cache)',
+      model_version: 'fsrs',
+      parameter_count: 0,
+      supports_curves: false,
+      gpu_predict_available: false,
+      state_precision: 'fp32',
+      registered_cards: cards.length,
+      processed_review_count: 0,
+      undo_depth: 0,
+      last_latency_ms: 0,
+      data_dir: '',
+      db_path: '',
+      mirror_dir: '',
+      mirror_file_count: 0,
+      available_models: [],
+    },
+    telemetry: {
+      today_dwell_ms: 0,
+      today_topics_advanced: 0,
+      today_extracts_created: 0,
+      today_cards_created: 0,
+      today_reviews_completed: 0,
+      due_topics_count: readingQueue.length,
+      total_topics_count: topics.length,
+      total_extracts_count: 0,
+      total_cards_count: cards.length,
+      cards_from_reading_ratio: 0,
+      daily_reading_budget: 20,
+      target_retention: 0.9,
+      read_font_size: 17,
+      read_leading: 1.85,
+      ui_font_scale: 1,
+      read_font_family: 'serif',
+      read_font_custom_family: '',
+      active_hook_topic_id: null,
+      trash_count: 0,
+      undo_available: 0,
+      redo_available: 0,
+      last_undo_label: null,
+      last_redo_label: null,
+    },
+    topics,
+    reading_queue: readingQueue,
+    extracts: [],
+    cards,
+    cards_loaded: cards.length > 0,
+    stream: {
+      query_timestamp_ms: savedAt,
+      horizon_offset_sec: 0,
+      target_retention: 0.9,
+      include_unseen: true,
+      urgent_cards: [],
+      unseen_cards: [],
+      stable_cards: [],
+      stream_queue: [],
+      urgent_count: 0,
+      unseen_count: 0,
+      stable_count: 0,
+      engine_latency_ms: 0,
+    },
+    notes,
+    external_folders: [],
+  };
 }
 
 export async function enqueueMutation(input: EnqueueMutationInput): Promise<OfflineMutationEntry> {
