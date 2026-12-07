@@ -57,6 +57,18 @@ import {
 
 export { ensureVaultDirs, formatTopicMarkdownContent, formatWhiteboardCanvasContent, sanitizeVaultSegment, walkVaultCanvasFiles, walkVaultFiles };
 
+export function resolveSafeVaultDeletePath(vaultDir: string, rel: string): string | null {
+  if (!rel || rel.includes('\0') || rel.includes('\\') || path.isAbsolute(rel) || path.posix.isAbsolute(rel) || path.win32.isAbsolute(rel)) {
+    return null;
+  }
+  if (rel.split('/').some((seg) => seg === '..')) return null;
+  const resolvedVaultDir = path.resolve(vaultDir);
+  const full = path.resolve(resolvedVaultDir, rel);
+  const prefix = resolvedVaultDir.endsWith(path.sep) ? resolvedVaultDir : `${resolvedVaultDir}${path.sep}`;
+  if (!full.startsWith(prefix)) return null;
+  return full;
+}
+
 export function syncVaultPushData(
   ctx: StoreContext,
   data: {
@@ -159,11 +171,15 @@ export function syncVaultPushData(
   }
   for (const rel of toDelete) {
     if (rel in nextEntries || isOverviewRelPath(rel)) continue;
-    const full = path.join(ctx.vaultDir, rel);
+    const full = resolveSafeVaultDeletePath(ctx.vaultDir, rel);
+    if (!full) continue;
     try {
-      if (fs.existsSync(full)) fs.unlinkSync(full);
+      const st = fs.lstatSync(full);
+      if (!st.isSymbolicLink() && st.isFile()) {
+        fs.unlinkSync(full);
+      }
       ctx.vaultCache.delete(full);
-    } catch { /* ignore */ }
+    } catch {}
   }
 
   syncVaultAssets(ctx.vaultDir, ctx.assetsDir, referencedAssets);
