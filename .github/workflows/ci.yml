@@ -31,6 +31,9 @@ jobs:
       - name: CSS, Architecture, Privacy & Typecheck Gate
         run: npm run check
 
+      - name: UI Bloat, Magic z-index & Raw Syntax Leak Gate
+        run: node scripts/check-ui-bloat-and-zindex.mjs --repo . --strict --max-css-bytes 199680 --max-css-files 6
+
       - name: Production Build
         run: npm run build
 
