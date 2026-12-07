@@ -14,6 +14,7 @@ Lectio is a local-first Incremental Reading, Outliner, Living Daily Stream, JSON
 - **Async loops**: Do not serialize independent requests with `await` in loops (`Promise.all` instead). Truly sequential state machines/transactions (retry backoff, FIFO causal replay, sequential SQLite batch writes) must carry `// pack3-l1-allow: await-in-loop (<reason>)`.
 - **HTML safety**: `dangerouslySetInnerHTML` is forbidden outside `src/ui/RichRenderers.tsx` (KaTeX `renderToString` with `trust: false`).
 - **Python `engine/` (`engine/pyproject.toml`)**: Python 3.11+ typing (`from __future__ import annotations`, `collections.abc`, `X | None`), Ruff `ALL` + `ty` baseline; `eval`/`exec`, `shell=True`, and bare `except:` are forbidden.
+- **Zero prose comments**: production code must contain zero human prose comments (`//`, `/* */`, `#`); rely on self-explanatory naming, types, and structure, keeping ONLY machine-parsed compiler/L1 directives (`// pack3-l1-allow:`, `@ts-*`, `eslint-disable`, `noqa`, `type: ignore`, `SPDX`). Track `total_loc` and non-comment `code_sloc` separately during code-reduction accounting.
 
 ## Architecture, CSS & Privacy Budgets
 - **CSS (`npm run check:css`)**: Total repo CSS `<= 6` files, `<= 195 KB` (`199,680` bytes), single file `<= 1,000L`, `0` `!important`, `0` bare magic `z-index`, `<= 4` `font-family` declarations, `0` `<input type="range">`, `0` duplicate top-level selectors.
