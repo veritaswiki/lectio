@@ -102,20 +102,79 @@ function isRecord(val: unknown): val is Record<string, unknown> {
   return typeof val === 'object' && val !== null && !Array.isArray(val);
 }
 
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const SCHEME_OR_DRIVE_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+const ENCODED_TRAVERSAL_RE = /%(?:2e|2f|5c|00)/i;
+const CAS_SHA256_RE = /^cas:\/\/sha256\/[0-9a-f]{64}$/;
+
 function isSafeHttpUrl(raw: string): boolean {
+  if (CONTROL_CHAR_RE.test(raw)) return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
   try {
-    const parsed = new URL(raw);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    if (parsed.username !== '' || parsed.password !== '') return false;
+    return true;
   } catch {
     return false;
   }
 }
 
+function hasUnsafeCanvasPath(value: string): boolean {
+  if (!value || value.startsWith('/') || value.includes('\\')) return true;
+  if (CONTROL_CHAR_RE.test(value) || SCHEME_OR_DRIVE_RE.test(value)) return true;
+  if (ENCODED_TRAVERSAL_RE.test(value)) return true;
+  return value.split('/').some((seg) => seg === '' || seg === '.' || seg === '..');
+}
+
 function isSafeCanvasFilePath(raw: string): boolean {
+  if (CONTROL_CHAR_RE.test(raw)) return false;
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.includes('\0') || trimmed.includes('\\')) return false;
-  if (trimmed.startsWith('cas://sha256/')) return /^cas:\/\/sha256\/[0-9a-f]{64}$/.test(trimmed);
-  return !trimmed.split('/').some((seg) => seg === '..');
+  if (!trimmed) return false;
+  if (trimmed.startsWith('cas://sha256/')) return CAS_SHA256_RE.test(trimmed);
+  if (hasUnsafeCanvasPath(trimmed)) return false;
+  try {
+    const decoded = decodeURIComponent(trimmed);
+    if (decoded !== trimmed && hasUnsafeCanvasPath(decoded)) return false;
+  } catch {
+  }
+  return true;
+}
+
+function isSafeMediaContent(raw: string): boolean {
+  if (isSafeHttpUrl(raw)) return true;
+  const hashIdx = raw.indexOf('#');
+  if (hashIdx > 0) {
+    const basePath = raw.slice(0, hashIdx);
+    const fragment = raw.slice(hashIdx);
+    return !CONTROL_CHAR_RE.test(fragment) && isSafeCanvasFilePath(basePath);
+  }
+  return isSafeCanvasFilePath(raw);
+}
+
+function parseChildSummaries(raw: unknown): WhiteboardSummary[] {
+  if (!Array.isArray(raw)) return [];
+  const out: WhiteboardSummary[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue;
+    if (typeof entry.id !== 'string' || entry.id.trim().length === 0) continue;
+    if (typeof entry.title !== 'string') continue;
+    out.push({
+      id: entry.id,
+      title: entry.title,
+      parent_id: typeof entry.parent_id === 'string' ? entry.parent_id : null,
+      viewport_x: finiteOr(entry.viewport_x, 0),
+      viewport_y: finiteOr(entry.viewport_y, 0),
+      viewport_zoom: finiteOr(entry.viewport_zoom, 1),
+      item_count: Math.trunc(finiteOr(entry.item_count, 0)),
+      section_count: Math.trunc(finiteOr(entry.section_count, 0)),
+      edge_count: Math.trunc(finiteOr(entry.edge_count, 0)),
+      created_at: finiteOr(entry.created_at, 0),
+      updated_at: finiteOr(entry.updated_at, 0),
+    });
+  }
+  return out;
 }
 
 function fromCanvasColor(color: string | undefined, fallback: WhiteboardColor = 'default'): WhiteboardColor {
@@ -162,7 +221,7 @@ export function validateJsonCanvas(doc: unknown): { ok: boolean; errors: string[
     if (raw.type === 'text' && typeof raw.text !== 'string') errors.push(`nodes[${i}].text must be a string`);
     if (raw.type === 'file') {
       if (typeof raw.file !== 'string' || !isSafeCanvasFilePath(raw.file)) errors.push(`nodes[${i}].file must be a safe path`);
-      if (raw.subpath !== undefined && (typeof raw.subpath !== 'string' || !raw.subpath.startsWith('#'))) errors.push(`nodes[${i}].subpath must start with "#"`);
+      if (raw.subpath !== undefined && (typeof raw.subpath !== 'string' || !raw.subpath.startsWith('#') || CONTROL_CHAR_RE.test(raw.subpath))) errors.push(`nodes[${i}].subpath must start with "#"`);
     }
     if (raw.type === 'link' && (typeof raw.url !== 'string' || !isSafeHttpUrl(raw.url))) {
       errors.push(`nodes[${i}].url must be a valid http(s) URL`);
@@ -298,12 +357,31 @@ export function jsonCanvasToWhiteboard(doc: unknown, fallbackId = 'wbd_canvas'):
       node.type === 'text' ? 'text' : node.type === 'link' ? 'media' : node.file.toLowerCase().endsWith('.canvas') ? 'subboard' : 'media';
     const inferredContent =
       node.type === 'text' ? node.text : node.type === 'link' ? node.url : node.subpath ? `${node.file}${node.subpath}` : node.file;
+    const resolvedKind = pick(meta?.kind, VALID_KINDS, inferredKind);
+    const isPathBoundKind = resolvedKind === 'media' || resolvedKind === 'subboard';
+    const fallbackRefId = node.type === 'file' ? node.file : null;
+    const rawMetaRefId = meta?.ref_id !== undefined ? (meta.ref_id ? String(meta.ref_id) : null) : undefined;
+    const resolvedRefId =
+      rawMetaRefId === undefined
+        ? fallbackRefId
+        : rawMetaRefId === null
+          ? null
+          : isPathBoundKind && !isSafeCanvasFilePath(rawMetaRefId)
+            ? fallbackRefId
+            : rawMetaRefId;
+    const safeFallbackContent = isPathBoundKind && !isSafeMediaContent(inferredContent) ? '' : inferredContent;
+    const resolvedContent =
+      typeof meta?.content === 'string'
+        ? isPathBoundKind && !isSafeMediaContent(meta.content)
+          ? safeFallbackContent
+          : meta.content
+        : safeFallbackContent;
     items.push({
-      id: node.id, board_id: boardId, kind: pick(meta?.kind, VALID_KINDS, inferredKind),
-      ref_id: meta?.ref_id !== undefined ? (meta.ref_id ? String(meta.ref_id) : null) : (node.type === 'file' ? node.file : null),
+      id: node.id, board_id: boardId, kind: resolvedKind,
+      ref_id: resolvedRefId,
       x: node.x, y: node.y, width: node.width, height: node.height,
       color: pick(meta?.color, VALID_COLORS, fromCanvasColor(node.color, 'default')),
-      content: typeof meta?.content === 'string' ? meta.content : inferredContent,
+      content: resolvedContent,
       z_index: Math.trunc(finiteOr(meta?.z_index, 0)), collapsed: Boolean(meta?.collapsed),
       created_at: finiteOr(meta?.created_at, 0), updated_at: finiteOr(meta?.updated_at, 0),
     });
@@ -321,9 +399,7 @@ export function jsonCanvasToWhiteboard(doc: unknown, fallbackId = 'wbd_canvas'):
     };
   });
 
-  const children = isRecord(canvas.lectio) && Array.isArray(canvas.lectio.children)
-    ? (canvas.lectio.children as WhiteboardSummary[])
-    : [];
+  const children = isRecord(canvas.lectio) ? parseChildSummaries(canvas.lectio.children) : [];
 
   return {
     board: {
