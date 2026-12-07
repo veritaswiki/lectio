@@ -151,22 +151,29 @@ function findEocdOffset(buf: Buffer): number {
 export function extractZipArchive(buf: Buffer, limits?: ZipExtractLimits): ZipReadEntry[] {
   const maxEntries = limits?.maxEntries ?? 500;
   const maxTotalBytes = limits?.maxTotalBytes ?? 64 * 1024 * 1024;
+  const maxTotalRecords = Math.max(maxEntries * 4, maxEntries + 64);
   const eocdPos = findEocdOffset(buf);
   if (eocdPos < 0) throw new ValidationError('无效或损坏的 ZIP 归档文件');
 
   const totalRecords = buf.readUInt16LE(eocdPos + 10);
+  if (totalRecords > maxTotalRecords) {
+    throw new ValidationError(`ZIP 中央目录记录数超过安全上限 (${maxTotalRecords})`);
+  }
   const cdSize = buf.readUInt32LE(eocdPos + 12);
   const cdOffset = buf.readUInt32LE(eocdPos + 16);
-  if (cdOffset + cdSize > buf.length) throw new ValidationError('ZIP 中央目录偏移越界');
+  const cdEnd = cdOffset + cdSize;
+  if (cdEnd > buf.length) throw new ValidationError('ZIP 中央目录偏移越界');
 
   const results: ZipReadEntry[] = [];
+  const seenPaths = new Set<string>();
   let totalBytes = 0;
   let pos = cdOffset;
 
   for (let i = 0; i < totalRecords; i++) {
-    if (pos + 46 > buf.length || buf.readUInt32LE(pos) !== SIG_CENTRAL_HEADER) {
+    if (pos + 46 > cdEnd || buf.readUInt32LE(pos) !== SIG_CENTRAL_HEADER) {
       throw new ValidationError('ZIP 中央目录记录损坏');
     }
+    const generalFlag = buf.readUInt16LE(pos + 8);
     const method = buf.readUInt16LE(pos + 10);
     const expectedCrc = buf.readUInt32LE(pos + 16);
     const compSize = buf.readUInt32LE(pos + 20);
@@ -174,23 +181,48 @@ export function extractZipArchive(buf: Buffer, limits?: ZipExtractLimits): ZipRe
     const nameLen = buf.readUInt16LE(pos + 28);
     const extraLen = buf.readUInt16LE(pos + 30);
     const commentLen = buf.readUInt16LE(pos + 32);
+    const externalAttrs = buf.readUInt32LE(pos + 38);
     const localOffset = buf.readUInt32LE(pos + 42);
     const headerEnd = pos + 46 + nameLen + extraLen + commentLen;
-    if (headerEnd > buf.length) throw new ValidationError('ZIP 文件名字段越界');
+    if (headerEnd > cdEnd) throw new ValidationError('ZIP 文件名字段越界');
 
     const rawName = buf.subarray(pos + 46, pos + 46 + nameLen).toString('utf8');
     pos = headerEnd;
+    if ((generalFlag & 0x0001) !== 0) {
+      throw new ValidationError(`ZIP 拒绝加密条目: ${rawName}`);
+    }
+    if (((externalAttrs >>> 16) & 0o170000) === 0o120000) {
+      throw new ValidationError(`ZIP 拒绝符号链接条目: ${rawName}`);
+    }
     const cleanPath = sanitizeExtractedPath(rawName);
     if (!cleanPath) continue;
+
+    const normalizedKey = cleanPath.toLowerCase();
+    if (seenPaths.has(normalizedKey)) {
+      throw new ValidationError(`ZIP 包含重复路径条目: ${cleanPath}`);
+    }
+    seenPaths.add(normalizedKey);
 
     if (results.length + 1 > maxEntries) {
       throw new ValidationError(`ZIP 内文件数量超过上限 (${maxEntries})`);
     }
-    if (uncompSize > maxTotalBytes || totalBytes + uncompSize > maxTotalBytes) {
+    const remainingBytes = maxTotalBytes - totalBytes;
+    if (uncompSize > remainingBytes) {
       throw new ValidationError('ZIP 解压后总体积超过安全上限');
+    }
+    if (method === 0) {
+      if (compSize > remainingBytes) {
+        throw new ValidationError('ZIP 解压后总体积超过安全上限');
+      }
+      if (compSize !== uncompSize) {
+        throw new ValidationError(`ZIP 存储条目体积字段不一致: ${cleanPath}`);
+      }
     }
     if (localOffset + 30 > buf.length || buf.readUInt32LE(localOffset) !== SIG_LOCAL_HEADER) {
       throw new ValidationError(`ZIP 本地文件头损坏: ${cleanPath}`);
+    }
+    if ((buf.readUInt16LE(localOffset + 6) & 0x0001) !== 0) {
+      throw new ValidationError(`ZIP 拒绝加密条目: ${cleanPath}`);
     }
     const dataStart = localOffset + 30 + buf.readUInt16LE(localOffset + 26) + buf.readUInt16LE(localOffset + 28);
     const dataEnd = dataStart + compSize;
@@ -202,7 +234,7 @@ export function extractZipArchive(buf: Buffer, limits?: ZipExtractLimits): ZipRe
       data = Buffer.from(slice);
     } else if (method === 8) {
       try {
-        data = zlib.inflateRawSync(slice, { maxOutputLength: maxTotalBytes - totalBytes });
+        data = zlib.inflateRawSync(slice, { maxOutputLength: remainingBytes });
       } catch {
         throw new ValidationError(`ZIP 条目解压失败或超过安全体积上限: ${cleanPath}`);
       }
@@ -210,6 +242,9 @@ export function extractZipArchive(buf: Buffer, limits?: ZipExtractLimits): ZipRe
       throw new ValidationError(`不支持的 ZIP 压缩算法 (${method}): ${cleanPath}`);
     }
 
+    if (data.length !== uncompSize) {
+      throw new ValidationError(`ZIP 条目解压体积与声明不符: ${cleanPath}`);
+    }
     totalBytes += data.length;
     if (totalBytes > maxTotalBytes) throw new ValidationError('ZIP 解压后总体积超过安全上限');
     if (crc32(data) !== expectedCrc) throw new ValidationError(`ZIP 条目 CRC32 校验失败: ${cleanPath}`);

@@ -4,6 +4,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import zlib from 'node:zlib';
 import { saveAsset } from '../server/assets.ts';
 import { createApiHandler } from '../server/router.ts';
 import { cleanImportedTitle } from '../server/vault/clipperAndConverters.ts';
@@ -13,7 +14,8 @@ import {
   migrateLegacyVaultLayout,
   sanitizeDeterministicVaultId,
 } from '../server/vault/vaultFormat.ts';
-import { createZipArchive, extractZipArchive } from '../server/vault/zipArchive.ts';
+import { archiveSourceFile } from '../server/vault/vaultClipAndExport.ts';
+import { crc32, createZipArchive, extractZipArchive } from '../server/vault/zipArchive.ts';
 import type {
   ChapterImportResult,
   ChapterPlanPayload,
@@ -714,6 +716,198 @@ describe('Progressive L0/L1/L2 + LLM Wiki 本地 Markdown Vault 与统一 I/O �
       assert.equal(deletionAfter.difficulty, reviewedDeletion.difficulty);
       assert.equal(deletionAfter.due_at, reviewedDeletion.due_at);
       assert.equal(deletionAfter.last_review_at, reviewedDeletion.last_review_at);
+    });
+  });
+
+  it('ZIP 安全加固：正常往返通过，并拦截 STORED OOM 伪造、symlink、加密、归一化重名、中央目录越界与跳过条目 DoS', () => {
+    interface RawZipEntrySpec {
+      name: string;
+      payload: Buffer;
+      method?: number;
+      generalFlag?: number;
+      externalAttrs?: number;
+      compSize?: number;
+      uncompSize?: number;
+      crc?: number;
+    }
+
+    const buildCustomZip = (
+      specs: RawZipEntrySpec[],
+      opts?: { cdSizeOverride?: number; totalRecordsOverride?: number },
+    ): Buffer => {
+      const localParts: Buffer[] = [];
+      const centralParts: Buffer[] = [];
+      let localOffset = 0;
+      for (const spec of specs) {
+        const nameBuf = Buffer.from(spec.name, 'utf8');
+        const method = spec.method ?? 0;
+        const generalFlag = spec.generalFlag ?? 0x0800;
+        const compSize = spec.compSize ?? spec.payload.length;
+        const uncompSize = spec.uncompSize ?? spec.payload.length;
+        const crc = spec.crc ?? crc32(spec.payload);
+        const externalAttrs = spec.externalAttrs ?? 0;
+
+        const lfh = Buffer.alloc(30 + nameBuf.length);
+        lfh.writeUInt32LE(0x04034b50, 0);
+        lfh.writeUInt16LE(20, 4);
+        lfh.writeUInt16LE(generalFlag, 6);
+        lfh.writeUInt16LE(method, 8);
+        lfh.writeUInt32LE(crc, 14);
+        lfh.writeUInt32LE(compSize, 18);
+        lfh.writeUInt32LE(uncompSize, 22);
+        lfh.writeUInt16LE(nameBuf.length, 26);
+        nameBuf.copy(lfh, 30);
+
+        const cdh = Buffer.alloc(46 + nameBuf.length);
+        cdh.writeUInt32LE(0x02014b50, 0);
+        cdh.writeUInt16LE(0x0314, 4);
+        cdh.writeUInt16LE(20, 6);
+        cdh.writeUInt16LE(generalFlag, 8);
+        cdh.writeUInt16LE(method, 10);
+        cdh.writeUInt32LE(crc, 16);
+        cdh.writeUInt32LE(compSize, 20);
+        cdh.writeUInt32LE(uncompSize, 24);
+        cdh.writeUInt16LE(nameBuf.length, 28);
+        cdh.writeUInt32LE(externalAttrs, 38);
+        cdh.writeUInt32LE(localOffset, 42);
+        nameBuf.copy(cdh, 46);
+
+        localParts.push(lfh, spec.payload);
+        centralParts.push(cdh);
+        localOffset += lfh.length + spec.payload.length;
+      }
+
+      const centralBuf = Buffer.concat(centralParts);
+      const eocd = Buffer.alloc(22);
+      eocd.writeUInt32LE(0x06054b50, 0);
+      const totalRecords = opts?.totalRecordsOverride ?? specs.length;
+      eocd.writeUInt16LE(totalRecords, 8);
+      eocd.writeUInt16LE(totalRecords, 10);
+      eocd.writeUInt32LE(opts?.cdSizeOverride ?? centralBuf.length, 12);
+      eocd.writeUInt32LE(localOffset, 16);
+      return Buffer.concat([...localParts, centralBuf, eocd]);
+    };
+
+    const roundtripZip = createZipArchive([
+      { path: 'notes/a.md', data: '# A\nhello' },
+      { path: 'notes/empty.md', data: '' },
+    ]);
+    const roundtripOut = extractZipArchive(roundtripZip);
+    assert.equal(roundtripOut.length, 2);
+    assert.equal(roundtripOut[0]!.path, 'notes/a.md');
+    assert.equal(roundtripOut[0]!.data.toString('utf8'), '# A\nhello');
+    assert.equal(roundtripOut[1]!.path, 'notes/empty.md');
+    assert.equal(roundtripOut[1]!.data.length, 0);
+
+    const storedOomZip = buildCustomZip([
+      {
+        name: 'notes/bomb.md',
+        payload: Buffer.alloc(128, 0x41),
+        method: 0,
+        compSize: 128,
+        uncompSize: 0,
+      },
+    ]);
+    assert.throws(() => extractZipArchive(storedOomZip, { maxTotalBytes: 32 }), /安全上限|体积/);
+
+    const storedMismatchZip = buildCustomZip([
+      {
+        name: 'notes/mismatch.md',
+        payload: Buffer.from('abcdef', 'utf8'),
+        method: 0,
+        compSize: 6,
+        uncompSize: 2,
+      },
+    ]);
+    assert.throws(() => extractZipArchive(storedMismatchZip, { maxTotalBytes: 1024 }), /体积字段不一致/);
+
+    const deflateRaw = Buffer.from('real inflated payload', 'utf8');
+    const deflateMismatchZip = buildCustomZip([
+      {
+        name: 'notes/deflate-fake.md',
+        payload: zlib.deflateRawSync(deflateRaw),
+        method: 8,
+        uncompSize: 4,
+        crc: crc32(deflateRaw),
+      },
+    ]);
+    assert.throws(() => extractZipArchive(deflateMismatchZip, { maxTotalBytes: 1024 }), /解压体积与声明不符/);
+
+    const symlinkZip = buildCustomZip([
+      {
+        name: 'notes/link.md',
+        payload: Buffer.from('../target-outside.md', 'utf8'),
+        externalAttrs: (0o120777 << 16) >>> 0,
+      },
+    ]);
+    assert.throws(() => extractZipArchive(symlinkZip), /符号链接/);
+
+    const encryptedZip = buildCustomZip([
+      {
+        name: 'notes/secret.md',
+        payload: Buffer.from('ciphertext', 'utf8'),
+        generalFlag: 0x0801,
+      },
+    ]);
+    assert.throws(() => extractZipArchive(encryptedZip), /加密/);
+
+    const dupDotZip = buildCustomZip([
+      { name: 'notes/a.md', payload: Buffer.from('first', 'utf8') },
+      { name: 'notes/./a.md', payload: Buffer.from('second', 'utf8') },
+    ]);
+    assert.throws(() => extractZipArchive(dupDotZip), /重复路径/);
+
+    const dupCaseZip = buildCustomZip([
+      { name: 'notes/a.md', payload: Buffer.from('first', 'utf8') },
+      { name: 'notes\\A.md', payload: Buffer.from('second', 'utf8') },
+    ]);
+    assert.throws(() => extractZipArchive(dupCaseZip), /重复路径/);
+
+    const validSingle = buildCustomZip([{ name: 'notes/ok.md', payload: Buffer.from('ok', 'utf8') }]);
+    const cdSizeOffset = validSingle.length - 10;
+    const origCdSize = validSingle.readUInt32LE(cdSizeOffset);
+    validSingle.writeUInt32LE(origCdSize - 4, cdSizeOffset);
+    assert.throws(() => extractZipArchive(validSingle), /文件名字段越界|中央目录记录损坏/);
+
+    const skippedFloodZip = buildCustomZip(
+      Array.from({ length: 70 }, (_, idx) => ({
+        name: `dir_${idx}/`,
+        payload: Buffer.alloc(0),
+      })),
+    );
+    assert.throws(() => extractZipArchive(skippedFloodZip, { maxEntries: 1 }), /中央目录记录数超过安全上限/);
+  });
+
+  it('archiveSourceFile 扩展名路径穿越防护：拒绝恶意 ext 并保持 html/csv/json 正常归档', async () => {
+    await withTempStore(async (store) => {
+      await store.resetWorkspace(false);
+      const badExts = [
+        '../evil',
+        'html/../../../evil',
+        'html\\evil',
+        'html\0png',
+        '',
+        '.',
+        '..html',
+        'toolongextension123',
+      ];
+      for (const badExt of badExts) {
+        assert.throws(
+          () => archiveSourceFile(store.vaultDir, 'uploads', 'sample', badExt, 'payload'),
+          /非法.*扩展名|路径越界/,
+        );
+      }
+      assert.ok(!fs.existsSync(path.join(store.vaultDir, 'evil')));
+
+      const htmlRel = archiveSourceFile(store.vaultDir, 'clippings', 'Clip Doc', 'html', '<p>hi</p>');
+      const csvRel = archiveSourceFile(store.vaultDir, 'uploads', 'Data Set', '.csv', 'a,b\n1,2');
+      const jsonRel = archiveSourceFile(store.vaultDir, 'uploads', 'Deck', 'JSON', '{"ok":true}');
+      assert.match(htmlRel, /^raw\/clippings\/.+--[0-9a-f]{8}\.html$/);
+      assert.match(csvRel, /^raw\/uploads\/.+--[0-9a-f]{8}\.csv$/);
+      assert.match(jsonRel, /^raw\/uploads\/.+--[0-9a-f]{8}\.json$/);
+      assert.ok(fs.existsSync(path.join(store.vaultDir, htmlRel)));
+      assert.ok(fs.existsSync(path.join(store.vaultDir, csvRel)));
+      assert.ok(fs.existsSync(path.join(store.vaultDir, jsonRel)));
     });
   });
 });

@@ -25,6 +25,19 @@ interface AnkiExportRow extends JoinedCardRow {
   note_tags: string | null;
 }
 
+const SAFE_ARCHIVE_EXT_RE = /^[a-z0-9]{1,16}$/;
+
+function sanitizeArchiveExt(rawExt: string): string {
+  if (typeof rawExt !== 'string' || rawExt.includes('\0') || rawExt.includes('/') || rawExt.includes('\\')) {
+    throw new ValidationError('非法的归档文件扩展名');
+  }
+  const cleaned = rawExt.trim().replace(/^\./, '').toLowerCase();
+  if (!SAFE_ARCHIVE_EXT_RE.test(cleaned)) {
+    throw new ValidationError('非法的归档文件扩展名');
+  }
+  return cleaned;
+}
+
 export function archiveSourceFile(
   vaultDir: string,
   subDir: 'uploads' | 'clippings',
@@ -32,11 +45,16 @@ export function archiveSourceFile(
   ext: string,
   data: Buffer | string,
 ): string {
+  const safeExt = sanitizeArchiveExt(ext);
   const buf = typeof data === 'string' ? Buffer.from(data, 'utf8') : data;
   const sha8 = crypto.createHash('sha1').update(buf).digest('hex').slice(0, 8);
   const slug = sanitizeVaultSegment(cleanImportedTitle(baseName), 'source').slice(0, 48);
-  const relPath = `raw/${subDir}/${slug}--${sha8}.${ext.replace(/^\./, '')}`;
-  const full = path.join(vaultDir, relPath);
+  const relPath = `raw/${subDir}/${slug}--${sha8}.${safeExt}`;
+  const allowedDir = path.resolve(vaultDir, 'raw', subDir);
+  const full = path.resolve(vaultDir, relPath);
+  if (full === allowedDir || !full.startsWith(`${allowedDir}${path.sep}`)) {
+    throw new ValidationError('归档路径越界，已拒绝写入');
+  }
   fs.mkdirSync(path.dirname(full), { recursive: true });
   fs.writeFileSync(full, buf);
   return relPath;
