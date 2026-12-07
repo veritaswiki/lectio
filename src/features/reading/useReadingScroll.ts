@@ -41,8 +41,13 @@ export function useReadingScroll({
   const offsetsRef = useRef<number[] | null>(null);
   const rafRef = useRef<number | null>(null);
   const blockSettleTimerRef = useRef<number | null>(null);
+  const jumpHighlightTimerRef = useRef<number | null>(null);
+  const jumpHighlightElRef = useRef<HTMLElement | null>(null);
+  const jumpRafRef = useRef<number | null>(null);
+  const restoreRafRef = useRef<number | null>(null);
   const pendingBlockRef = useRef<number>(initialReadOffset);
   const prevTopicIdRef = useRef<string | null>(topicId);
+  const activeTopicIdRef = useRef<string | null>(topicId);
 
   const [currentBlock, setCurrentBlock] = useState(initialReadOffset);
   const [scrollState, setScrollState] = useState<ScrollProgressState>({
@@ -52,27 +57,80 @@ export function useReadingScroll({
   });
   const [isScrolledDeep, setIsScrolledDeep] = useState(false);
 
+  const clearPendingScrollWork = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (blockSettleTimerRef.current !== null) {
+      window.clearTimeout(blockSettleTimerRef.current);
+      blockSettleTimerRef.current = null;
+    }
+    if (jumpHighlightTimerRef.current !== null) {
+      window.clearTimeout(jumpHighlightTimerRef.current);
+      jumpHighlightTimerRef.current = null;
+    }
+    if (jumpHighlightElRef.current) {
+      jumpHighlightElRef.current.classList.remove('is-anchor-hit');
+      jumpHighlightElRef.current = null;
+    }
+    if (jumpRafRef.current !== null) {
+      cancelAnimationFrame(jumpRafRef.current);
+      jumpRafRef.current = null;
+    }
+    if (restoreRafRef.current !== null) {
+      cancelAnimationFrame(restoreRafRef.current);
+      restoreRafRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
+    activeTopicIdRef.current = topicId;
     if (prevTopicIdRef.current === topicId) return;
     prevTopicIdRef.current = topicId;
+    clearPendingScrollWork();
+    pendingBlockRef.current = initialReadOffset;
     setCurrentBlock(initialReadOffset);
     setScrollState({ ratio: 0, scrollable: false, percent: 0 });
     setIsScrolledDeep(false);
     offsetsRef.current = null;
-  }, [topicId, initialReadOffset]);
+
+    const wrap = scrollRef.current;
+    if (!wrap) return;
+    if (initialReadOffset <= 0) {
+      wrap.scrollTop = 0;
+      if (progressFillRef.current) {
+        progressFillRef.current.style.setProperty('--progress', '0');
+      }
+      return;
+    }
+
+    const targetTopicId = topicId;
+    const targetBlock = initialReadOffset;
+    restoreRafRef.current = requestAnimationFrame(() => {
+      restoreRafRef.current = null;
+      if (activeTopicIdRef.current !== targetTopicId) return;
+      const container = scrollRef.current;
+      if (!container) return;
+      const el = container.querySelector<HTMLElement>(`[data-block-index="${targetBlock}"]`);
+      if (el) {
+        container.scrollTo({ top: Math.max(0, el.offsetTop - 24), behavior: 'auto' });
+        return;
+      }
+      const prose = proseRef.current;
+      const virtHandle = prose ? VIRTUAL_BLOCKS_HANDLES.get(prose) : undefined;
+      if (!prose || !virtHandle) return;
+      const targetTop = Math.max(0, prose.offsetTop + virtHandle.getBlockOffset(targetBlock) - 24);
+      virtHandle.ensureIndexVisible(targetBlock);
+      container.scrollTo({ top: targetTop, behavior: 'auto' });
+    });
+  }, [topicId, initialReadOffset, clearPendingScrollWork, proseRef]);
 
   useEffect(() => {
     return () => {
-      if (rafRef.current !== null) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
-      if (blockSettleTimerRef.current !== null) {
-        window.clearTimeout(blockSettleTimerRef.current);
-        blockSettleTimerRef.current = null;
-      }
+      clearPendingScrollWork();
     };
-  }, []);
+  }, [clearPendingScrollWork]);
 
   const measureOffsets = useCallback(() => {
     const prose = proseRef.current;
@@ -95,13 +153,14 @@ export function useReadingScroll({
       ? virtHandle.getBlockIndexAtOffset(Math.max(0, wrap.scrollTop + 96 - prose.offsetTop))
       : findCurrentBlock(offsetsRef.current ?? measureOffsets(), wrap.scrollTop + 96);
     if (virtHandle) {
-      // Defer React currentBlock state commit until scroll settles so active scroll frames skip full ReadingAtelier re-renders
+      const scheduledTopicId = activeTopicIdRef.current;
       pendingBlockRef.current = nextBlock;
       if (blockSettleTimerRef.current !== null) {
         window.clearTimeout(blockSettleTimerRef.current);
       }
       blockSettleTimerRef.current = window.setTimeout(() => {
         blockSettleTimerRef.current = null;
+        if (activeTopicIdRef.current !== scheduledTopicId) return;
         const settled = pendingBlockRef.current;
         setCurrentBlock((prev) => (prev === settled ? prev : settled));
       }, 110);
@@ -164,13 +223,33 @@ export function useReadingScroll({
   const jumpToBlock = useCallback((idx: number) => {
     const wrap = scrollRef.current;
     if (!wrap) return;
+    if (jumpRafRef.current !== null) {
+      cancelAnimationFrame(jumpRafRef.current);
+      jumpRafRef.current = null;
+    }
+    const targetTopicId = activeTopicIdRef.current;
     const highlightBlock = (el: HTMLElement) => {
       wrap.scrollTo({ top: Math.max(0, el.offsetTop - 24), behavior: scrollBehavior() });
+      pendingBlockRef.current = idx;
       setCurrentBlock(idx);
+      if (jumpHighlightTimerRef.current !== null) {
+        window.clearTimeout(jumpHighlightTimerRef.current);
+        jumpHighlightTimerRef.current = null;
+      }
+      if (jumpHighlightElRef.current && jumpHighlightElRef.current !== el) {
+        jumpHighlightElRef.current.classList.remove('is-anchor-hit');
+      }
       el.classList.remove('is-anchor-hit');
       void el.offsetWidth;
       el.classList.add('is-anchor-hit');
-      window.setTimeout(() => el.classList.remove('is-anchor-hit'), 720);
+      jumpHighlightElRef.current = el;
+      jumpHighlightTimerRef.current = window.setTimeout(() => {
+        jumpHighlightTimerRef.current = null;
+        if (jumpHighlightElRef.current === el) {
+          jumpHighlightElRef.current = null;
+        }
+        el.classList.remove('is-anchor-hit');
+      }, 720);
     };
 
     const el = wrap.querySelector<HTMLElement>(`[data-block-index="${idx}"]`);
@@ -185,8 +264,11 @@ export function useReadingScroll({
     const targetTop = Math.max(0, prose.offsetTop + virtHandle.getBlockOffset(idx) - 24);
     virtHandle.ensureIndexVisible(idx);
     wrap.scrollTo({ top: targetTop, behavior: 'auto' });
+    pendingBlockRef.current = idx;
     setCurrentBlock(idx);
-    requestAnimationFrame(() => {
+    jumpRafRef.current = requestAnimationFrame(() => {
+      jumpRafRef.current = null;
+      if (activeTopicIdRef.current !== targetTopicId) return;
       const mounted = wrap.querySelector<HTMLElement>(`[data-block-index="${idx}"]`);
       if (mounted) highlightBlock(mounted);
     });
