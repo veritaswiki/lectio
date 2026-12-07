@@ -20,7 +20,7 @@ describe('Wave 6 — SSRF Fail-Closed Guard & Local-First Forward Compatibility'
       'javascript:alert(1)',
       'http://user:pass@example.com/secret',
       'http://127.0.0.1:8080/admin',
-      'http://localhost:19420/healthz',
+      'http://localhost:3000/healthz',
       'http://sub.localhost/api',
       'http://printer.local/',
       'http://0.0.0.0/',
