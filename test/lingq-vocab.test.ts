@@ -32,15 +32,20 @@ import {
 
 describe('LingQ 1–5 熟悉度、多语种分词、离线词典与批量标熟', () => {
   it('Schema v10 迁移：老 v9 库平滑补齐 level 列（known -> 5，其余 -> 1）且幂等', async () => {
-    await withTempDir((dir) => {
+    await withTempDir(async (dir) => {
       const dbPath = path.join(dir, 'symbiote.db');
       const initStore = new SymbioteStore(dir);
-      const wKnown = initStore.upsertVocab({ word: 'retention', status: 'known' });
-      const wLearning = initStore.upsertVocab({ word: 'retrievability', status: 'learning' });
-      const wNew = initStore.upsertVocab({ word: 'ephemeral', status: 'new' });
-      initStore.db.close();
+      let wKnown!: ReturnType<SymbioteStore['upsertVocab']>;
+      let wLearning!: ReturnType<SymbioteStore['upsertVocab']>;
+      let wNew!: ReturnType<SymbioteStore['upsertVocab']>;
+      try {
+        wKnown = initStore.upsertVocab({ word: 'retention', status: 'known' });
+        wLearning = initStore.upsertVocab({ word: 'retrievability', status: 'learning' });
+        wNew = initStore.upsertVocab({ word: 'ephemeral', status: 'new' });
+      } finally {
+        await initStore.close();
+      }
 
-      // 回退为真实 v9 结构（去掉 level 列并把 user_version 拨回 9）
       const raw = new DatabaseSync(dbPath);
       raw.exec('ALTER TABLE vocab_words DROP COLUMN level');
       raw.exec('PRAGMA user_version = 9');
@@ -56,7 +61,7 @@ describe('LingQ 1–5 熟悉度、多语种分词、离线词典与批量标熟'
         assert.equal(all.find((w) => w.id === wLearning.id)?.level, 1);
         assert.equal(all.find((w) => w.id === wNew.id)?.level, 1);
       } finally {
-        upgraded.db.close();
+        await upgraded.close();
       }
     }, 'symbiote-v10-');
   });

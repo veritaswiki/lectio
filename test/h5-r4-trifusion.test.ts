@@ -32,9 +32,8 @@ describe('Wave H5–H6 / R4 — Trifusion Finale (Roam/MD Export, Knowledge Grap
       const server = http.createServer((req, res) => {
         void handler(req, res);
       });
-      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-
       try {
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
         const addr = server.address();
         assert.ok(addr && typeof addr === 'object');
         const baseUrl = `http://127.0.0.1:${addr.port}`;
@@ -139,6 +138,11 @@ describe('Wave H5–H6 / R4 — Trifusion Finale (Roam/MD Export, Knowledge Grap
         assert.ok(topic.id.length > 0);
       } finally {
         server.close();
+        await store.close();
+      }
+      assert.equal(store.rwkv.isAlive, false);
+      if (store.engine.getEffectiveMode() !== 'fsrs-6') {
+        assert.equal(store.engine.isWorkerAlive(), false);
       }
     });
   });
@@ -146,6 +150,7 @@ describe('Wave H5–H6 / R4 — Trifusion Finale (Roam/MD Export, Knowledge Grap
   it('builds non-empty Knowledge Graph across topics, notes, [[links]], ((block_refs)), #tags, whiteboards, and FSRS mastery', async () => {
     await withTempDir(async (dir) => {
       const store = new SymbioteStore(dir);
+      try {
       const topic = store.createTopic({
         title: 'Spaced Repetition',
         body: 'Connects to [[Active Recall]] #learning',
@@ -226,6 +231,13 @@ describe('Wave H5–H6 / R4 — Trifusion Finale (Roam/MD Export, Knowledge Grap
       });
       assert.ok(filtered.nodes.length > 0);
       assert.ok(filtered.nodes.some((nd) => nd.kind === 'whiteboard'));
+      } finally {
+        await store.close();
+      }
+      assert.equal(store.rwkv.isAlive, false);
+      if (store.engine.getEffectiveMode() !== 'fsrs-6') {
+        assert.equal(store.engine.isWorkerAlive(), false);
+      }
     });
   });
 
