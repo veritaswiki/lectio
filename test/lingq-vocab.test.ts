@@ -35,9 +35,9 @@ describe('LingQ 1–5 熟悉度、多语种分词、离线词典与批量标熟'
     await withTempDir(async (dir) => {
       const dbPath = path.join(dir, 'symbiote.db');
       const initStore = new SymbioteStore(dir);
-      let wKnown!: ReturnType<SymbioteStore['upsertVocab']>;
-      let wLearning!: ReturnType<SymbioteStore['upsertVocab']>;
-      let wNew!: ReturnType<SymbioteStore['upsertVocab']>;
+      let wKnown: VocabWord;
+      let wLearning: VocabWord;
+      let wNew: VocabWord;
       try {
         wKnown = initStore.upsertVocab({ word: 'retention', status: 'known' });
         wLearning = initStore.upsertVocab({ word: 'retrievability', status: 'learning' });
@@ -47,9 +47,12 @@ describe('LingQ 1–5 熟悉度、多语种分词、离线词典与批量标熟'
       }
 
       const raw = new DatabaseSync(dbPath);
-      raw.exec('ALTER TABLE vocab_words DROP COLUMN level');
-      raw.exec('PRAGMA user_version = 9');
-      raw.close();
+      try {
+        raw.exec('ALTER TABLE vocab_words DROP COLUMN level');
+        raw.exec('PRAGMA user_version = 9');
+      } finally {
+        raw.close();
+      }
 
       const upgraded = new SymbioteStore(dir);
       try {
@@ -62,6 +65,7 @@ describe('LingQ 1–5 熟悉度、多语种分词、离线词典与批量标熟'
         assert.equal(all.find((w) => w.id === wNew.id)?.level, 1);
       } finally {
         await upgraded.close();
+        assert.equal(upgraded.rwkv.isAlive, false);
       }
     }, 'symbiote-v10-');
   });

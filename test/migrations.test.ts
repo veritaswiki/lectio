@@ -20,7 +20,7 @@ describe('schema 迁移（PRAGMA user_version）', () => {
       const dbPath = path.join(dir, 'symbiote.db');
 
       const bootstrap = new SymbioteStore(dir);
-      let seeded!: ReturnType<SymbioteStore['createTopic']>;
+      let seeded: ReturnType<SymbioteStore['createTopic']>;
       try {
         seeded = bootstrap.createTopic({
           title: '迁移前就在的主题',
@@ -32,16 +32,19 @@ describe('schema 迁移（PRAGMA user_version）', () => {
       }
 
       const rollback = new DatabaseSync(dbPath);
-      rollback.exec('DROP INDEX IF EXISTS idx_topics_queue');
-      rollback.exec('ALTER TABLE topics DROP COLUMN last_edited_at');
-      rollback.exec('ALTER TABLE topics DROP COLUMN is_folder');
-      rollback.exec('PRAGMA user_version = 1');
-      const beforeColumns = queryRows<TableColumnRow>(rollback, 'PRAGMA table_info(topics)');
-      assert.ok(
-        !beforeColumns.some((c) => c.name === 'last_edited_at'),
-        '前置条件：v1 库里不该有 last_edited_at',
-      );
-      rollback.close();
+      try {
+        rollback.exec('DROP INDEX IF EXISTS idx_topics_queue');
+        rollback.exec('ALTER TABLE topics DROP COLUMN last_edited_at');
+        rollback.exec('ALTER TABLE topics DROP COLUMN is_folder');
+        rollback.exec('PRAGMA user_version = 1');
+        const beforeColumns = queryRows<TableColumnRow>(rollback, 'PRAGMA table_info(topics)');
+        assert.ok(
+          !beforeColumns.some((c) => c.name === 'last_edited_at'),
+          '前置条件：v1 库里不该有 last_edited_at',
+        );
+      } finally {
+        rollback.close();
+      }
 
       const store = new SymbioteStore(dir);
       let again: SymbioteStore | null = null;
@@ -110,8 +113,15 @@ describe('schema 迁移（PRAGMA user_version）', () => {
         assert.equal(columnsAgain.filter((c) => c.name === 'last_edited_at').length, 1);
         assert.equal(columnsAgain.filter((c) => c.name === 'is_folder').length, 1);
       } finally {
-        await again?.close().catch(() => {});
-        await store.close();
+        try {
+          if (again) {
+            await again.close();
+            assert.equal(again.rwkv.isAlive, false);
+          }
+        } finally {
+          await store.close();
+          assert.equal(store.rwkv.isAlive, false);
+        }
       }
     }, 'symbiote-migrate-');
   });
@@ -129,7 +139,7 @@ describe('schema 迁移（PRAGMA user_version）', () => {
     await withTempDir(async (dir) => {
       const dbPath = path.join(dir, 'symbiote.db');
       const bootstrap = new SymbioteStore(dir);
-      let srcTopic!: ReturnType<SymbioteStore['createTopic']>;
+      let srcTopic: ReturnType<SymbioteStore['createTopic']>;
       try {
         const target = bootstrap.createTopic({
           title: '工具一 · 行为预判与动力学总览',
@@ -158,16 +168,19 @@ describe('schema 迁移（PRAGMA user_version）', () => {
         await bootstrap.close();
       }
 
-      // 回滚到 v10 状态（删除 wiki_links 并拨回 user_version = 10）
       const raw = new DatabaseSync(dbPath);
-      raw.exec('DROP TABLE IF EXISTS wiki_links');
-      raw.exec('PRAGMA user_version = 10');
-      raw.close();
+      try {
+        raw.exec('DROP TABLE IF EXISTS wiki_links');
+        raw.exec('PRAGMA user_version = 10');
+      } finally {
+        raw.close();
+      }
 
       const { StoreContext } = await import('../server/db/context.ts');
       const upgraded = new SymbioteStore(dir);
-      const ctxCheck = new StoreContext(dir);
+      let ctxCheck: InstanceType<typeof StoreContext> | null = null;
       try {
+        ctxCheck = new StoreContext(dir);
         const ver = queryRow<PragmaUserVersionRow>(upgraded.db, 'PRAGMA user_version');
         assert.equal(Number(ver?.user_version), SCHEMA_VERSION);
         assert.equal(upgraded.getSetting('read_font_family'), 'sans', '已有设置不应被默认值覆盖');
@@ -197,8 +210,12 @@ describe('schema 迁移（PRAGMA user_version）', () => {
         // 直接调用 migrateToV11 幂等
         migrateToV11(upgraded.db);
       } finally {
-        await ctxCheck.close();
-        await upgraded.close();
+        try {
+          await ctxCheck?.close();
+        } finally {
+          await upgraded.close();
+          assert.equal(upgraded.rwkv.isAlive, false);
+        }
       }
     }, 'symbiote-v11-');
   });

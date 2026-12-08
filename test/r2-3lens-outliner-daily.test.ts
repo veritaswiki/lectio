@@ -255,35 +255,36 @@ describe('R2 Living Daily Stream Read-Only Aggregation & Zero-Pollution Invarian
 
   it('I3 regression: opening Daily Stream + Living Digest on real SymbioteStore creates 0 synthetic cards', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lectio-r2-daily-i3-'));
+    const store = new SymbioteStore(tmpDir);
     try {
-      const store = new SymbioteStore(tmpDir);
-      try {
-        await store.init();
-        const beforeSnap = await store.getSnapshot({ includeCards: true });
-        const beforeCards = beforeSnap.cards.length;
-        const beforeExtracts = beforeSnap.extracts.length;
-        assert.ok(beforeCards > 0, 'fresh store should have seeded real cards (anti-vacuous guard)');
+      await store.init();
+      const beforeSnap = await store.getSnapshot({ includeCards: true });
+      const beforeCards = beforeSnap.cards.length;
+      const beforeExtracts = beforeSnap.extracts.length;
+      assert.ok(beforeCards > 0, 'fresh store should have seeded real cards (anti-vacuous guard)');
 
-        const todayIso = toLocalIsoDate(new Date());
-        const daily = await store.getOrCreateDailyNote(todayIso);
-        const snap = await store.getSnapshot({ includeCards: true });
-        const digest = aggregateLivingDailyStream({
-          isoDate: todayIso,
-          extracts: snap.extracts,
-          notes: snap.notes,
-          cards: snap.cards,
-          topics: snap.topics,
-          excludeNoteId: daily.note.id,
-        });
+      const todayIso = toLocalIsoDate(new Date());
+      const daily = await store.getOrCreateDailyNote(todayIso);
+      const snap = await store.getSnapshot({ includeCards: true });
+      const digest = aggregateLivingDailyStream({
+        isoDate: todayIso,
+        extracts: snap.extracts,
+        notes: snap.notes,
+        cards: snap.cards,
+        topics: snap.topics,
+        excludeNoteId: daily.note.id,
+      });
 
-        assert.equal(snap.cards.length, beforeCards, 'Daily Stream MUST NOT inflate card count');
-        assert.equal(snap.extracts.length, beforeExtracts, 'Daily Stream MUST NOT create synthetic extracts');
-        assert.ok(digest.totalCount > 0, 'fresh seeded store has real today activity in Living Daily Digest');
-      } finally {
-        await store.close();
-      }
+      assert.equal(snap.cards.length, beforeCards, 'Daily Stream MUST NOT inflate card count');
+      assert.equal(snap.extracts.length, beforeExtracts, 'Daily Stream MUST NOT create synthetic extracts');
+      assert.ok(digest.totalCount > 0, 'fresh seeded store has real today activity in Living Daily Digest');
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+      try {
+        await store.close();
+        assert.equal(store.rwkv.isAlive, false);
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
     }
   });
 });
