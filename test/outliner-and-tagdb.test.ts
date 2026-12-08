@@ -216,4 +216,27 @@ describe('Wave H3/R1 Tag Database FSM, Key:: Val sync & SQLite flashcard generat
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('guards OutlinerWorkspace hydration effect against initialMarkdown dependency resets and stale docId saves', () => {
+    const src = fs.readFileSync(
+      new URL('../src/features/outliner/OutlinerWorkspace.tsx', import.meta.url),
+      'utf8',
+    );
+    const hydrateIdx = src.indexOf('getOutlinerDoc(docId)');
+    assert.ok(hydrateIdx > 0, 'getOutlinerDoc hydration call must exist');
+    const effectStart = src.lastIndexOf('useEffect(', hydrateIdx);
+    const depsMatch = src.slice(effectStart).match(/\}\s*,\s*\[([^\]]*)\]\s*\);/);
+    assert.ok(depsMatch !== null, 'hydration useEffect dependency array must exist');
+    const deps = depsMatch[1]!
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    assert.ok(
+      !deps.includes('initialMarkdown'),
+      `hydration deps must not include initialMarkdown: ${deps.join(', ')}`,
+    );
+    assert.deepEqual(deps, ['docId', 'refreshRefCounts']);
+    assert.ok(src.includes('initialMarkdownRef.current'));
+    assert.ok(src.includes('activeDocIdRef.current === targetDocId'));
+  });
 });

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { describe, it } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { runMigrations } from '../server/db/migrations.ts';
@@ -179,5 +180,119 @@ describe('Wave H2 Infinite Spatial Whiteboard — Schema v22, Batch API & FSM', 
     assert.ok(curve.d.startsWith('M ') && Number.isFinite(curve.mid.x));
     const fit = computeFitViewport(items, 1440, 900);
     assert.ok(fit.zoom >= 0.2 && fit.zoom <= 2.5);
+  });
+
+  it('cascades orphan edge deletion when applyWhiteboardBatch deletes items even with foreign_keys OFF', async () => {
+    await withTempDir(async (dir) => {
+      const store = new SymbioteStore(dir);
+      try {
+        const board = store.createWhiteboard({ title: '边级联清理测试' });
+        store.applyWhiteboardBatch(board.board.id, {
+          upsert_items: [
+            { id: 'wbi_1', kind: 'text', x: 0, y: 0, content: 'A' },
+            { id: 'wbi_2', kind: 'text', x: 300, y: 0, content: 'B' },
+            { id: 'wbi_3', kind: 'text', x: 600, y: 0, content: 'C' },
+          ],
+          upsert_edges: [
+            { id: 'wbe_12', source_item_id: 'wbi_1', target_item_id: 'wbi_2', label: 'A->B' },
+            { id: 'wbe_23', source_item_id: 'wbi_2', target_item_id: 'wbi_3', label: 'B->C' },
+            { id: 'wbe_13', source_item_id: 'wbi_1', target_item_id: 'wbi_3', label: 'A->C' },
+          ],
+        });
+
+        store.db.exec('PRAGMA foreign_keys = OFF;');
+        const afterDelete = store.applyWhiteboardBatch(board.board.id, {
+          delete_item_ids: ['wbi_2'],
+        });
+        store.db.exec('PRAGMA foreign_keys = ON;');
+
+        assert.deepEqual(
+          afterDelete.items.map((it) => it.id),
+          ['wbi_1', 'wbi_3'],
+        );
+        assert.equal(afterDelete.edges.length, 1);
+        assert.equal(afterDelete.edges[0]!.id, 'wbe_13');
+        assert.equal(afterDelete.board.edge_count, 1);
+
+        const reloaded = store.getWhiteboard(board.board.id);
+        assert.equal(reloaded.edges.length, 1);
+        assert.ok(
+          reloaded.edges.every((e) => e.source_item_id !== 'wbi_2' && e.target_item_id !== 'wbi_2'),
+        );
+      } finally {
+        await store.close();
+      }
+    }, 'wb-orphan-edges');
+  });
+
+  it('atomically re-parents child subboards and removes subboard ref items and edges on deleteWhiteboard', async () => {
+    await withTempDir(async (dir) => {
+      const store = new SymbioteStore(dir);
+      try {
+        const root = store.createWhiteboard({ title: '根白板' });
+        const mid = store.createWhiteboard({ title: '中间子白板', parent_id: root.board.id });
+        const leaf = store.createWhiteboard({ title: '叶子子白板', parent_id: mid.board.id });
+
+        store.applyWhiteboardBatch(root.board.id, {
+          upsert_items: [
+            { id: 'wbi_root_note', kind: 'text', x: 0, y: 0, content: '概述' },
+            { id: 'wbi_sub_mid', kind: 'subboard', ref_id: mid.board.id, x: 320, y: 0, content: '中间子白板' },
+          ],
+          upsert_edges: [
+            { id: 'wbe_root_sub', source_item_id: 'wbi_root_note', target_item_id: 'wbi_sub_mid' },
+          ],
+        });
+
+        store.deleteWhiteboard(mid.board.id);
+
+        const leafAfterMidDelete = store.getWhiteboard(leaf.board.id);
+        assert.equal(leafAfterMidDelete.board.parent_id, root.board.id);
+
+        const rootAfterMidDelete = store.getWhiteboard(root.board.id);
+        assert.deepEqual(
+          rootAfterMidDelete.items.map((it) => it.id),
+          ['wbi_root_note'],
+        );
+        assert.equal(rootAfterMidDelete.edges.length, 0);
+        assert.equal(rootAfterMidDelete.board.edge_count, 0);
+
+        store.deleteWhiteboard(root.board.id);
+        const leafAfterRootDelete = store.getWhiteboard(leaf.board.id);
+        assert.equal(leafAfterRootDelete.board.parent_id, null);
+      } finally {
+        await store.close();
+      }
+    }, 'wb-delete-reparent');
+  });
+
+  it('guards useWhiteboardController initial load and debounce effects against unstable dependency resets', () => {
+    const src = fs.readFileSync(
+      new URL('../src/features/whiteboard/useWhiteboardController.ts', import.meta.url),
+      'utf8',
+    );
+    const seedIdx = src.indexOf('seedStarterWhiteboard(');
+    assert.ok(seedIdx > 0, 'seedStarterWhiteboard call must exist');
+    const effectStart = src.lastIndexOf('useEffect(', seedIdx);
+    const depsMatch = src.slice(effectStart).match(/\}\s*,\s*\[([^\]]*)\]\s*\);/);
+    assert.ok(depsMatch !== null, 'initial load useEffect dependency array must exist');
+    const deps = depsMatch[1]!
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    assert.ok(!deps.includes('topics'), `initial load deps must not include topics: ${deps.join(', ')}`);
+    assert.ok(!deps.includes('notes'), `initial load deps must not include notes: ${deps.join(', ')}`);
+    assert.ok(src.includes('topicsRef.current') && src.includes('notesRef.current'));
+    assert.ok(src.includes('await flushBatch()'));
+
+    const debounceIdx = src.indexOf('flushBatchRef.current()');
+    assert.ok(debounceIdx > 0, 'debounced flushBatchRef call must exist');
+    const debounceStart = src.lastIndexOf('useEffect(', debounceIdx);
+    const debounceDepsMatch = src.slice(debounceStart).match(/\}\s*,\s*\[([^\]]*)\]\s*\);/);
+    assert.ok(debounceDepsMatch !== null, 'debounce useEffect dependency array must exist');
+    const debounceDeps = debounceDepsMatch[1]!
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    assert.deepEqual(debounceDeps, ['state.boardId', 'state.dirtyVersion']);
   });
 });
