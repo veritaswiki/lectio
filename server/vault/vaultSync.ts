@@ -2,19 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseClozeCards } from '../../shared/parser.ts';
 import type {
-  AtomicNote,
-  Extract,
-  Topic,
-  TopicStatus,
-  VaultFilePreview,
-  VaultStatus,
-  VaultSyncResult,
-  VocabWord,
-  WhiteboardDetail,
+  AtomicNote, Extract, Topic, TopicStatus, VaultFilePreview, VaultStatus,
+  VaultSyncResult, VocabWord, WhiteboardDetail,
 } from '../../shared/types.ts';
 import type { StoreContext } from '../db/context.ts';
-import { uid, type JoinedCardRow } from '../db/rows.ts';
-import { creationMsForCardRow, DEFAULT_PRESET_ID } from '../domains/engineService.ts';
+import type { JoinedCardRow } from '../db/rows.ts';
+import { reconcileSyncedCards } from '../domains/cardsService.ts';
 import { listExtracts } from '../domains/extractsService.ts';
 import { buildLinkIndex, buildTopicBreadcrumb } from '../domains/linksAndSearch.ts';
 import { createNote, getNote, listNotes, updateNote } from '../domains/notesService.ts';
@@ -24,35 +17,15 @@ import { getWhiteboard, listWhiteboards } from '../domains/whiteboardService.ts'
 import type { RwkvCardMeta } from '../scheduler/types.ts';
 import { cleanImportedTitle } from './clipperAndConverters.ts';
 import {
-  claimUniquePath,
-  ensureVaultDirs,
-  extractFrontmatterId,
-  formatNoteMarkdownContent,
-  formatTopicMarkdownContent,
-  formatWhiteboardCanvasContent,
-  parseWhiteboardCanvasContent,
-  parseExternalVaultMarkdown,
-  sanitizeDeterministicVaultId,
-  sanitizeVaultSegment,
-  syncVaultAssets,
-  VAULT_STATE_FILENAME,
-  VAULT_WHITEBOARDS_DIR,
-  walkVaultCanvasFiles,
-  walkVaultFiles,
+  claimUniquePath, ensureVaultDirs, extractFrontmatterId, formatNoteMarkdownContent,
+  formatTopicMarkdownContent, formatWhiteboardCanvasContent, parseExternalVaultMarkdown,
+  parseWhiteboardCanvasContent, sanitizeDeterministicVaultId, sanitizeVaultSegment,
+  syncVaultAssets, VAULT_STATE_FILENAME, VAULT_WHITEBOARDS_DIR, walkVaultCanvasFiles, walkVaultFiles,
 } from './vaultFormat.ts';
-import {
-  appendVaultLog,
-  sha1Hex,
-  writeVaultContextFiles,
-  writeVaultTextIfChanged,
-} from './vaultIndexes.ts';
+import { appendVaultLog, sha1Hex, writeVaultContextFiles, writeVaultTextIfChanged } from './vaultIndexes.ts';
 import { writeVaultOverviews } from './vaultOverviews.ts';
 import {
-  buildVaultFilePreview,
-  buildVaultStatus,
-  isOverviewRelPath,
-  readVaultManifest,
-  type VaultManifestEntry,
+  buildVaultFilePreview, buildVaultStatus, isOverviewRelPath, readVaultManifest, type VaultManifestEntry,
 } from './vaultStatus.ts';
 
 export { ensureVaultDirs, formatTopicMarkdownContent, formatWhiteboardCanvasContent, sanitizeVaultSegment, walkVaultCanvasFiles, walkVaultFiles };
@@ -65,8 +38,29 @@ export function resolveSafeVaultDeletePath(vaultDir: string, rel: string): strin
   const resolvedVaultDir = path.resolve(vaultDir);
   const full = path.resolve(resolvedVaultDir, rel);
   const prefix = resolvedVaultDir.endsWith(path.sep) ? resolvedVaultDir : `${resolvedVaultDir}${path.sep}`;
-  if (!full.startsWith(prefix)) return null;
-  return full;
+  return full.startsWith(prefix) ? full : null;
+}
+
+function writeWhiteboardCanvases(
+  ctx: StoreContext,
+  boards: ReadonlyArray<WhiteboardDetail>,
+  usedLower = new Set<string>(),
+  counters = new Map<string, number>(),
+): { writtenFiles: number; canvasPaths: string[] } {
+  if (boards.length === 0) return { writtenFiles: 0, canvasPaths: [] };
+  fs.mkdirSync(path.join(ctx.vaultDir, VAULT_WHITEBOARDS_DIR), { recursive: true });
+  const canvasPaths: string[] = [];
+  let writtenFiles = 0;
+  const sorted = boards
+    .slice()
+    .sort((a, b) => a.board.created_at - b.board.created_at || a.board.id.localeCompare(b.board.id));
+  for (const wb of sorted) {
+    const rel = claimUniquePath(VAULT_WHITEBOARDS_DIR, sanitizeVaultSegment(wb.board.title, 'Whiteboard'), '.canvas', usedLower, counters);
+    const res = writeVaultTextIfChanged(path.join(ctx.vaultDir, rel), formatWhiteboardCanvasContent(wb), ctx.vaultCache);
+    if (res.wrote) writtenFiles++;
+    canvasPaths.push(rel);
+  }
+  return { writtenFiles, canvasPaths };
 }
 
 export function syncVaultPushData(
@@ -80,12 +74,7 @@ export function syncVaultPushData(
     whiteboards?: WhiteboardDetail[];
   },
   extraRemoveRelPaths: string[] = [],
-): {
-  writtenFiles: number;
-  allRelPaths: string[];
-  topicPaths: Map<string, string>;
-  notePaths: Map<string, string>;
-} {
+): { writtenFiles: number; allRelPaths: string[]; topicPaths: Map<string, string>; notePaths: Map<string, string> } {
   if (ensureVaultDirs(ctx.vaultDir)) ctx.vaultCache.clear();
   const prevManifest = readVaultManifest(ctx.vaultDir);
 
@@ -175,57 +164,31 @@ export function syncVaultPushData(
     if (!full) continue;
     try {
       const st = fs.lstatSync(full);
-      if (!st.isSymbolicLink() && st.isFile()) {
-        fs.unlinkSync(full);
-      }
+      if (!st.isSymbolicLink() && st.isFile()) fs.unlinkSync(full);
       ctx.vaultCache.delete(full);
     } catch {}
   }
 
   syncVaultAssets(ctx.vaultDir, ctx.assetsDir, referencedAssets);
   const indexPayload = {
-    topics: data.topics,
-    topicPaths,
-    folderPaths,
-    notes: data.notes,
-    notePaths,
-    extracts: data.extracts,
-    cards: data.cards,
-    vocab: data.vocab,
+    topics: data.topics, topicPaths, folderPaths, notes: data.notes, notePaths,
+    extracts: data.extracts, cards: data.cards, vocab: data.vocab,
   };
   const overviewRes = writeVaultOverviews(ctx.vaultDir, indexPayload, ctx.vaultCache);
-  writtenFiles += overviewRes.written;
   const contextRes = writeVaultContextFiles(ctx.vaultDir, indexPayload, overviewRes.overviewPaths, ctx.vaultCache);
-  writtenFiles += contextRes.written;
-
-  const manifestJson = JSON.stringify({ version: 1, entries: nextEntries }, null, 2);
-  writeVaultTextIfChanged(path.join(ctx.vaultDir, VAULT_STATE_FILENAME), manifestJson, ctx.vaultCache);
-  const canvasPaths: string[] = [];
-  if (data.whiteboards && data.whiteboards.length > 0) {
-    fs.mkdirSync(path.join(ctx.vaultDir, VAULT_WHITEBOARDS_DIR), { recursive: true });
-    const sortedBoards = data.whiteboards
-      .slice()
-      .sort((a, b) => a.board.created_at - b.board.created_at || a.board.id.localeCompare(b.board.id));
-    for (const wb of sortedBoards) {
-      const relCanvas = claimUniquePath(
-        VAULT_WHITEBOARDS_DIR,
-        sanitizeVaultSegment(wb.board.title, 'Whiteboard'),
-        '.canvas',
-        usedFileLower,
-        fileCounters,
-      );
-      const canvasJson = formatWhiteboardCanvasContent(wb);
-      const res = writeVaultTextIfChanged(path.join(ctx.vaultDir, relCanvas), canvasJson, ctx.vaultCache);
-      if (res.wrote) writtenFiles++;
-      canvasPaths.push(relCanvas);
-    }
-  }
+  writeVaultTextIfChanged(
+    path.join(ctx.vaultDir, VAULT_STATE_FILENAME),
+    JSON.stringify({ version: 1, entries: nextEntries }, null, 2),
+    ctx.vaultCache,
+  );
+  const canvasRes = writeWhiteboardCanvases(ctx, data.whiteboards ?? [], usedFileLower, fileCounters);
+  writtenFiles += overviewRes.written + contextRes.written + canvasRes.writtenFiles;
 
   const allRelPaths = [
     ...contextRes.contextPaths,
     ...overviewRes.overviewPaths,
     ...Object.keys(nextEntries),
-    ...canvasPaths,
+    ...canvasRes.canvasPaths,
   ];
   ctx.mirrorFileCount = allRelPaths.length;
   ctx.lastVaultSyncedAt = Date.now();
@@ -242,9 +205,7 @@ export function syncVaultPush(ctx: StoreContext, extraRemoveRelPaths: string[] =
   let whiteboards: WhiteboardDetail[] = [];
   try {
     const listed = listWhiteboards(ctx).boards;
-    if (listed.length > 0) {
-      whiteboards = listed.map((b) => getWhiteboard(ctx, b.id));
-    }
+    if (listed.length > 0) whiteboards = listed.map((b) => getWhiteboard(ctx, b.id));
   } catch {
     whiteboards = [];
   }
@@ -270,23 +231,13 @@ interface ParsedVaultClozeCard {
   sectionHeading: string | null;
 }
 
-interface ExistingVaultClozeRow {
-  id: string;
-  topic_id: string | null;
-  sync_key: string | null;
-  front: string;
-  back: string;
-  context_breadcrumb: string | null;
-}
-
 export function parseTopicVaultClozeCards(topicId: string, body: string): ParsedVaultClozeCard[] {
   const results: ParsedVaultClozeCard[] = [];
-  const lines = body.split(/\r?\n/);
   const seenFeatureCounts = new Map<string, number>();
   let inCodeFence = false;
   let currentHeading: string | null = null;
 
-  for (const rawLine of lines) {
+  for (const rawLine of body.split(/\r?\n/)) {
     const trimmed = rawLine.trim();
     if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
       inCodeFence = !inCodeFence;
@@ -299,10 +250,7 @@ export function parseTopicVaultClozeCards(topicId: string, body: string): Parsed
       continue;
     }
 
-    const stripped = trimmed
-      .replace(/^(?:>\s*)+/, '')
-      .replace(/^(?:[-*+]|\d+\.)\s+/, '')
-      .trim();
+    const stripped = trimmed.replace(/^(?:>\s*)+/, '').replace(/^(?:[-*+]|\d+\.)\s+/, '').trim();
     if (!stripped || !stripped.includes('{{')) continue;
 
     const codeSpans: string[] = [];
@@ -324,15 +272,12 @@ export function parseTopicVaultClozeCards(topicId: string, body: string): Parsed
       const back = restoreCode(c.plainAnswer).trim();
       if (!front || !back) continue;
 
-      const normAnswer = back.replace(/\s+/g, ' ').toLowerCase();
-      const baseFeature = `c${c.clozeIndex}:${normAnswer}`;
+      const baseFeature = `c${c.clozeIndex}:${back.replace(/\s+/g, ' ').toLowerCase()}`;
       const occ = seenFeatureCounts.get(baseFeature) ?? 0;
       seenFeatureCounts.set(baseFeature, occ + 1);
       const feature = occ === 0 ? baseFeature : `${baseFeature}#${occ}`;
-      const syncKey = `vault-cloze:${topicId}:${sha1Hex(feature).slice(0, 16)}`;
-
       results.push({
-        syncKey,
+        syncKey: `vault-cloze:${topicId}:${sha1Hex(feature).slice(0, 16)}`,
         clozeIndex: c.clozeIndex,
         front,
         back,
@@ -347,94 +292,23 @@ export function parseTopicVaultClozeCards(topicId: string, body: string): Parsed
 function syncTopicVaultClozeCards(ctx: StoreContext, topic: Topic): RwkvCardMeta[] {
   if (topic.is_folder) return [];
   const specs = parseTopicVaultClozeCards(topic.id, topic.body);
-  if (specs.length === 0) return [];
-
   const topicTrail = buildTopicBreadcrumb(ctx, topic.id) ?? topic.title;
-  const now = Date.now();
-  const regs: RwkvCardMeta[] = [];
-  let mutated = false;
-
-  ctx.inTransaction(() => {
-    const existingRows = ctx.queryAll<ExistingVaultClozeRow>(
-      'SELECT id, topic_id, sync_key, front, back, context_breadcrumb FROM cards WHERE topic_id = ? AND sync_key IS NOT NULL',
-      topic.id,
-    );
-    const existingByKey = new Map<string, ExistingVaultClozeRow>();
-    for (const row of existingRows) {
-      if (row.sync_key) existingByKey.set(String(row.sync_key), row);
-    }
-
-    const findByGlobalKey = ctx.stmt(
-      'SELECT id, topic_id, sync_key, front, back, context_breadcrumb FROM cards WHERE sync_key = ?',
-    );
-    const updateExisting = ctx.stmt(
-      'UPDATE cards SET front = ?, back = ?, context_breadcrumb = ? WHERE id = ?',
-    );
-    const reattachExisting = ctx.stmt(
-      'UPDATE cards SET topic_id = ?, numeric_deck_id = ?, front = ?, back = ?, context_breadcrumb = ? WHERE id = ?',
-    );
-    const insertCard = ctx.stmt(
-      `INSERT INTO cards (
-        id, numeric_id, topic_id, extract_id, note_id, numeric_note_id, numeric_deck_id,
-        kind, cloze_index, sync_key, front, back, context_breadcrumb,
-        state, due_at, stability, difficulty, reps, lapses, learning_steps, scheduled_days,
-        last_review_at, suspended, created_at
-      ) VALUES (?, ?, ?, NULL, NULL, NULL, ?, 'cloze', ?, ?, ?, ?, ?, 0, ?, NULL, NULL, 0, 0, 0, 0, NULL, 0, ?)`,
-    );
-
-    for (const spec of specs) {
-      const fullBreadcrumb = spec.sectionHeading ? `${topicTrail} ▸ ${spec.sectionHeading}` : topicTrail;
-      const found = existingByKey.get(spec.syncKey);
-      if (found) {
-        const curBreadcrumb = found.context_breadcrumb == null ? null : String(found.context_breadcrumb);
-        if (String(found.front) !== spec.front || String(found.back) !== spec.back || curBreadcrumb !== fullBreadcrumb) {
-          updateExisting.run(spec.front, spec.back, fullBreadcrumb, String(found.id));
-        }
-        continue;
-      }
-
-      const detached = findByGlobalKey.get(spec.syncKey) as ExistingVaultClozeRow | undefined;
-      if (detached) {
-        if (detached.topic_id === null) {
-          reattachExisting.run(topic.id, topic.numeric_deck_id, spec.front, spec.back, fullBreadcrumb, String(detached.id));
-        }
-        continue;
-      }
-
-      const cardId = uid('crd');
-      const numericId = ctx.nextSeq('card', 101);
-      insertCard.run(
-        cardId,
-        numericId,
-        topic.id,
-        topic.numeric_deck_id,
-        spec.clozeIndex,
-        spec.syncKey,
-        spec.front,
-        spec.back,
-        fullBreadcrumb,
-        now,
-        now,
-      );
-      regs.push({
-        card_id: numericId,
-        note_id: null,
-        deck_id: topic.numeric_deck_id,
-        preset_id: DEFAULT_PRESET_ID,
-        card_creation_ms: creationMsForCardRow(ctx, {
-          numeric_id: numericId,
-          numeric_note_id: null,
-          created_at: now,
-        }),
-      });
-      mutated = true;
-    }
+  return reconcileSyncedCards(ctx, {
+    scope: { kind: 'topic', topicId: topic.id, syncKeyPrefix: `vault-cloze:${topic.id}:` },
+    topicId: topic.id,
+    noteId: null,
+    numericNoteId: null,
+    numericDeckId: topic.numeric_deck_id,
+    reattachDetached: true,
+    specs: specs.map((spec) => ({
+      syncKey: spec.syncKey,
+      kind: 'cloze',
+      clozeIndex: spec.clozeIndex,
+      front: spec.front,
+      back: spec.back,
+      breadcrumb: spec.sectionHeading ? `${topicTrail} ▸ ${spec.sectionHeading}` : topicTrail,
+    })),
   });
-
-  if (mutated) {
-    ctx.bumpPredictionEpoch();
-  }
-  return regs;
 }
 
 export async function syncVaultNow(
@@ -459,8 +333,6 @@ export async function syncVaultNow(
 
       const folderIdCache = new Map<string, string>();
       const allExistingTopics = listTopics(ctx, undefined, { includeBodies: false });
-      // First index non-folder topics so topic-under-topic nesting reuses the parent topic;
-      // then overwrite with folders if an explicit folder shares the same parent+name.
       for (const t of allExistingTopics) {
         if (!t.is_folder) folderIdCache.set(`${t.parent_id ?? 'root'}::${sanitizeVaultSegment(t.title).toLowerCase()}`, t.id);
       }
@@ -492,10 +364,8 @@ export async function syncVaultNow(
         }
 
         const fallback = cleanImportedTitle(path.posix.basename(relPath));
-        const rawFrontmatterId = extractFrontmatterId(rawDisk);
-        const safeFrontmatterId = sanitizeDeterministicVaultId(rawFrontmatterId);
-        const safeManifestId = sanitizeDeterministicVaultId(mEntry?.id);
-        const candidateId = safeFrontmatterId ?? safeManifestId ?? '';
+        const safeFrontmatterId = sanitizeDeterministicVaultId(extractFrontmatterId(rawDisk));
+        const candidateId = safeFrontmatterId ?? sanitizeDeterministicVaultId(mEntry?.id) ?? '';
 
         if (relPath.startsWith('notes/')) {
           const existing = candidateId && !claimedIds.has(candidateId) ? getNote(ctx, candidateId) : null;
@@ -552,10 +422,7 @@ export async function syncVaultNow(
     ctx.isPullingVault = false;
   }
 
-  if (newVaultCardRegs.length > 0) {
-    await ctx.engine.registerCards(newVaultCardRegs);
-  }
-
+  if (newVaultCardRegs.length > 0) await ctx.engine.registerCards(newVaultCardRegs);
   ctx.flushVaultSync();
   const pushRes = syncVaultPush(ctx, uncanonicalPaths);
   if (pulledUpdates > 0 || pulledCreated > 0) {
@@ -586,50 +453,16 @@ export function exportWhiteboardsToVault(
   boards?: WhiteboardDetail[],
 ): { writtenFiles: number; canvasPaths: string[] } {
   if (ensureVaultDirs(ctx.vaultDir)) ctx.vaultCache.clear();
-  const details =
-    boards ??
-    listWhiteboards(ctx).boards.map((summary) => getWhiteboard(ctx, summary.id));
-  if (details.length === 0) return { writtenFiles: 0, canvasPaths: [] };
-
-  fs.mkdirSync(path.join(ctx.vaultDir, VAULT_WHITEBOARDS_DIR), { recursive: true });
-  const usedLower = new Set<string>();
-  const counters = new Map<string, number>();
-  const canvasPaths: string[] = [];
-  let writtenFiles = 0;
-
-  const sorted = details
-    .slice()
-    .sort((a, b) => a.board.created_at - b.board.created_at || a.board.id.localeCompare(b.board.id));
-  for (const wb of sorted) {
-    const rel = claimUniquePath(
-      VAULT_WHITEBOARDS_DIR,
-      sanitizeVaultSegment(wb.board.title, 'Whiteboard'),
-      '.canvas',
-      usedLower,
-      counters,
-    );
-    const res = writeVaultTextIfChanged(
-      path.join(ctx.vaultDir, rel),
-      formatWhiteboardCanvasContent(wb),
-      ctx.vaultCache,
-    );
-    if (res.wrote) writtenFiles++;
-    canvasPaths.push(rel);
-  }
-  return { writtenFiles, canvasPaths };
+  const details = boards ?? listWhiteboards(ctx).boards.map((summary) => getWhiteboard(ctx, summary.id));
+  return writeWhiteboardCanvases(ctx, details);
 }
 
 export function readVaultWhiteboards(vaultDir: string): WhiteboardDetail[] {
-  const relPaths = walkVaultCanvasFiles(vaultDir);
   const boards: WhiteboardDetail[] = [];
-  for (const rel of relPaths) {
+  for (const rel of walkVaultCanvasFiles(vaultDir)) {
     try {
-      const raw = fs.readFileSync(path.join(vaultDir, rel), 'utf8');
-      const fallbackId = path.posix.basename(rel, '.canvas');
-      boards.push(parseWhiteboardCanvasContent(raw, fallbackId));
-    } catch {
-      // Skip malformed external canvas files cleanly
-    }
+      boards.push(parseWhiteboardCanvasContent(fs.readFileSync(path.join(vaultDir, rel), 'utf8'), path.posix.basename(rel, '.canvas')));
+    } catch {}
   }
   return boards;
 }
