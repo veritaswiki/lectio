@@ -1,19 +1,32 @@
 import { filterCardsBySubset, filterTopicsBySubset } from '../../shared/advancedScheduling.ts';
+import { normalizeClozeSyntax, parseClozeCards } from '../../shared/parser.ts';
 import type {
   Card,
+  CardKind,
   SavedSubset,
   SubsetRule,
   SubsetTarget,
   Topic,
 } from '../../shared/types.ts';
 import type { StoreContext } from '../db/context.ts';
-import { safeParseJson, uid } from '../db/rows.ts';
+import {
+  safeParseJson,
+  uid,
+  type CardRow,
+  type ExtractRow,
+  type NoteRow,
+  type TopicRow,
+} from '../db/rows.ts';
 import { NotFoundError, ValidationError } from '../errors.ts';
-import { createCard, forgetCard, listCardsWithLiveRecall, updateCard } from './cardsService.ts';
+import type { RwkvCardMeta } from '../scheduler/types.ts';
+import { forgetCard, listCardsWithLiveRecall, updateCard } from './cardsService.ts';
+import { creationMsForCardRow, DEFAULT_PRESET_ID } from './engineService.ts';
+import { buildTopicBreadcrumb } from './linksAndSearch.ts';
 import {
   captureCardFullSnapshot,
   captureSingleTableSnapshot,
   createEmptySnapshot,
+  recordRevision,
   recordUndoAction,
   withUndoSuppressedAsync,
 } from './safetyService.ts';
@@ -29,10 +42,6 @@ interface SavedSubsetRow {
   created_at: number;
   updated_at: number;
 }
-
-// ---------------------------------------------------------------------------
-// Saved Smart Subsets (Persistent Scoped Review Queues)
-// ---------------------------------------------------------------------------
 
 function evaluateSubsetRow(
   r: SavedSubsetRow,
@@ -190,10 +199,6 @@ export async function getSavedSubsetCards(
   return { subset, cards };
 }
 
-// ---------------------------------------------------------------------------
-// Guided Leech Triage (Split / Rewrite + Mnemonic / Suspend)
-// ---------------------------------------------------------------------------
-
 export async function triageLeechCard(
   ctx: StoreContext,
   cardId: string,
@@ -250,7 +255,6 @@ export async function triageLeechCard(
     return { updated_card: refreshed[0] ?? null, created_cards: [] };
   }
 
-  // action === 'split'
   const pairs = (input.split_cards ?? [])
     .map((p) => ({ front: p.front.trim(), back: p.back.trim() }))
     .filter((p) => p.front.length > 0);
@@ -258,31 +262,175 @@ export async function triageLeechCard(
     throw new ValidationError('拆分顽固卡请至少提供 2 张新的原子卡片');
   }
 
-  const { created, suspendedOrig } = await withUndoSuppressedAsync(ctx, async () => {
-    const createdCards: Card[] = [];
-    for (const pair of pairs.slice(0, 6)) {
-      const res = await createCard(ctx, {
-        topic_id: existing.topic_id,
-        extract_id: existing.extract_id,
-        note_id: existing.note_id,
-        kind: pair.front.includes('{{c') ? 'cloze' : 'qa',
+  const cardPlans: Array<{ kind: CardKind; clozeIndex: number; front: string; back: string }> = [];
+  for (const pair of pairs.slice(0, 6)) {
+    const kind: CardKind = pair.front.includes('{{c') ? 'cloze' : 'qa';
+    if (kind === 'cloze') {
+      const parsed = parseClozeCards(pair.front);
+      if (parsed.length > 0) {
+        for (const p of parsed) {
+          cardPlans.push({
+            kind: 'cloze',
+            clozeIndex: p.clozeIndex,
+            front: p.normalizedTemplate,
+            back: p.plainAnswer,
+          });
+        }
+      } else {
+        const ans = (pair.back || pair.front).trim();
+        cardPlans.push({
+          kind: 'cloze',
+          clozeIndex: 1,
+          front: normalizeClozeSyntax(`{{c1::${ans}}}`),
+          back: ans,
+        });
+      }
+    } else {
+      cardPlans.push({
+        kind: 'qa',
+        clozeIndex: 1,
         front: pair.front,
         back: pair.back,
       });
-      createdCards.push(...res.cards);
     }
-    const suspended = await updateCard(ctx, cardId, { suspended: 1 });
-    return { created: createdCards, suspendedOrig: suspended };
+  }
+
+  const now = Date.now();
+  const createdIds: string[] = [];
+  const rwkvRegs: RwkvCardMeta[] = [];
+
+  ctx.inTransaction(() => {
+    const origRow = ctx.queryGet<CardRow>('SELECT * FROM cards WHERE id = ?', cardId);
+    if (!origRow) throw new NotFoundError(`Card not found: ${cardId}`);
+
+    const splitBeforeSnap = captureCardFullSnapshot(ctx, [cardId]);
+
+    let topicId = origRow.topic_id ?? null;
+    let numericDeckId: number | null =
+      origRow.numeric_deck_id !== null ? Number(origRow.numeric_deck_id) : null;
+    let numericNoteId: number | null =
+      origRow.numeric_note_id !== null ? Number(origRow.numeric_note_id) : null;
+    let breadcrumb: string | null = origRow.context_breadcrumb ?? null;
+
+    if (breadcrumb === null || (topicId && numericDeckId === null) || numericNoteId === null) {
+      const breadcrumbParts: string[] = [];
+      if (origRow.extract_id) {
+        const ex = ctx.queryGet<ExtractRow>('SELECT * FROM extracts WHERE id = ?', origRow.extract_id);
+        if (ex) {
+          topicId = topicId ?? ex.topic_id;
+          numericNoteId = numericNoteId ?? Number(ex.numeric_source_id);
+        }
+      }
+      if (origRow.note_id) {
+        const n = ctx.queryGet<NoteRow>('SELECT * FROM notes WHERE id = ?', origRow.note_id);
+        if (n) {
+          topicId = topicId ?? n.topic_id;
+          numericNoteId = numericNoteId ?? Number(n.numeric_id);
+          breadcrumbParts.push(`笔记：${n.title}`);
+        }
+      }
+      if (topicId) {
+        const t = ctx.queryGet<TopicRow>('SELECT * FROM topics WHERE id = ?', topicId);
+        if (t) {
+          numericDeckId = numericDeckId ?? Number(t.numeric_deck_id);
+          const bc = buildTopicBreadcrumb(ctx, topicId);
+          if (bc) breadcrumbParts.unshift(bc);
+        }
+      }
+      if (origRow.extract_id) breadcrumbParts.push('摘录');
+      if (numericNoteId === null) numericNoteId = ctx.nextSeq('note_source', 1000);
+      if (breadcrumb === null && breadcrumbParts.length > 0) {
+        breadcrumb = breadcrumbParts.join(' ▸ ');
+      }
+    }
+
+    const insertStmt = ctx.stmt(
+      `INSERT INTO cards (
+        id, numeric_id, topic_id, extract_id, note_id, numeric_note_id, numeric_deck_id,
+        kind, cloze_index, sync_key, front, back, context_breadcrumb,
+        block_uid, vocab_word_id, state, due_at, stability, difficulty, reps, lapses, learning_steps, scheduled_days,
+        last_review_at, suspended, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, NULL, 0, 0, 0, 0, NULL, 0, ?)`,
+    );
+
+    for (const sp of cardPlans) {
+      const id = uid('crd');
+      const numericId = ctx.nextSeq('card', 101);
+      insertStmt.run(
+        id,
+        numericId,
+        topicId,
+        origRow.extract_id ?? null,
+        origRow.note_id ?? null,
+        numericNoteId,
+        numericDeckId,
+        sp.kind,
+        sp.clozeIndex,
+        null,
+        sp.front,
+        sp.back,
+        breadcrumb,
+        origRow.block_uid ?? null,
+        null,
+        now,
+        now,
+      );
+      createdIds.push(id);
+      rwkvRegs.push({
+        card_id: numericId,
+        note_id: numericNoteId,
+        deck_id: numericDeckId,
+        preset_id: DEFAULT_PRESET_ID,
+        card_creation_ms: creationMsForCardRow(ctx, {
+          numeric_id: numericId,
+          numeric_note_id: numericNoteId,
+          created_at: now,
+        }),
+      });
+      ctx.logEvent('card_create', id, 0);
+    }
+
+    ctx.execRun('UPDATE cards SET suspended = 1 WHERE id = ?', cardId);
+    if (Number(origRow.suspended) !== 1) {
+      recordRevision(ctx, {
+        entity_type: 'card',
+        entity_id: cardId,
+        title_before: String(origRow.front),
+        title_after: String(origRow.front),
+        body_before: String(origRow.back),
+        body_after: String(origRow.back),
+        extra_before: {
+          suspended: Number(origRow.suspended),
+          topic_id: origRow.topic_id ?? null,
+        },
+        extra_after: {
+          suspended: 1,
+          topic_id: origRow.topic_id ?? null,
+        },
+        reason: 'suspend',
+      });
+    }
+
+    const afterSnap = captureCardFullSnapshot(ctx, [cardId, ...createdIds]);
+    recordUndoAction(ctx, {
+      action_type: 'leech_triage_split',
+      label: `拆分顽固卡 (${createdIds.length} 张)`,
+      entity_type: 'card',
+      entity_id: cardId,
+      before: splitBeforeSnap,
+      after: afterSnap,
+    });
   });
-  const afterIds = [cardId, ...created.map((card) => card.id)];
-  const afterSnap = captureCardFullSnapshot(ctx, afterIds);
-  recordUndoAction(ctx, {
-    action_type: 'leech_triage_split',
-    label: `拆分顽固卡 (${created.length} 张)`,
-    entity_type: 'card',
-    entity_id: cardId,
-    before: beforeSnap,
-    after: afterSnap,
-  });
-  return { updated_card: suspendedOrig, created_cards: created };
+
+  if (rwkvRegs.length > 0) {
+    await ctx.engine.registerCards(rwkvRegs);
+  }
+  ctx.bumpPredictionEpoch();
+  ctx.scheduleVaultSync();
+
+  const refreshed = await listCardsWithLiveRecall(ctx, now, [cardId, ...createdIds]);
+  const byId = new Map(refreshed.map((c) => [c.id, c]));
+  const updatedCard = byId.get(cardId) ?? null;
+  const createdCards = createdIds.map((id) => byId.get(id)!).filter(Boolean);
+  return { updated_card: updatedCard, created_cards: createdCards };
 }

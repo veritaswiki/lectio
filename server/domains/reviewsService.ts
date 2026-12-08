@@ -7,7 +7,7 @@ import type {
   RippleDelta,
   StreamQueuePayload,
 } from '../../shared/types.ts';
-import type { StoreContext } from '../db/context.ts';
+import { clampTargetRetention, type StoreContext } from '../db/context.ts';
 import type {
   CardRow,
   CountRow,
@@ -44,7 +44,49 @@ import { appendCausalEvent } from './semanticAndSyncService.ts';
 
 export { buildStreamPayload, CURVE_HORIZONS, effectiveRecall, getCardCurve, getStreamPayload };
 
-export async function submitReview(
+const reviewQueueByCtx = new WeakMap<StoreContext, Promise<unknown>>();
+const FORMULA_TRIGGER_RE = /^[\s]*[=+\-@\t\r]/;
+
+function enqueueReviewOp<T>(ctx: StoreContext, fn: () => Promise<T>): Promise<T> {
+  const prev = reviewQueueByCtx.get(ctx) ?? Promise.resolve();
+  const next = prev.then(fn, fn);
+  const tail = next.then(
+    () => {
+      if (reviewQueueByCtx.get(ctx) === tail) {
+        reviewQueueByCtx.delete(ctx);
+      }
+    },
+    () => {
+      if (reviewQueueByCtx.get(ctx) === tail) {
+        reviewQueueByCtx.delete(ctx);
+      }
+    },
+  );
+  reviewQueueByCtx.set(ctx, tail);
+  return next;
+}
+
+function escapeCsvCell(raw: string): string {
+  const normalized = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const safe = FORMULA_TRIGGER_RE.test(normalized) ? `'${normalized}` : normalized;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+export function submitReview(
+  ctx: StoreContext,
+  input: {
+    card_id: string;
+    rating: ReviewRating;
+    duration_ms: number;
+    target_retention?: number;
+    include_unseen?: boolean;
+    stream_limit?: number;
+  },
+): Promise<ReviewSubmissionResult> {
+  return enqueueReviewOp(ctx, () => submitReviewImpl(ctx, input));
+}
+
+async function submitReviewImpl(
   ctx: StoreContext,
   input: {
     card_id: string;
@@ -59,9 +101,10 @@ export async function submitReview(
   const row = ctx.queryGet<CardRow>('SELECT * FROM cards WHERE id = ?', input.card_id);
   if (!row) throw new NotFoundError(`Card not found: ${input.card_id}`);
 
-  const now = Date.now();
+  const prevReviewAt = row.last_review_at !== null ? Number(row.last_review_at) : null;
+  const now = prevReviewAt !== null ? Math.max(Date.now(), prevReviewAt + 1) : Date.now();
   const durationMs = Math.min(120_000, Math.max(250, Math.round(input.duration_ms || 3500)));
-  const targetRetention = input.target_retention ?? ctx.targetRetention;
+  const targetRetention = clampTargetRetention(input.target_retention ?? ctx.targetRetention);
   const effectiveMode = ctx.engine.getEffectiveMode();
   const prevRevision = ctx.cacheRevision();
   const prevJoinedRows =
@@ -96,6 +139,7 @@ export async function submitReview(
   let undoDepth = 0;
   let engineLatencyMs = 0;
   let rwkvIntervalDays: number | null = null;
+  let rwkvProcessed = false;
 
   if (effectiveMode !== 'fsrs-6') {
     const rwkvRes = await ctx.engine.processReview(
@@ -118,6 +162,7 @@ export async function submitReview(
       },
     );
     if (rwkvRes) {
+      rwkvProcessed = true;
       if (typeof rwkvRes.pre_review_recall_probability === 'number') {
         preReviewRecall = Number(rwkvRes.pre_review_recall_probability.toFixed(6));
       }
@@ -134,84 +179,91 @@ export async function submitReview(
       ? Math.round(now + rwkvIntervalDays * DAY_MS)
       : fsrsAfter.due.getTime();
 
-  ctx.inTransaction(() => {
-    const beforeSnap = captureSingleTableSnapshot(ctx, 'cards', [row.id], {
-      rebuildEngine: true,
-      bumpPrediction: true,
-    });
-    ctx.execRun(
-      `INSERT INTO review_log (
-        id, card_id, numeric_card_id, rating, duration_ms,
-        state_before, due_before, stability_before, difficulty_before,
-        reps_before, lapses_before, learning_steps_before, scheduled_days_before,
-        last_review_before, pre_rwkv_recall, reviewed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      reviewId,
-      row.id,
-      Number(row.numeric_id),
-      rating,
-      durationMs,
-      Number(row.state),
-      Number(row.due_at),
-      row.stability,
-      row.difficulty,
-      Number(row.reps),
-      Number(row.lapses),
-      Number(row.learning_steps),
-      Number(row.scheduled_days),
-      row.last_review_at,
-      preReviewRecall,
-      now,
-    );
-
-    ctx.execRun(
-      `UPDATE cards SET
-        state = ?, due_at = ?, stability = ?, difficulty = ?,
-        reps = ?, lapses = ?, learning_steps = ?, scheduled_days = ?, last_review_at = ?
-       WHERE id = ?`,
-      fsrsAfter.state,
-      nextDueAt,
-      fsrsAfter.stability,
-      fsrsAfter.difficulty,
-      fsrsAfter.reps,
-      fsrsAfter.lapses,
-      fsrsAfter.learning_steps,
-      fsrsAfter.scheduled_days,
-      now,
-      row.id,
-    );
-
-    ctx.logEvent('review', String(row.id), durationMs);
-    appendCausalEvent(ctx, {
-      entity_type: 'review',
-      entity_id: String(row.id),
-      op: 'append',
-      hlc_ts: now,
-      payload: {
-        review_id: reviewId,
-        numeric_card_id: Number(row.numeric_id),
+  try {
+    ctx.inTransaction(() => {
+      const beforeSnap = captureSingleTableSnapshot(ctx, 'cards', [row.id], {
+        rebuildEngine: true,
+        bumpPrediction: true,
+      });
+      ctx.execRun(
+        `INSERT INTO review_log (
+          id, card_id, numeric_card_id, rating, duration_ms,
+          state_before, due_before, stability_before, difficulty_before,
+          reps_before, lapses_before, learning_steps_before, scheduled_days_before,
+          last_review_before, pre_rwkv_recall, reviewed_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        reviewId,
+        row.id,
+        Number(row.numeric_id),
         rating,
-        duration_ms: durationMs,
-        reviewed_at: now,
-      },
-    });
+        durationMs,
+        Number(row.state),
+        Number(row.due_at),
+        row.stability,
+        row.difficulty,
+        Number(row.reps),
+        Number(row.lapses),
+        Number(row.learning_steps),
+        Number(row.scheduled_days),
+        row.last_review_at,
+        preReviewRecall,
+        now,
+      );
 
-    const afterSnap = {
-      tables: {
-        cards: captureRowsByColumn(ctx, 'cards', 'id', [row.id]),
-        review_log: captureRowsByColumn(ctx, 'review_log', 'id', [reviewId]),
-      },
-      effects: { rebuildEngine: true, bumpPrediction: true },
-    };
-    recordUndoAction(ctx, {
-      action_type: 'review_submit',
-      label: '复习评分',
-      entity_type: 'card',
-      entity_id: String(row.id),
-      before: beforeSnap,
-      after: afterSnap,
+      ctx.execRun(
+        `UPDATE cards SET
+          state = ?, due_at = ?, stability = ?, difficulty = ?,
+          reps = ?, lapses = ?, learning_steps = ?, scheduled_days = ?, last_review_at = ?
+         WHERE id = ?`,
+        fsrsAfter.state,
+        nextDueAt,
+        fsrsAfter.stability,
+        fsrsAfter.difficulty,
+        fsrsAfter.reps,
+        fsrsAfter.lapses,
+        fsrsAfter.learning_steps,
+        fsrsAfter.scheduled_days,
+        now,
+        row.id,
+      );
+
+      ctx.logEvent('review', String(row.id), durationMs);
+      appendCausalEvent(ctx, {
+        entity_type: 'review',
+        entity_id: String(row.id),
+        op: 'append',
+        hlc_ts: now,
+        payload: {
+          review_id: reviewId,
+          numeric_card_id: Number(row.numeric_id),
+          rating,
+          duration_ms: durationMs,
+          reviewed_at: now,
+        },
+      });
+
+      const afterSnap = {
+        tables: {
+          cards: captureRowsByColumn(ctx, 'cards', 'id', [row.id]),
+          review_log: captureRowsByColumn(ctx, 'review_log', 'id', [reviewId]),
+        },
+        effects: { rebuildEngine: true, bumpPrediction: true },
+      };
+      recordUndoAction(ctx, {
+        action_type: 'review_submit',
+        label: '复习评分',
+        entity_type: 'card',
+        entity_id: String(row.id),
+        before: beforeSnap,
+        after: afterSnap,
+      });
     });
-  });
+  } catch (err) {
+    if (rwkvProcessed) {
+      await ctx.engine.undo().catch(() => rebuildEngine(ctx).catch(() => {}));
+    }
+    throw err;
+  }
 
   ctx.scheduleVaultSyncForReview();
   patchJoinedCardCacheAfterMutation(ctx, prevJoinedRows, String(row.id));
@@ -330,7 +382,14 @@ export async function submitReview(
   };
 }
 
-export async function undoReview(
+export function undoReview(
+  ctx: StoreContext,
+  opts?: { streamLimit?: number },
+): Promise<{ undone_card_id: string; remaining_undo_depth: number; stream: StreamQueuePayload }> {
+  return enqueueReviewOp(ctx, () => undoReviewImpl(ctx, opts));
+}
+
+async function undoReviewImpl(
   ctx: StoreContext,
   opts?: { streamLimit?: number },
 ): Promise<{ undone_card_id: string; remaining_undo_depth: number; stream: StreamQueuePayload }> {
@@ -351,35 +410,44 @@ export async function undoReview(
       : null;
   let remainingUndo = 0;
   let needsRebuild = false;
+  let rwkvUndone = false;
   if (effectiveMode !== 'fsrs-6') {
     try {
       const u = await ctx.engine.undo();
       remainingUndo = u.remaining_undo_depth;
+      rwkvUndone = true;
     } catch {
       needsRebuild = true;
     }
   }
 
-  ctx.inTransaction(() => {
-    ctx.execRun(
-      `UPDATE cards SET
-        state = ?, due_at = ?, stability = ?, difficulty = ?,
-        reps = ?, lapses = ?, learning_steps = ?, scheduled_days = ?, last_review_at = ?
-       WHERE id = ?`,
-      lastLog.state_before,
-      lastLog.due_before,
-      lastLog.stability_before,
-      lastLog.difficulty_before,
-      lastLog.reps_before,
-      lastLog.lapses_before,
-      lastLog.learning_steps_before,
-      lastLog.scheduled_days_before,
-      lastLog.last_review_before,
-      lastLog.card_id,
-    );
-    ctx.execRun('DELETE FROM review_log WHERE id = ?', lastLog.id);
-    markTopReviewUndoJournalUndone(ctx, String(lastLog.card_id));
-  });
+  try {
+    ctx.inTransaction(() => {
+      ctx.execRun(
+        `UPDATE cards SET
+          state = ?, due_at = ?, stability = ?, difficulty = ?,
+          reps = ?, lapses = ?, learning_steps = ?, scheduled_days = ?, last_review_at = ?
+         WHERE id = ?`,
+        lastLog.state_before,
+        lastLog.due_before,
+        lastLog.stability_before,
+        lastLog.difficulty_before,
+        lastLog.reps_before,
+        lastLog.lapses_before,
+        lastLog.learning_steps_before,
+        lastLog.scheduled_days_before,
+        lastLog.last_review_before,
+        lastLog.card_id,
+      );
+      ctx.execRun('DELETE FROM review_log WHERE id = ?', lastLog.id);
+      markTopReviewUndoJournalUndone(ctx, String(lastLog.card_id));
+    });
+  } catch (err) {
+    if (rwkvUndone) {
+      await rebuildEngine(ctx).catch(() => {});
+    }
+    throw err;
+  }
 
   if (needsRebuild) {
     await rebuildEngine(ctx);
@@ -420,7 +488,7 @@ export function exportRevlogCsv(ctx: StoreContext): string {
     (r) =>
       `${r.numeric_card_id},${r.reviewed_at},${r.rating},${r.state_before},${r.duration_ms},${
         r.pre_rwkv_recall ?? ''
-      },${JSON.stringify(String(r.deck_name))}`,
+      },${escapeCsvCell(String(r.deck_name))}`,
   );
   return `${[header, ...lines].join('\n')}\n`;
 }

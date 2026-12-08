@@ -11,6 +11,7 @@ import {
   clampUiFontScale,
 } from '../server/db/context.ts';
 import { SCHEMA_VERSION } from '../server/db/migrations.ts';
+import { ValidationError } from '../server/errors.ts';
 import { SymbioteStore } from '../server/store.ts';
 import {
   countRows,
@@ -390,5 +391,155 @@ describe('store 复习调度、检索、快照缓存与语境习词', () => {
     const topicB = store.createTopic({ title: '语境习词测试 B', body: 'An ephemeral thought appeared.' });
     store.updateVocab(word.id, { status: 'known' });
     assert.equal(store.lookupVocab('ephemeral', topicB.id).word?.status, 'known');
+  });
+
+  it('并发 submitReview 严格串行化，不丢失更新且时间戳单调递增', async () => {
+    const topic = store.createTopic({ title: '并发复习测试', body: '', priority: 60 });
+    const card = (await store.createCard({
+      topic_id: topic.id,
+      kind: 'qa',
+      front: '并发提交问题？',
+      back: '并发提交答案',
+    })).cards[0]!;
+
+    const [firstRes, secondRes] = await Promise.all([
+      store.submitReview({ card_id: card.id, rating: 3, duration_ms: 1200 }),
+      store.submitReview({ card_id: card.id, rating: 4, duration_ms: 1000 }),
+    ]);
+
+    assert.equal(
+      countRows(store.db, 'SELECT COUNT(*) AS c FROM review_log WHERE card_id = ?', card.id),
+      2,
+    );
+    assert.equal(firstRes.reviewed_card.reps, 1);
+    assert.equal(secondRes.reviewed_card.reps, 2);
+    assert.ok(firstRes.reviewed_card.last_review_at !== null);
+    assert.ok(secondRes.reviewed_card.last_review_at !== null);
+    assert.ok(secondRes.reviewed_card.last_review_at > firstRes.reviewed_card.last_review_at);
+    assert.ok(secondRes.reviewed_card.stability !== null && secondRes.reviewed_card.stability > 0);
+  });
+
+  it('并发 undoReview 严格串行化且无记录时抛出 ValidationError', async () => {
+    const localDir = fs.mkdtempSync(path.join(os.tmpdir(), 'symbiote-undo-race-'));
+    const localStore = new SymbioteStore(localDir);
+    try {
+      await localStore.init();
+      await localStore.switchEngine('fsrs-6');
+      localStore.db.exec('DELETE FROM review_log');
+
+      const topic = localStore.createTopic({ title: '并发撤销测试', body: '', priority: 50 });
+      const card = (await localStore.createCard({
+        topic_id: topic.id,
+        kind: 'qa',
+        front: '并发撤销问题？',
+        back: '并发撤销答案',
+      })).cards[0]!;
+
+      await localStore.submitReview({ card_id: card.id, rating: 3, duration_ms: 1200 });
+      await localStore.submitReview({ card_id: card.id, rating: 4, duration_ms: 1000 });
+      assert.equal(
+        countRows(localStore.db, 'SELECT COUNT(*) AS c FROM review_log WHERE card_id = ?', card.id),
+        2,
+      );
+
+      const [u1, u2] = await Promise.all([localStore.undoReview(), localStore.undoReview()]);
+      assert.equal(u1.undone_card_id, card.id);
+      assert.equal(u2.undone_card_id, card.id);
+      assert.equal(
+        countRows(localStore.db, 'SELECT COUNT(*) AS c FROM review_log WHERE card_id = ?', card.id),
+        0,
+      );
+
+      const afterCards = await localStore.listCardsWithLiveRecall();
+      const restored = afterCards.find((c) => c.id === card.id)!;
+      assert.equal(restored.reps, 0);
+
+      await assert.rejects(() => localStore.undoReview(), ValidationError);
+    } finally {
+      await localStore.close();
+      fs.rmSync(localDir, { recursive: true, force: true });
+    }
+  });
+
+  it('submitReview 对非有限 target_retention 执行边界钳制', async () => {
+    const topic = store.createTopic({ title: '非有限保留率测试', body: '', priority: 50 });
+    const card = (await store.createCard({
+      topic_id: topic.id,
+      kind: 'qa',
+      front: 'NaN 保留率？',
+      back: '安全回退',
+    })).cards[0]!;
+
+    const res = await store.submitReview({
+      card_id: card.id,
+      rating: 3,
+      duration_ms: 1500,
+      target_retention: Number.NaN,
+    });
+    assert.ok(Number.isFinite(res.reviewed_card.due_at));
+    assert.ok(res.curve !== null && res.curve.points.length > 0);
+    assert.ok(res.curve.points.every((pt) => Number.isFinite(pt.fsrs_prob) && (pt.rwkv_prob === null || Number.isFinite(pt.rwkv_prob))));
+  });
+
+  it('exportRevlogCsv 遵循 RFC 4180 转义并中和表格公式注入', async () => {
+    const topic = store.createTopic({
+      title: '=SUM(1,2) "Quoted" Deck',
+      body: '',
+      priority: 50,
+    });
+    const card = (await store.createCard({
+      topic_id: topic.id,
+      kind: 'qa',
+      front: 'CSV 安全导出？',
+      back: '安全转义',
+    })).cards[0]!;
+    await store.submitReview({ card_id: card.id, rating: 3, duration_ms: 1300 });
+
+    const csv = store.exportRevlogCsv();
+    const lines = csv.trim().split('\n');
+    const row = lines.find((line) => line.startsWith(`${card.numeric_id},`));
+    assert.ok(row, '导出 CSV 应包含该卡片记录');
+    assert.ok(!row.includes('\\"'), '不应出现 JSON 风格的反斜杠引号转义');
+    assert.ok(row.endsWith(',"\'=SUM(1,2) ""Quoted"" Deck"'));
+    const prefixCols = row.slice(0, row.indexOf(',"')).split(',');
+    assert.equal(prefixCols.length, 6);
+  });
+
+  it('triageLeechCard split 原子建卡、挂起原卡并支持一键撤销', async () => {
+    const topic = store.createTopic({ title: '顽固卡原子拆分测试', body: '正文。', priority: 60 });
+    const extracted = await store.createExtract({
+      topic_id: topic.id,
+      text: '顽固原卡 {{c1::原答案}}',
+      block_index: 0,
+    });
+    const origCard = extracted.auto_cards[0]!;
+
+    const splitRes = await store.triageLeechCard(origCard.id, {
+      action: 'split',
+      split_cards: [
+        { front: '拆分挖空 {{c1::原子甲}}', back: '' },
+        { front: '拆分问答乙？', back: '原子乙' },
+      ],
+    });
+
+    assert.ok(splitRes.updated_card !== null);
+    assert.equal(splitRes.updated_card.id, origCard.id);
+    assert.equal(splitRes.updated_card.suspended, 1);
+    assert.equal(splitRes.created_cards.length, 2);
+    assert.equal(splitRes.created_cards[0]!.kind, 'cloze');
+    assert.equal(splitRes.created_cards[1]!.kind, 'qa');
+    for (const created of splitRes.created_cards) {
+      assert.equal(created.topic_id, origCard.topic_id);
+      assert.equal(created.extract_id, origCard.extract_id);
+      assert.ok(created.numeric_id > 0);
+    }
+
+    await store.undoLastAction();
+    const afterUndo = await store.listCardsWithLiveRecall();
+    const restoredOrig = afterUndo.find((c) => c.id === origCard.id)!;
+    assert.equal(restoredOrig.suspended, 0);
+    for (const created of splitRes.created_cards) {
+      assert.ok(!afterUndo.some((c) => c.id === created.id));
+    }
   });
 });
