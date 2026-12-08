@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import type { CardRow, ReviewLogRow } from '../server/db/rows.ts';
+import { ValidationError } from '../server/errors.ts';
 import {
   buildSyncDeltaBundle,
   computeBundleChecksum,
   mergeCausalEvents,
+  verifyBundleChecksum,
   type CausalSyncEvent,
 } from '../shared/causalSync.ts';
 import {
@@ -18,6 +21,7 @@ import {
   draftDistillationSuggestions,
   recommendConceptLinks,
 } from '../shared/semantic.ts';
+import { queryRow, queryRows, withTempStore } from './helpers.ts';
 
 test('English morphological lemmatizer normalizes irregulars, plurals, and verb inflections', () => {
   assert.equal(lemmatizeEnglishWord('ran'), 'run');
@@ -169,4 +173,272 @@ test('Causal event-log sync merges out-of-order device events idempotently and f
   assert.equal(merged.newly_added.length, 1);
   assert.equal(merged.requires_engine_replay, true);
   assert.equal(merged.latest_hlc, 1500);
+});
+
+test('mergeCausalEvents ignores null, malformed entries, and invalid op values without throwing', () => {
+  const validEvent: CausalSyncEvent = {
+    event_id: 'ev-valid-1',
+    hlc_ts: 2000,
+    device_id: 'dev-a',
+    entity_type: 'review',
+    entity_id: 'crd_valid',
+    op: 'append',
+    payload: { rating: 3 },
+  };
+  const malformedLocal = [
+    null,
+    undefined,
+    42,
+    { event_id: '', hlc_ts: 100, device_id: 'd1', entity_type: 'review', entity_id: 'c1', op: 'append', payload: {} },
+  ] as unknown as CausalSyncEvent[];
+  const malformedIncoming = [
+    null,
+    undefined,
+    'bad-entry',
+    { event_id: 'ev-bad-op', hlc_ts: 1500, device_id: 'd1', entity_type: 'review', entity_id: 'c1', op: 'truncate', payload: {} },
+    { event_id: 'ev-empty-entity', hlc_ts: 1600, device_id: 'd1', entity_type: 'review', entity_id: '', op: 'append', payload: {} },
+    { event_id: 'ev-neg-hlc', hlc_ts: -10, device_id: 'd1', entity_type: 'review', entity_id: 'c1', op: 'append', payload: {} },
+    validEvent,
+  ] as unknown as CausalSyncEvent[];
+
+  const merged = mergeCausalEvents(malformedLocal, malformedIncoming);
+  assert.equal(merged.newly_added.length, 1);
+  assert.equal(merged.merged.length, 1);
+  assert.equal(merged.newly_added[0]!.event_id, 'ev-valid-1');
+  assert.equal(
+    verifyBundleChecksum({
+      events: [null as unknown as CausalSyncEvent, validEvent],
+      checksum: computeBundleChecksum([validEvent]),
+    }),
+    false,
+  );
+});
+
+test('mergeCausalDelta replays FSRS-6 state, records true review_log snapshots, and survives undoReview', async () => {
+  await withTempStore(
+    async (store) => {
+      const topic = store.createTopic({ title: 'Causal Sync FSRS', body: 'Remote review replay' });
+      const { cards } = await store.createCard({
+        topic_id: topic.id,
+        kind: 'qa',
+        front: 'What does FSRS-6 compute?',
+        back: 'Stability, difficulty, and retrievability',
+      });
+      const card = cards[0]!;
+      const now = Date.now();
+      const t1 = now - 2 * 86_400_000;
+      const t2 = now - 86_400_000;
+
+      const bundle = buildSyncDeltaBundle(
+        'remote-iphone',
+        [
+          {
+            event_id: 'ev-fsrs-1',
+            hlc_ts: t1,
+            device_id: 'remote-iphone',
+            entity_type: 'review',
+            entity_id: card.id,
+            op: 'append',
+            payload: { rating: 3, duration_ms: 4200, reviewed_at: t1 },
+          },
+          {
+            event_id: 'ev-fsrs-2',
+            hlc_ts: t2,
+            device_id: 'remote-iphone',
+            entity_type: 'review',
+            entity_id: card.id,
+            op: 'append',
+            payload: { rating: 4, duration_ms: 3100, reviewed_at: t2 },
+          },
+        ],
+        0,
+      );
+
+      const res = await store.mergeCausalDelta(bundle);
+      assert.equal(res.applied_count, 2);
+      assert.equal(res.duplicate_count, 0);
+      assert.equal(res.replayed_engine, true);
+
+      const cardAfter = queryRow<CardRow>(store.db, 'SELECT * FROM cards WHERE id = ?', card.id);
+      assert.ok(cardAfter);
+      assert.equal(Number(cardAfter.reps), 2);
+      assert.ok(Number(cardAfter.state) > 0);
+      assert.ok(cardAfter.stability !== null && Number(cardAfter.stability) > 0);
+      assert.ok(cardAfter.difficulty !== null && Number(cardAfter.difficulty) > 0);
+      assert.ok(Number(cardAfter.due_at) > t2);
+      assert.equal(Number(cardAfter.last_review_at), t2);
+
+      const liveCards = await store.listCardsWithLiveRecall(now, [card.id]);
+      assert.equal(liveCards.length, 1);
+      assert.ok(
+        liveCards[0]!.fsrs_retrievability !== null &&
+          Number.isFinite(liveCards[0]!.fsrs_retrievability) &&
+          liveCards[0]!.fsrs_retrievability > 0 &&
+          liveCards[0]!.fsrs_retrievability <= 1,
+      );
+
+      const logs = queryRows<ReviewLogRow>(
+        store.db,
+        'SELECT * FROM review_log WHERE card_id = ? ORDER BY id ASC',
+        card.id,
+      );
+      assert.equal(logs.length, 2);
+      assert.equal(Number(logs[0]!.state_before), 0);
+      assert.equal(Number(logs[0]!.reps_before), 0);
+      assert.equal(logs[0]!.stability_before, null);
+      assert.equal(logs[0]!.difficulty_before, null);
+      assert.equal(logs[0]!.last_review_before, null);
+
+      assert.equal(Number(logs[1]!.reps_before), 1);
+      assert.ok(logs[1]!.stability_before !== null && Number(logs[1]!.stability_before) > 0);
+      assert.ok(logs[1]!.difficulty_before !== null && Number(logs[1]!.difficulty_before) > 0);
+      assert.equal(Number(logs[1]!.last_review_before), t1);
+
+      await store.undoReview();
+      const cardUndone = queryRow<CardRow>(store.db, 'SELECT * FROM cards WHERE id = ?', card.id);
+      assert.ok(cardUndone);
+      assert.equal(Number(cardUndone.reps), 1);
+      assert.equal(Number(cardUndone.state), Number(logs[1]!.state_before));
+      assert.equal(Number(cardUndone.stability), Number(logs[1]!.stability_before));
+      assert.equal(Number(cardUndone.difficulty), Number(logs[1]!.difficulty_before));
+      assert.equal(Number(cardUndone.last_review_at), t1);
+    },
+    { init: true },
+  );
+});
+
+test('mergeCausalDelta rejects tampered checksums and sanitizes NaN review payloads', async () => {
+  await withTempStore(
+    async (store) => {
+      const topic = store.createTopic({ title: 'Causal Sync Validation', body: 'Checksum & NaN guard' });
+      const { cards } = await store.createCard({
+        topic_id: topic.id,
+        kind: 'qa',
+        front: 'Sanitization target',
+        back: 'Never write NaN to SQLite',
+      });
+      const card = cards[0]!;
+      const now = Date.now();
+
+      const validBundle = buildSyncDeltaBundle(
+        'remote-ipad',
+        [
+          {
+            event_id: 'ev-tamper-1',
+            hlc_ts: now,
+            device_id: 'remote-ipad',
+            entity_type: 'review',
+            entity_id: card.id,
+            op: 'append',
+            payload: { rating: 3, duration_ms: 3000, reviewed_at: now },
+          },
+        ],
+        0,
+      );
+      await assert.rejects(
+        () => store.mergeCausalDelta({ ...validBundle, checksum: 'deadbeef' }),
+        ValidationError,
+      );
+
+      const malformedPayloadBundle = buildSyncDeltaBundle(
+        'remote-ipad',
+        [
+          {
+            event_id: 'ev-nan-1',
+            hlc_ts: now,
+            device_id: 'remote-ipad',
+            entity_type: 'review',
+            entity_id: card.id,
+            op: 'append',
+            payload: { rating: Number.NaN, duration_ms: 'bad', reviewed_at: 'not-a-timestamp' },
+          },
+        ],
+        0,
+      );
+      const mergeRes = await store.mergeCausalDelta(malformedPayloadBundle);
+      assert.equal(mergeRes.applied_count, 1);
+
+      const logRow = queryRow<ReviewLogRow>(
+        store.db,
+        'SELECT * FROM review_log WHERE card_id = ? ORDER BY id DESC LIMIT 1',
+        card.id,
+      );
+      assert.ok(logRow);
+      assert.equal(Number(logRow.rating), 3);
+      assert.equal(Number(logRow.duration_ms), 3500);
+      assert.ok(Number.isFinite(Number(logRow.reviewed_at)) && Number(logRow.reviewed_at) > 0);
+
+      const cardRow = queryRow<CardRow>(store.db, 'SELECT * FROM cards WHERE id = ?', card.id);
+      assert.ok(cardRow);
+      assert.ok(cardRow.stability !== null && Number.isFinite(Number(cardRow.stability)) && Number(cardRow.stability) > 0);
+      assert.ok(cardRow.difficulty !== null && Number.isFinite(Number(cardRow.difficulty)) && Number(cardRow.difficulty) > 0);
+      assert.ok(Number.isFinite(Number(cardRow.due_at)) && Number(cardRow.due_at) > 0);
+    },
+    { init: true },
+  );
+});
+
+test('importExternalBundle sorts out-of-order Anki revlog chronologically and populates FSRS-6 state', async () => {
+  await withTempStore(
+    async (store) => {
+      const now = Date.now();
+      const t1 = now - 3 * 86_400_000;
+      const t2 = now - 86_400_000;
+      const ankiJson = JSON.stringify({
+        deck_name: 'Anki FSRS Replay Deck',
+        cards: [
+          {
+            front: 'What triggers long-term potentiation?',
+            back: 'High-frequency synaptic stimulation and NMDA receptor activation',
+            revlog: [
+              { rating: 4, duration_ms: 2600, reviewed_at: t2 },
+              { rating: 3, duration_ms: 4100, reviewed_at: t1 },
+            ],
+          },
+        ],
+      });
+
+      const importRes = await store.importExternalBundle({
+        content: ankiJson,
+        filename: 'anki-out-of-order.json',
+      });
+      assert.equal(importRes.created_cards, 1);
+      assert.equal(importRes.imported_revlogs, 2);
+
+      const cardRow = queryRow<CardRow>(
+        store.db,
+        'SELECT * FROM cards WHERE front = ?',
+        'What triggers long-term potentiation?',
+      );
+      assert.ok(cardRow);
+      assert.equal(Number(cardRow.reps), 2);
+      assert.ok(cardRow.stability !== null && Number(cardRow.stability) > 0);
+      assert.ok(cardRow.difficulty !== null && Number(cardRow.difficulty) > 0);
+      assert.ok(Number(cardRow.scheduled_days) > 0);
+      assert.ok(Number(cardRow.due_at) > t2);
+      assert.equal(Number(cardRow.last_review_at), t2);
+
+      const logs = queryRows<ReviewLogRow>(
+        store.db,
+        'SELECT * FROM review_log WHERE card_id = ? ORDER BY id ASC',
+        cardRow.id,
+      );
+      assert.equal(logs.length, 2);
+      assert.equal(Number(logs[0]!.reviewed_at), t1);
+      assert.equal(Number(logs[0]!.reps_before), 0);
+      assert.equal(Number(logs[1]!.reviewed_at), t2);
+      assert.equal(Number(logs[1]!.reps_before), 1);
+      assert.ok(logs[1]!.stability_before !== null && Number(logs[1]!.stability_before) > 0);
+
+      const liveCards = await store.listCardsWithLiveRecall(now, [cardRow.id]);
+      assert.equal(liveCards.length, 1);
+      assert.ok(
+        liveCards[0]!.fsrs_retrievability !== null &&
+          Number.isFinite(liveCards[0]!.fsrs_retrievability) &&
+          liveCards[0]!.fsrs_retrievability > 0 &&
+          liveCards[0]!.fsrs_retrievability <= 1,
+      );
+    },
+    { init: true },
+  );
 });

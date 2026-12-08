@@ -1,8 +1,9 @@
 import { parseExternalKnowledgeBundle, type ImportedCardItem } from '../../shared/importers.ts';
 import { parseClozeCards } from '../../shared/parser.ts';
-import type { CardKind, ExternalImportResult } from '../../shared/types.ts';
+import type { CardKind, ExternalImportResult, ReviewRating } from '../../shared/types.ts';
 import { MAX_EXTERNAL_BUNDLE_BYTES } from '../config.ts';
 import type { StoreContext } from '../db/context.ts';
+import type { CardRow } from '../db/rows.ts';
 import { ValidationError } from '../errors.ts';
 import { createCardsBatch, listCardsWithLiveRecall } from './cardsService.ts';
 import { rebuildEngine } from './engineService.ts';
@@ -10,15 +11,54 @@ import { createExtract } from './extractsService.ts';
 import { getOrCreateDeviceId } from './semanticAndSyncService.ts';
 import { createTopic } from './topicsService.ts';
 
-// ---------------------------------------------------------------------------
-// External Multi-Source Importer (Anki TSV/JSON + Revlog / Kindle Clippings)
-// ---------------------------------------------------------------------------
-
 function expectedCreatedCardCount(kind: CardKind, front: string): number {
   if (kind === 'cloze' || kind === 'vocab') {
     return Math.max(1, parseClozeCards(front).length);
   }
   return 1;
+}
+
+function sanitizeImportRating(raw: unknown): ReviewRating {
+  if (raw === undefined || raw === null || raw === '') return 3;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 3;
+  return Math.max(1, Math.min(4, Math.round(n))) as ReviewRating;
+}
+
+function sanitizeImportDurationMs(raw: unknown): number {
+  if (raw === undefined || raw === null || raw === '') return 3500;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 3500;
+  return Math.max(250, Math.min(120_000, Math.round(n)));
+}
+
+function sanitizeImportReviewedAt(raw: unknown, fallbackTs: number): number {
+  if (raw !== undefined && raw !== null && raw !== '') {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.round(parsed);
+    }
+  }
+  return Number.isFinite(fallbackTs) && fallbackTs > 0 ? Math.round(fallbackTs) : Date.now();
+}
+
+function normalizeImportedCardRow(r: CardRow): CardRow {
+  return {
+    ...r,
+    id: String(r.id),
+    numeric_id: Number(r.numeric_id),
+    state: Number(r.state),
+    due_at: Number(r.due_at),
+    stability: r.stability !== null && r.stability !== undefined ? Number(r.stability) : null,
+    difficulty: r.difficulty !== null && r.difficulty !== undefined ? Number(r.difficulty) : null,
+    reps: Number(r.reps),
+    lapses: Number(r.lapses),
+    learning_steps: Number(r.learning_steps),
+    scheduled_days: Number(r.scheduled_days),
+    last_review_at:
+      r.last_review_at !== null && r.last_review_at !== undefined ? Number(r.last_review_at) : null,
+    created_at: Number(r.created_at),
+  };
 }
 
 export async function importExternalBundle(
@@ -32,6 +72,7 @@ export async function importExternalBundle(
   }
 
   const parsed = parseExternalKnowledgeBundle(raw, input.filename ?? '');
+  const warnings = [...parsed.warnings];
   let createdTopics = 0;
   let createdExtracts = 0;
   let createdCards = 0;
@@ -70,7 +111,7 @@ export async function importExternalBundle(
       }
     }
   } else {
-    // Group Anki cards by deck_name into Topic containers and batch-create cards in one transaction + IPC roundtrip
+
     const items = parsed.cards.slice(0, 1000);
     const deckTopicMap = new Map<string, string>();
     const batchInputs: Array<{
@@ -117,55 +158,106 @@ export async function importExternalBundle(
     const res = await createCardsBatch(ctx, batchInputs);
     createdCards = res.cards.length;
 
-    // Replay all optional historical revlogs inside a single SQLite transaction
     if (revlogPlans.length > 0) {
       ctx.inTransaction(() => {
+        const selectCard = ctx.stmt('SELECT * FROM cards WHERE id = ?');
         const insertRevlog = ctx.stmt(
           `INSERT INTO review_log (
             id, card_id, numeric_card_id, rating, duration_ms,
             state_before, due_before, stability_before, difficulty_before,
             reps_before, lapses_before, learning_steps_before, scheduled_days_before,
             last_review_before, pre_rwkv_recall, reviewed_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, 0, 1, ?, NULL, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
         );
-        const updateCardStats = ctx.stmt(
-          'UPDATE cards SET reps = ?, lapses = ?, state = 2, last_review_at = ? WHERE id = ?',
+        const updateCardFsrs = ctx.stmt(
+          `UPDATE cards SET
+            state = ?, due_at = ?, stability = ?, difficulty = ?,
+            reps = ?, lapses = ?, learning_steps = ?, scheduled_days = ?, last_review_at = ?
+           WHERE id = ?`,
         );
 
         for (const plan of revlogPlans) {
           const firstCard = res.cards[plan.cardIndex];
           if (!firstCard) continue;
+          const fetched = selectCard.get(firstCard.id) as unknown as CardRow | undefined;
+          if (!fetched) continue;
 
-          let reps = 0;
-          let lapses = 0;
-          let lastReviewAt = firstCard.created_at;
-          for (const rv of plan.revlog) {
+          const cardRow = normalizeImportedCardRow(fetched);
+          const orderedRevlog = plan.revlog
+            .map((rv, index) => ({
+              index,
+              rating: sanitizeImportRating(rv.rating),
+              duration_ms: sanitizeImportDurationMs(rv.duration_ms),
+              reviewed_at: sanitizeImportReviewedAt(rv.reviewed_at, cardRow.created_at),
+            }))
+            .sort((a, b) =>
+              a.reviewed_at !== b.reviewed_at ? a.reviewed_at - b.reviewed_at : a.index - b.index,
+            );
+
+          for (const rv of orderedRevlog) {
+            const reviewedAt = Math.max(rv.reviewed_at, cardRow.last_review_at ?? 0);
+            const fsrsOutcome = ctx.engine.evaluateFsrs(
+              cardRow,
+              rv.rating,
+              reviewedAt,
+              rv.duration_ms,
+              null,
+            );
+            const fsrsAfter = fsrsOutcome.card;
+            const nextDueAt = fsrsAfter.due.getTime();
             const reviewId = ctx.nextSeq('review', 100);
             insertRevlog.run(
               reviewId,
-              firstCard.id,
-              firstCard.numeric_id,
+              cardRow.id,
+              cardRow.numeric_id,
               rv.rating,
               rv.duration_ms,
-              reps === 0 ? 0 : 2,
-              rv.reviewed_at,
-              reps,
-              lapses,
-              reps === 0 ? null : lastReviewAt,
-              rv.reviewed_at,
+              cardRow.state,
+              cardRow.due_at,
+              cardRow.stability,
+              cardRow.difficulty,
+              cardRow.reps,
+              cardRow.lapses,
+              cardRow.learning_steps,
+              cardRow.scheduled_days,
+              cardRow.last_review_at,
+              reviewedAt,
             );
-            reps += 1;
-            if (rv.rating === 1) lapses += 1;
-            lastReviewAt = rv.reviewed_at;
+            cardRow.state = fsrsAfter.state;
+            cardRow.due_at = nextDueAt;
+            cardRow.stability = fsrsAfter.stability;
+            cardRow.difficulty = fsrsAfter.difficulty;
+            cardRow.reps = fsrsAfter.reps;
+            cardRow.lapses = fsrsAfter.lapses;
+            cardRow.learning_steps = fsrsAfter.learning_steps;
+            cardRow.scheduled_days = fsrsAfter.scheduled_days;
+            cardRow.last_review_at = reviewedAt;
             importedRevlogs += 1;
           }
-          updateCardStats.run(reps, lapses, lastReviewAt, firstCard.id);
+
+          updateCardFsrs.run(
+            cardRow.state,
+            cardRow.due_at,
+            cardRow.stability,
+            cardRow.difficulty,
+            cardRow.reps,
+            cardRow.lapses,
+            cardRow.learning_steps,
+            cardRow.scheduled_days,
+            cardRow.last_review_at,
+            cardRow.id,
+          );
         }
       });
     }
 
     if (importedRevlogs > 0) {
-      await rebuildEngine(ctx).catch(() => {});
+      try {
+        await rebuildEngine(ctx);
+      } catch (err: unknown) {
+        const detail = err instanceof Error ? err.message : String(err);
+        warnings.push(`记忆引擎重放失败，已保留 FSRS-6 调度状态：${detail}`);
+      }
     }
   }
 
@@ -178,7 +270,7 @@ export async function importExternalBundle(
     created_extracts: createdExtracts,
     created_cards: createdCards,
     imported_revlogs: importedRevlogs,
-    warnings: parsed.warnings,
+    warnings,
   };
 }
 

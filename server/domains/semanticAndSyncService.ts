@@ -6,6 +6,7 @@ import {
   isSyncEntityType,
   materializeCausalEntities,
   mergeCausalEvents,
+  verifyBundleChecksum,
   type CausalSyncEvent,
   type MaterializedCausalState,
   type SyncDeltaBundle,
@@ -20,11 +21,12 @@ import {
   type DistillationDraft,
 } from '../../shared/semantic.ts';
 import type {
+  ReviewRating,
   SemanticInsightsPayload,
   SyncStatusPayload,
 } from '../../shared/types.ts';
 import type { StoreContext } from '../db/context.ts';
-import { safeParseJson } from '../db/rows.ts';
+import { safeParseJson, type CardRow } from '../db/rows.ts';
 import { ValidationError } from '../errors.ts';
 import { listCardsWithLiveRecall } from './cardsService.ts';
 import { rebuildEngine } from './engineService.ts';
@@ -43,6 +45,53 @@ interface SemanticDocRow {
   id: string;
   title: string;
   body: string;
+}
+
+function sanitizeSyncRating(raw: unknown): ReviewRating {
+  if (raw === undefined || raw === null || raw === '') return 3;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 3;
+  return Math.max(1, Math.min(4, Math.round(n))) as ReviewRating;
+}
+
+function sanitizeSyncDurationMs(raw: unknown): number {
+  if (raw === undefined || raw === null || raw === '') return 3500;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 3500;
+  return Math.max(250, Math.min(120_000, Math.round(n)));
+}
+
+function sanitizeSyncReviewedAt(raw: unknown, fallbackHlc: number, minTs: number): number {
+  let ts = Number.NaN;
+  if (raw !== undefined && raw !== null && raw !== '') {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      ts = Math.round(parsed);
+    }
+  }
+  if (!Number.isFinite(ts) || ts <= 0) {
+    ts = Number.isFinite(fallbackHlc) && fallbackHlc > 0 ? Math.round(fallbackHlc) : Date.now();
+  }
+  return Math.max(ts, minTs);
+}
+
+function normalizeCardRow(r: CardRow): CardRow {
+  return {
+    ...r,
+    id: String(r.id),
+    numeric_id: Number(r.numeric_id),
+    state: Number(r.state),
+    due_at: Number(r.due_at),
+    stability: r.stability !== null && r.stability !== undefined ? Number(r.stability) : null,
+    difficulty: r.difficulty !== null && r.difficulty !== undefined ? Number(r.difficulty) : null,
+    reps: Number(r.reps),
+    lapses: Number(r.lapses),
+    learning_steps: Number(r.learning_steps),
+    scheduled_days: Number(r.scheduled_days),
+    last_review_at:
+      r.last_review_at !== null && r.last_review_at !== undefined ? Number(r.last_review_at) : null,
+    created_at: Number(r.created_at),
+  };
 }
 
 export function getOrCreateDeviceId(ctx: StoreContext): string {
@@ -97,10 +146,6 @@ export function appendCausalEvent(
   };
 }
 
-// ---------------------------------------------------------------------------
-// Hybrid Local Semantic Insights & Distillation Drafts
-// ---------------------------------------------------------------------------
-
 export async function getSemanticInsights(
   ctx: StoreContext,
   opts?: { sourceTopicId?: string; threshold?: number },
@@ -111,7 +156,6 @@ export async function getSemanticInsights(
     limit: 20,
   });
 
-  // Query only id/title/body directly, avoiding two redundant buildLinkIndex(ctx) scans and topic_blocks loads
   const topicRows = ctx.queryAll<SemanticDocRow>(
     `SELECT id, title, body
      FROM topics
@@ -163,10 +207,6 @@ export async function getSemanticInsights(
 export function getDistillationDrafts(text: string): DistillationDraft[] {
   return draftDistillationSuggestions(text);
 }
-
-// ---------------------------------------------------------------------------
-// Multi-Device Causal Event Log Sync & Engine Precision Config
-// ---------------------------------------------------------------------------
 
 export function getSyncStatus(ctx: StoreContext): SyncStatusPayload {
   const deviceId = getOrCreateDeviceId(ctx);
@@ -241,8 +281,12 @@ export async function mergeCausalDelta(
   if (!bundle || !Array.isArray(bundle.events)) {
     throw new ValidationError('同步数据包格式无效：缺少 events 数组');
   }
+  if (typeof bundle.checksum === 'string' && bundle.checksum.trim().length > 0) {
+    if (!verifyBundleChecksum(bundle)) {
+      throw new ValidationError('同步数据包校验和验证失败');
+    }
+  }
 
-  // Targeted lookup: only fetch existing sync_events matching incoming event_ids instead of full-table scan
   const incomingIds = Array.from(
     new Set(
       bundle.events
@@ -283,8 +327,21 @@ export async function mergeCausalDelta(
         `INSERT OR IGNORE INTO sync_events (event_id, hlc_ts, device_id, entity_type, entity_id, op, payload_json)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
       );
+      const insertReviewLog = ctx.stmt(
+        `INSERT INTO review_log (
+          id, card_id, numeric_card_id, rating, duration_ms,
+          state_before, due_before, stability_before, difficulty_before,
+          reps_before, lapses_before, learning_steps_before, scheduled_days_before,
+          last_review_before, pre_rwkv_recall, reviewed_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+      );
+      const updateCardFsrs = ctx.stmt(
+        `UPDATE cards SET
+          state = ?, due_at = ?, stability = ?, difficulty = ?,
+          reps = ?, lapses = ?, learning_steps = ?, scheduled_days = ?, last_review_at = ?
+         WHERE id = ?`,
+      );
 
-      // Pre-load all referenced cards for review append events in one batched query (eliminates N+1 SELECT)
       const reviewCardIds = Array.from(
         new Set(
           merged.newly_added
@@ -292,23 +349,18 @@ export async function mergeCausalDelta(
             .map((ev) => ev.entity_id),
         ),
       );
-      const cardMap = new Map<string, { id: string; numeric_id: number; reps: number; lapses: number }>();
+      const cardMap = new Map<string, CardRow>();
       if (reviewCardIds.length > 0) {
         const CHUNK = 400;
         for (let i = 0; i < reviewCardIds.length; i += CHUNK) {
           const slice = reviewCardIds.slice(i, i + CHUNK);
           const placeholders = slice.map(() => '?').join(',');
-          const rows = ctx.queryAll<{ id: string; numeric_id: number; reps: number; lapses: number }>(
-            `SELECT id, numeric_id, reps, lapses FROM cards WHERE id IN (${placeholders})`,
+          const rows = ctx.queryAll<CardRow>(
+            `SELECT * FROM cards WHERE id IN (${placeholders})`,
             ...slice,
           );
           for (const r of rows) {
-            cardMap.set(String(r.id), {
-              id: String(r.id),
-              numeric_id: Number(r.numeric_id),
-              reps: Number(r.reps),
-              lapses: Number(r.lapses),
-            });
+            cardMap.set(String(r.id), normalizeCardRow(r));
           }
         }
       }
@@ -324,38 +376,54 @@ export async function mergeCausalDelta(
           JSON.stringify(ev.payload ?? {}),
         );
 
-        // Apply remote review events to review_log if card exists locally
         if (ev.entity_type === 'review' && ev.op === 'append') {
           const cardRow = cardMap.get(ev.entity_id);
           if (cardRow) {
-            const rating = Math.max(1, Math.min(4, Math.round(Number(ev.payload.rating ?? 3))));
-            const durationMs = Math.max(250, Math.min(120_000, Number(ev.payload.duration_ms ?? 3500)));
-            const reviewedAt = Number(ev.payload.reviewed_at ?? ev.hlc_ts);
+            const payload = ev.payload && typeof ev.payload === 'object' ? ev.payload : {};
+            const rating = sanitizeSyncRating(payload.rating);
+            const durationMs = sanitizeSyncDurationMs(payload.duration_ms);
+            const minTs = cardRow.last_review_at !== null ? cardRow.last_review_at : 0;
+            const reviewedAt = sanitizeSyncReviewedAt(payload.reviewed_at, ev.hlc_ts, minTs);
+            const fsrsOutcome = ctx.engine.evaluateFsrs(cardRow, rating, reviewedAt, durationMs, null);
+            const fsrsAfter = fsrsOutcome.card;
+            const nextDueAt = fsrsAfter.due.getTime();
             const reviewId = ctx.nextSeq('review', 100);
-            ctx.execRun(
-              `INSERT INTO review_log (
-                id, card_id, numeric_card_id, rating, duration_ms,
-                state_before, due_before, stability_before, difficulty_before,
-                reps_before, lapses_before, learning_steps_before, scheduled_days_before,
-                last_review_before, pre_rwkv_recall, reviewed_at
-              ) VALUES (?, ?, ?, ?, ?, 2, ?, NULL, NULL, ?, ?, 0, 1, NULL, NULL, ?)`,
+            insertReviewLog.run(
               reviewId,
               cardRow.id,
               cardRow.numeric_id,
               rating,
               durationMs,
-              reviewedAt,
+              cardRow.state,
+              cardRow.due_at,
+              cardRow.stability,
+              cardRow.difficulty,
               cardRow.reps,
               cardRow.lapses,
+              cardRow.learning_steps,
+              cardRow.scheduled_days,
+              cardRow.last_review_at,
               reviewedAt,
             );
-            cardRow.reps += 1;
-            if (rating === 1) cardRow.lapses += 1;
-            ctx.execRun(
-              'UPDATE cards SET reps = ?, lapses = ?, last_review_at = ? WHERE id = ?',
+            cardRow.state = fsrsAfter.state;
+            cardRow.due_at = nextDueAt;
+            cardRow.stability = fsrsAfter.stability;
+            cardRow.difficulty = fsrsAfter.difficulty;
+            cardRow.reps = fsrsAfter.reps;
+            cardRow.lapses = fsrsAfter.lapses;
+            cardRow.learning_steps = fsrsAfter.learning_steps;
+            cardRow.scheduled_days = fsrsAfter.scheduled_days;
+            cardRow.last_review_at = reviewedAt;
+            updateCardFsrs.run(
+              cardRow.state,
+              cardRow.due_at,
+              cardRow.stability,
+              cardRow.difficulty,
               cardRow.reps,
               cardRow.lapses,
-              reviewedAt,
+              cardRow.learning_steps,
+              cardRow.scheduled_days,
+              cardRow.last_review_at,
               cardRow.id,
             );
           }
@@ -367,8 +435,12 @@ export async function mergeCausalDelta(
   ctx.setSetting('sync_last_merged_at', String(Date.now()));
   let replayed = false;
   if (merged.requires_engine_replay && merged.newly_added.length > 0) {
-    await rebuildEngine(ctx).catch(() => {});
-    replayed = true;
+    try {
+      await rebuildEngine(ctx);
+      replayed = true;
+    } catch {
+      replayed = false;
+    }
   }
   ctx.bumpPredictionEpoch();
 
