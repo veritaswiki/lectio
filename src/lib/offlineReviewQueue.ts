@@ -75,15 +75,27 @@ function isValidQueuedReview(item: unknown): item is QueuedOfflineReview {
   );
 }
 
+function dedupeQueuedReviews(items: QueuedOfflineReview[]): QueuedOfflineReview[] {
+  const seen = new Set<string>();
+  const deduped: QueuedOfflineReview[] = [];
+  for (const item of items) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    deduped.push(item);
+  }
+  return deduped;
+}
+
 export function readOfflineReviewQueue(): QueuedOfflineReview[] {
   const parsed = readStorageJson<unknown>(STORAGE_KEYS.offlineReviewQueue);
   if (!Array.isArray(parsed)) return [];
-  return parsed.filter(isValidQueuedReview);
+  return dedupeQueuedReviews(parsed.filter(isValidQueuedReview));
 }
 
 function writeOfflineReviewQueue(items: QueuedOfflineReview[]): void {
-  if (writeStorageJson(STORAGE_KEYS.offlineReviewQueue, items)) {
-    dispatchClientEvent(CLIENT_EVENTS.OFFLINE_QUEUE_CHANGED, items.length);
+  const deduped = dedupeQueuedReviews(items);
+  if (writeStorageJson(STORAGE_KEYS.offlineReviewQueue, deduped)) {
+    dispatchClientEvent(CLIENT_EVENTS.OFFLINE_QUEUE_CHANGED, deduped.length);
   }
 }
 
@@ -100,7 +112,18 @@ export function enqueueOfflineReview(item: Omit<QueuedOfflineReview, 'id' | 'que
   return entry;
 }
 
-export async function flushOfflineReviewQueue(
+let activeFlushPromise: Promise<FlushOfflineReviewResult> | null = null;
+
+function commitProcessedIds(processedIds: ReadonlySet<string>): QueuedOfflineReview[] {
+  const latest = readOfflineReviewQueue();
+  const next = processedIds.size > 0
+    ? latest.filter((entry) => !processedIds.has(entry.id))
+    : latest;
+  writeOfflineReviewQueue(next);
+  return next;
+}
+
+async function runFlushOfflineReviewQueue(
   submitFn: (item: QueuedOfflineReview) => Promise<void>,
 ): Promise<FlushOfflineReviewResult> {
   const queue = readOfflineReviewQueue();
@@ -108,7 +131,7 @@ export async function flushOfflineReviewQueue(
     return { synced: 0, dropped: 0, remaining: 0, droppedItems: [] };
   }
 
-  const remaining: QueuedOfflineReview[] = [];
+  const processedIds = new Set<string>();
   const droppedItems: DroppedOfflineReview[] = [];
   let synced = 0;
 
@@ -118,6 +141,8 @@ export async function flushOfflineReviewQueue(
     try {
       await submitFn(item);
       synced += 1;
+      processedIds.add(item.id);
+      commitProcessedIds(processedIds);
     } catch (err: unknown) {
       if (isPermanentClientError(err)) {
         droppedItems.push({
@@ -125,18 +150,34 @@ export async function flushOfflineReviewQueue(
           status: extractHttpStatus(err) ?? 400,
           reason: err instanceof Error ? err.message : String(err),
         });
+        processedIds.add(item.id);
+        commitProcessedIds(processedIds);
         continue;
       }
-      remaining.push(...queue.slice(i));
       break;
     }
   }
 
-  writeOfflineReviewQueue(remaining);
+  const remaining = commitProcessedIds(processedIds);
   return {
     synced,
     dropped: droppedItems.length,
     remaining: remaining.length,
     droppedItems,
   };
+}
+
+export function flushOfflineReviewQueue(
+  submitFn: (item: QueuedOfflineReview) => Promise<void>,
+): Promise<FlushOfflineReviewResult> {
+  if (activeFlushPromise) {
+    return activeFlushPromise;
+  }
+  const run = runFlushOfflineReviewQueue(submitFn).finally(() => {
+    if (activeFlushPromise === run) {
+      activeFlushPromise = null;
+    }
+  });
+  activeFlushPromise = run;
+  return run;
 }
