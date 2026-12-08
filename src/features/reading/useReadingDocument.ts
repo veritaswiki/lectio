@@ -62,7 +62,14 @@ export function useReadingDocument({
   const [dwellStartMs, setDwellStartMs] = useState(() => Date.now());
   const [actionBusy, setActionBusy] = useState(false);
 
-  const bodySave = useAutosave({
+  const {
+    state: saveState,
+    lastSavedAt,
+    schedule: scheduleBodySave,
+    flush: flushBodySave,
+    cancel: cancelBodySave,
+    hasPending: hasPendingBodySave,
+  } = useAutosave({
     delay: 800,
     entityKey: topic?.id ?? null,
     onSave: async (nextBody, opts) => {
@@ -74,7 +81,6 @@ export function useReadingDocument({
     },
   });
 
-  // Sync local draft when switching topic or receiving authoritative server updates (Done!/Undo/Redo/Revision restore)
   const prevTopicIdRef = useRef<string | null>(null);
   const lastServerSigRef = useRef<{
     id: string;
@@ -122,7 +128,7 @@ export function useReadingDocument({
       prevSig.reference !== topic.reference;
 
     if (serverChanged) {
-      if (!bodySave.hasPending() && bodySave.state !== 'saving' && topic.body !== bodyDraft) {
+      if (!hasPendingBodySave() && saveState !== 'saving' && topic.body !== bodyDraft) {
         setBodyDraft(topic.body);
       }
       lastServerSigRef.current = {
@@ -133,14 +139,14 @@ export function useReadingDocument({
         reference: topic.reference,
       };
     }
-  }, [topic, bodyDraft, bodySave, onRefreshVocab]);
+  }, [topic, bodyDraft, hasPendingBodySave, saveState, onRefreshVocab]);
 
   const updateBody = useCallback(
     (next: string) => {
       setBodyDraft(next);
-      bodySave.schedule(next);
+      scheduleBodySave(next);
     },
-    [bodySave],
+    [scheduleBodySave],
   );
 
   const blocks = useMemo(() => splitBody(bodyDraft), [bodyDraft]);
@@ -253,7 +259,7 @@ export function useReadingDocument({
       if (!topic || topic.is_folder || actionBusy || externalBusy) return;
       setActionBusy(true);
       try {
-        bodySave.cancel();
+        cancelBodySave();
         const res = await api.completeTopicDone(topic.id);
         setBodyDraft('');
         await onRefreshSnapshot();
@@ -267,7 +273,7 @@ export function useReadingDocument({
         setActionBusy(false);
       }
     },
-    [actionBusy, bodySave, onRefreshSnapshot, toast, topic, undoToastOpts],
+    [actionBusy, cancelBodySave, onRefreshSnapshot, toast, topic, undoToastOpts],
   );
 
   const handleWikiClick = useCallback(
@@ -292,7 +298,7 @@ export function useReadingDocument({
       if (!topic) return;
       setActionBusy(true);
       try {
-        await bodySave.flush();
+        await flushBodySave();
         const dwell = Math.max(0, Date.now() - dwellStartMs);
         const snippet = plainText(blocks[currentBlock] ?? '').slice(0, 120);
         const res = await api.advanceTopic(topic.id, {
@@ -311,16 +317,16 @@ export function useReadingDocument({
         setActionBusy(false);
       }
     },
-    [blocks, bodySave, dwellStartMs, onOpenTopic, onRefreshSnapshot, toast, topic, undoToastOpts],
+    [blocks, dwellStartMs, flushBodySave, onOpenTopic, onRefreshSnapshot, toast, topic, undoToastOpts],
   );
 
-  const saveText = saveStateLabel(bodySave.state, bodySave.lastSavedAt);
+  const saveText = saveStateLabel(saveState, lastSavedAt);
 
   return {
     bodyDraft,
     setBodyDraft,
     updateBody,
-    saveState: bodySave.state,
+    saveState,
     saveText,
     actionBusy,
     blocks,

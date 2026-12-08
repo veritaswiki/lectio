@@ -70,13 +70,17 @@ export function OutlinerWorkspace({
   const saveTimerRef = useRef<number | null>(null);
   const hydratingRef = useRef(true);
   const ctrlCChordAtRef = useRef<number>(0);
+  const initialMarkdownRef = useRef(initialMarkdown);
+  initialMarkdownRef.current = initialMarkdown;
+  const activeDocIdRef = useRef(docId);
+  activeDocIdRef.current = docId;
 
   const refreshRefCounts = useCallback(async (targetDocId: string) => {
     try {
       const counts = await api.getBlockRefCounts(targetDocId);
-      setRefCounts(counts);
+      if (activeDocIdRef.current === targetDocId) setRefCounts(counts);
     } catch {
-      setRefCounts({});
+      if (activeDocIdRef.current === targetDocId) setRefCounts({});
     }
   }, []);
 
@@ -88,7 +92,7 @@ export function OutlinerWorkspace({
       .then((loaded) => {
         if (!active) return;
         const nodes =
-          loaded.length > 0 ? loaded : parseMarkdownToOutliner(docId, initialMarkdown);
+          loaded.length > 0 ? loaded : parseMarkdownToOutliner(docId, initialMarkdownRef.current);
         dispatch({ type: 'LOAD_NODES', docId, nodes });
         hydratingRef.current = false;
         void refreshRefCounts(docId);
@@ -98,27 +102,32 @@ export function OutlinerWorkspace({
         dispatch({
           type: 'LOAD_NODES',
           docId,
-          nodes: parseMarkdownToOutliner(docId, initialMarkdown),
+          nodes: parseMarkdownToOutliner(docId, initialMarkdownRef.current),
         });
         hydratingRef.current = false;
       });
     return () => {
       active = false;
     };
-  }, [docId, initialMarkdown, refreshRefCounts]);
+  }, [docId, refreshRefCounts]);
 
   const persistNodes = useCallback(
     async (nodesToSave: OutlinerNode[]) => {
+      const targetDocId = docId;
       dispatch({ type: 'SET_SAVE_STATE', saveState: 'saving' });
       try {
-        const res = await api.saveOutlinerDoc(docId, nodesToSave);
-        onMarkdownSaved?.(serializeOutlinerToMarkdown(res.nodes));
-        dispatch({ type: 'SET_SAVE_STATE', saveState: 'saved' });
-        void refreshRefCounts(docId);
+        const res = await api.saveOutlinerDoc(targetDocId, nodesToSave);
+        if (activeDocIdRef.current === targetDocId) {
+          onMarkdownSaved?.(serializeOutlinerToMarkdown(res.nodes));
+          dispatch({ type: 'SET_SAVE_STATE', saveState: 'saved' });
+          void refreshRefCounts(targetDocId);
+        }
         if (res.synced_cards_count > 0) void onRefreshSnapshot();
       } catch (err: unknown) {
-        dispatch({ type: 'SET_SAVE_STATE', saveState: 'error' });
-        toast(errorMessage(err, '保存大纲失败'), true);
+        if (activeDocIdRef.current === targetDocId) {
+          dispatch({ type: 'SET_SAVE_STATE', saveState: 'error' });
+          toast(errorMessage(err, '保存大纲失败'), true);
+        }
       }
     },
     [docId, onMarkdownSaved, onRefreshSnapshot, refreshRefCounts, toast],
@@ -132,10 +141,14 @@ export function OutlinerWorkspace({
         ? parseMarkdownToOutliner(state.docId, state.proseDraft)
         : state.nodes;
     saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
       void persistNodes(snapshotNodes);
     }, 650);
     return () => {
-      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
     };
   }, [persistNodes, state.docId, state.nodes, state.proseDraft, state.saveState, state.viewMode]);
 

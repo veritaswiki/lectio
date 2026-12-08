@@ -1,11 +1,3 @@
-/**
- * 跨端离线优先因果事件日志同步协议（Causal Event Log + Full-Entity HLC）
- * 专门针对有状态神经记忆引擎（RWKV-SRS）与 8 类核心实体设计：
- * - 不直接覆盖 SQLite 二进制文件，而是交换不可变追加的因果事件包
- * - 按 (wallMs, logical, device_id, event_id) 全序归并并幂等去重
- * - 合并新增复习事件后，支持触发确定性状态重放以保证多端隐状态完全一致
- */
-
 export const SYNC_ENTITY_TYPES = [
   'review',
   'card',
@@ -17,13 +9,38 @@ export const SYNC_ENTITY_TYPES = [
   'tag',
 ] as const;
 
+export const SYNC_OPS = ['append', 'upsert', 'delete'] as const;
+
 export type SyncEntityType = (typeof SYNC_ENTITY_TYPES)[number];
-export type SyncOp = 'append' | 'upsert' | 'delete';
+export type SyncOp = (typeof SYNC_OPS)[number];
 
 const SYNC_ENTITY_TYPE_SET = new Set<string>(SYNC_ENTITY_TYPES);
+const SYNC_OP_SET = new Set<string>(SYNC_OPS);
 
 export function isSyncEntityType(value: unknown): value is SyncEntityType {
   return typeof value === 'string' && SYNC_ENTITY_TYPE_SET.has(value);
+}
+
+export function isSyncOp(value: unknown): value is SyncOp {
+  return typeof value === 'string' && SYNC_OP_SET.has(value);
+}
+
+export function isValidCausalSyncEvent(value: unknown): value is CausalSyncEvent {
+  if (typeof value !== 'object' || value === null) return false;
+  const ev = value as Record<string, unknown>;
+  return (
+    typeof ev.event_id === 'string' &&
+    ev.event_id.trim().length > 0 &&
+    typeof ev.hlc_ts === 'number' &&
+    Number.isFinite(ev.hlc_ts) &&
+    ev.hlc_ts >= 0 &&
+    typeof ev.device_id === 'string' &&
+    ev.device_id.trim().length > 0 &&
+    isSyncEntityType(ev.entity_type) &&
+    typeof ev.entity_id === 'string' &&
+    ev.entity_id.trim().length > 0 &&
+    isSyncOp(ev.op)
+  );
 }
 
 export const HLC_MAX_DRIFT_MS = 60_000;
@@ -77,8 +94,6 @@ export function hlcTick(
     };
   }
 
-  // Monotonic progression when physical clock did not advance past current.wallMs
-  // (bounded drift prevents runaway future jumps while guaranteeing strict > current)
   const boundedWall = curWall - now > driftBound ? curWall : curWall;
   if (curLogical >= HLC_MAX_LOGICAL) {
     return {
@@ -206,9 +221,6 @@ export interface MaterializedCausalState {
   event_count: number;
 }
 
-/**
- * 确定性 32-bit FNV-1a 校验和（用于验证跨端同步包完整性）
- */
 export function computeBundleChecksum(events: readonly CausalSyncEvent[]): string {
   let hash = 2166136261;
   for (const ev of events) {
@@ -219,6 +231,20 @@ export function computeBundleChecksum(events: readonly CausalSyncEvent[]): strin
     }
   }
   return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+export function verifyBundleChecksum(
+  bundle: Pick<SyncDeltaBundle, 'events' | 'checksum'>,
+): boolean {
+  if (!bundle || typeof bundle.checksum !== 'string' || !Array.isArray(bundle.events)) {
+    return false;
+  }
+  const expected = bundle.checksum.trim();
+  if (!expected) return false;
+  for (const ev of bundle.events) {
+    if (!isValidCausalSyncEvent(ev)) return false;
+  }
+  return expected === computeBundleChecksum(bundle.events);
 }
 
 export function compareCausalEvents(a: CausalSyncEvent, b: CausalSyncEvent): number {
@@ -237,7 +263,7 @@ export function buildSyncDeltaBundle(
   sinceHlc = 0,
 ): SyncDeltaBundle {
   const filtered = events
-    .filter((ev) => ev.hlc_ts > sinceHlc && isSyncEntityType(ev.entity_type))
+    .filter((ev) => isValidCausalSyncEvent(ev) && ev.hlc_ts > sinceHlc)
     .slice()
     .sort(compareCausalEvents);
   const latestHlc = filtered.length > 0 ? filtered[filtered.length - 1]!.hlc_ts : sinceHlc;
@@ -254,16 +280,13 @@ export function buildSyncDeltaBundle(
   };
 }
 
-/**
- * 幂等归并本地与远端因果事件流，检测是否需要重放 RWKV 记忆状态。
- */
 export function mergeCausalEvents(
   localEvents: readonly CausalSyncEvent[],
   incomingEvents: readonly CausalSyncEvent[],
 ): CausalMergeResult {
   const seen = new Map<string, CausalSyncEvent>();
   for (const ev of localEvents) {
-    if (!ev.event_id || !Number.isFinite(ev.hlc_ts) || !isSyncEntityType(ev.entity_type)) continue;
+    if (!isValidCausalSyncEvent(ev)) continue;
     seen.set(ev.event_id, ev);
   }
 
@@ -272,7 +295,7 @@ export function mergeCausalEvents(
   let requiresReplay = false;
 
   for (const ev of incomingEvents) {
-    if (!ev.event_id || !Number.isFinite(ev.hlc_ts) || !isSyncEntityType(ev.entity_type)) continue;
+    if (!isValidCausalSyncEvent(ev)) continue;
     if (seen.has(ev.event_id)) {
       duplicateCount += 1;
       continue;
@@ -296,16 +319,12 @@ export function mergeCausalEvents(
   };
 }
 
-/**
- * 确定性实体状态物化器：对全量或增量因果事件流去重并按 (wallMs, logical, deviceId, event_id)
- * 全序折叠，保证跨设备乱序/重复投递下的交换律、结合律与幂等性。
- */
 export function materializeCausalEntities(
   events: readonly CausalSyncEvent[],
 ): MaterializedCausalState {
   const deduped = new Map<string, CausalSyncEvent>();
   for (const ev of events) {
-    if (!ev.event_id || !Number.isFinite(ev.hlc_ts) || !isSyncEntityType(ev.entity_type)) continue;
+    if (!isValidCausalSyncEvent(ev)) continue;
     if (!deduped.has(ev.event_id)) {
       deduped.set(ev.event_id, ev);
     }

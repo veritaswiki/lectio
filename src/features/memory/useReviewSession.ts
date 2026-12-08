@@ -14,6 +14,7 @@ import type {
   Card, ReviewRating, ReviewSubmissionResult, StreamQueuePayload, Topic,
 } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
+import { isOfflineDegradedError } from '../../api/http.ts';
 import { useReviewPrefs } from '../../app/useReviewPrefs.ts';
 import { diffRecallAnswer } from '../../lib/moduleEnhancements.ts';
 import { enqueueOfflineReview } from '../../lib/offlineReviewQueue.ts';
@@ -386,7 +387,7 @@ export function useReviewSession({
         }
       } catch (err: unknown) {
         optimisticIdsRef.current.delete(card.id);
-        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        if ((typeof navigator !== 'undefined' && !navigator.onLine) || isOfflineDegradedError(err)) {
           enqueueOfflineReview({ card_id: card.id, rating, duration_ms: durationMs });
           toast('已暂存离线复习记录，联网后自动归并');
           return;

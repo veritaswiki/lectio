@@ -34,10 +34,6 @@ import {
   type SchedulerMode,
 } from './types.ts';
 
-/**
- * 串行异步互斥锁：确保所有 Python 侧车 RPC、启停、切换、rebuild 与 checkpoint 严格顺序执行，
- * 杜绝并发请求在 stdio 管道与模型状态之间产生竞态。
- */
 class AsyncMutex {
   private tail: Promise<void> = Promise.resolve();
 
@@ -54,12 +50,49 @@ class AsyncMutex {
   }
 }
 
-/**
- * 常驻 Python 侧车（engine/worker.py）的 NDJSON-over-stdio 桥接。
- *
- * 每次换模型都是一次「子进程换代」，用 generation 计数把两代彻底隔离，
- * 并通过 AsyncMutex 串行化全部生命周期与推理调用。
- */
+const activeChildren = new Set<ChildProcessWithoutNullStreams>();
+let exitHookRegistered = false;
+
+function killActiveChildren(): void {
+  for (const child of activeChildren) {
+    if (child.exitCode === null && child.signalCode === null) {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+      }
+    }
+  }
+  activeChildren.clear();
+}
+
+function trackChild(child: ChildProcessWithoutNullStreams): void {
+  activeChildren.add(child);
+  if (!exitHookRegistered) {
+    exitHookRegistered = true;
+    process.once('exit', killActiveChildren);
+  }
+}
+
+function untrackChild(child: ChildProcessWithoutNullStreams): void {
+  activeChildren.delete(child);
+}
+
+function releaseChildStreams(child: ChildProcessWithoutNullStreams): void {
+  try {
+    child.stdin.destroy();
+  } catch {
+  }
+  try {
+    child.stdout.destroy();
+  } catch {
+  }
+  try {
+    child.stderr.destroy();
+  } catch {
+  }
+  child.unref();
+}
+
 export class RwkvSidecarAdapter {
   private proc: ChildProcessWithoutNullStreams | null = null;
   private rl: readline.Interface | null = null;
@@ -73,7 +106,6 @@ export class RwkvSidecarAdapter {
   private rehydrationPromise: Promise<void> | null = null;
   private readonly mutex = new AsyncMutex();
 
-  /** 侧车意外退出后重新拉起前触发的水合回调（由 EngineManager 注入，避免空白进程静默提供空预测）。 */
   onUnexpectedRestart?: () => Promise<void>;
 
   get mode(): SchedulerMode {
@@ -85,7 +117,7 @@ export class RwkvSidecarAdapter {
   }
 
   get isAlive(): boolean {
-    return Boolean(this.proc && this.proc.exitCode === null && !this.proc.killed);
+    return Boolean(this.proc && this.proc.exitCode === null && this.proc.signalCode === null && !this.proc.killed);
   }
 
   get needsHydration(): boolean {
@@ -112,6 +144,10 @@ export class RwkvSidecarAdapter {
     await this.mutex.run(() => this.stopUnlocked());
   }
 
+  async [Symbol.asyncDispose](): Promise<void> {
+    await this.stop();
+  }
+
   private async ensureHydratedIfNeeded(): Promise<void> {
     if (!this._needsHydration || !this.onUnexpectedRestart) return;
     if (this.rehydrationPromise) {
@@ -127,10 +163,6 @@ export class RwkvSidecarAdapter {
     await p;
   }
 
-  /**
-   * 对外保留可覆写的 `rpc` 入口（兼容既有测试 StubPredictBridge），
-   * 实际执行始终经过 AsyncMutex 串行化。
-   */
   async rpc<T = unknown>(
     method: string,
     params: Record<string, unknown> = {},
@@ -222,7 +254,6 @@ export class RwkvSidecarAdapter {
       });
     }
 
-    // If a test subclass overrode `rpc`, invoke `this.rpc`; otherwise serialize the whole chunk loop under one mutex lock.
     if (this.rpc !== RwkvSidecarAdapter.prototype.rpc) {
       return this.predictCardsChunked(target, cardIds, (params) =>
         this.rpc<RwkvPredictResult>('predict_cards', params),
@@ -342,6 +373,7 @@ export class RwkvSidecarAdapter {
       { cwd: PROJECT_ROOT, stdio: ['pipe', 'pipe', 'pipe'] },
     );
 
+    trackChild(child);
     this.proc = child;
     this.childGen = gen;
 
@@ -380,10 +412,10 @@ export class RwkvSidecarAdapter {
     });
 
     child.stdin.on('error', () => {
-      /* 进程已退出时写入会失败，交给 exit 处理器统一收尾 */
     });
 
     child.on('error', (err) => {
+      untrackChild(child);
       if (this.childGen !== gen) return;
       this.proc = null;
       this.childGen = 0;
@@ -402,6 +434,7 @@ export class RwkvSidecarAdapter {
     });
 
     child.on('exit', (code, sig) => {
+      untrackChild(child);
       if (this.childGen !== gen) return;
       this.proc = null;
       this.childGen = 0;
@@ -455,34 +488,43 @@ export class RwkvSidecarAdapter {
       if (child.stdin.writable) {
         child.stdin.write(JSON.stringify({ id: 0, method: 'shutdown', params: {} }) + '\n');
       }
+      child.stdin.end();
     } catch {
-      /* ignore */
     }
 
     await new Promise<void>((resolve) => {
-      if (child.exitCode !== null) {
+      if (child.exitCode !== null || child.signalCode !== null) {
         resolve();
         return;
       }
       let settled = false;
+      let t1: ReturnType<typeof setTimeout> | null = null;
+      let t2: ReturnType<typeof setTimeout> | null = null;
       const finish = () => {
         if (settled) return;
         settled = true;
+        if (t1) clearTimeout(t1);
+        if (t2) clearTimeout(t2);
+        child.off('exit', finish);
+        child.off('error', finish);
         resolve();
       };
       child.once('exit', finish);
-      const t1 = setTimeout(() => {
-        if (child.exitCode === null) child.kill('SIGTERM');
+      child.once('error', finish);
+      t1 = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
       }, 350);
-      const t2 = setTimeout(() => {
-        if (child.exitCode === null) child.kill('SIGKILL');
+      t2 = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
         finish();
       }, 1500);
       t1.unref();
       t2.unref();
     });
 
+    untrackChild(child);
     rl?.close();
+    releaseChildStreams(child);
   }
 
   protected async rpcUnlocked<T = unknown>(

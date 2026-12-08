@@ -63,6 +63,13 @@ export function useWhiteboardController({
   const syncedRef = useRef<SyncedBoardIds>({ boardId: null, itemIds: new Set(), secIds: new Set(), edgeIds: new Set() });
   const persistTimerRef = useRef<number | null>(null);
   const stageSizeRef = useRef<{ w: number; h: number }>({ w: 1200, h: 720 });
+  const topicsRef = useRef(topics);
+  topicsRef.current = topics;
+  const notesRef = useRef(notes);
+  notesRef.current = notes;
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const lastFlushedDirtyRef = useRef<number>(0);
 
   const hydrateDetail = useCallback((detail: WhiteboardDetail) => {
     setActiveBoard(detail.board);
@@ -73,10 +80,47 @@ export function useWhiteboardController({
       secIds: new Set(detail.sections.map((s) => s.id)),
       edgeIds: new Set(detail.edges.map((e) => e.id)),
     };
+    lastFlushedDirtyRef.current = 0;
     dispatch({ type: 'LOAD_BOARD', detail });
   }, []);
 
+  const flushBatch = useCallback(async () => {
+    const current = stateRef.current;
+    const boardId = current.boardId;
+    if (!boardId || syncedRef.current.boardId !== boardId) return;
+    const flushingVersion = current.dirtyVersion;
+    const { batch, nextSynced } = buildBatchPayload(current, syncedRef.current);
+    setSaving(true);
+    try {
+      const updated = await api.applyWhiteboardBatch(boardId, batch);
+      if (syncedRef.current.boardId === boardId) {
+        syncedRef.current = nextSynced;
+        lastFlushedDirtyRef.current = Math.max(lastFlushedDirtyRef.current, flushingVersion);
+        setActiveBoard(updated.board);
+      }
+      setBoards((list) => list.map((b) => (b.id === updated.board.id ? updated.board : b)));
+    } catch (err: unknown) {
+      toast(errorMessage(err, '白板批量保存失败'), true);
+    } finally {
+      setSaving(false);
+    }
+  }, [toast]);
+
+  const flushBatchRef = useRef(flushBatch);
+  flushBatchRef.current = flushBatch;
+
+  const flushPendingBeforeSwitch = useCallback(async () => {
+    if (persistTimerRef.current !== null) {
+      window.clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = null;
+    }
+    if (stateRef.current.boardId !== null && lastFlushedDirtyRef.current !== stateRef.current.dirtyVersion) {
+      await flushBatch();
+    }
+  }, [flushBatch]);
+
   const loadBoardById = useCallback(async (boardId: string) => {
+    await flushPendingBeforeSwitch();
     setLoading(true);
     try {
       const [detail, list] = await Promise.all([api.getWhiteboard(boardId), api.listWhiteboards()]);
@@ -87,7 +131,7 @@ export function useWhiteboardController({
     } finally {
       setLoading(false);
     }
-  }, [hydrateDetail, toast]);
+  }, [flushPendingBeforeSwitch, hydrateDetail, toast]);
 
   useEffect(() => {
     if (!enabled) { setLoading(false); return; }
@@ -98,7 +142,7 @@ export function useWhiteboardController({
         const { boards: existing } = await api.listWhiteboards();
         if (cancelled) return;
         if (existing.length === 0) {
-          const seeded = await seedStarterWhiteboard(topics, notes);
+          const seeded = await seedStarterWhiteboard(topicsRef.current, notesRef.current);
           if (cancelled) return;
           setBoards([seeded.board]);
           hydrateDetail(seeded);
@@ -116,36 +160,22 @@ export function useWhiteboardController({
       }
     })();
     return () => { cancelled = true; };
-  }, [enabled, hydrateDetail, initialBoardId, notes, toast, topics]);
-
-  const flushBatch = useCallback(async () => {
-    const boardId = state.boardId;
-    if (!boardId || syncedRef.current.boardId !== boardId) return;
-    const { batch, nextSynced } = buildBatchPayload(state, syncedRef.current);
-    setSaving(true);
-    try {
-      const updated = await api.applyWhiteboardBatch(boardId, batch);
-      syncedRef.current = nextSynced;
-      setActiveBoard(updated.board);
-      setBoards((list) => list.map((b) => (b.id === updated.board.id ? updated.board : b)));
-    } catch (err: unknown) {
-      toast(errorMessage(err, '白板批量保存失败'), true);
-    } finally {
-      setSaving(false);
-    }
-  }, [state, toast]);
+  }, [enabled, hydrateDetail, initialBoardId, toast]);
 
   useEffect(() => {
     if (state.dirtyVersion === 0 || !state.boardId) return;
     if (persistTimerRef.current !== null) window.clearTimeout(persistTimerRef.current);
     persistTimerRef.current = window.setTimeout(() => {
       persistTimerRef.current = null;
-      void flushBatch();
+      void flushBatchRef.current();
     }, 360);
     return () => {
-      if (persistTimerRef.current !== null) window.clearTimeout(persistTimerRef.current);
+      if (persistTimerRef.current !== null) {
+        window.clearTimeout(persistTimerRef.current);
+        persistTimerRef.current = null;
+      }
     };
-  }, [flushBatch, state.boardId, state.dirtyVersion]);
+  }, [state.boardId, state.dirtyVersion]);
 
   const addNewCardAt = useCallback(async (pt: WorldPoint, kind: WhiteboardItemKind = 'card', color: WhiteboardColor = 'default') => {
     if (!state.boardId) return;
@@ -232,6 +262,7 @@ export function useWhiteboardController({
 
   const createRootBoard = useCallback(async () => {
     try {
+      await flushPendingBeforeSwitch();
       const created = await api.createWhiteboard({ title: `空间白板 ${boards.length + 1}` });
       setBoards((prev) => [created.board, ...prev]);
       hydrateDetail(created);
@@ -239,7 +270,7 @@ export function useWhiteboardController({
     } catch (err: unknown) {
       toast(errorMessage(err, '新建白板失败'), true);
     }
-  }, [boards.length, hydrateDetail, toast]);
+  }, [boards.length, flushPendingBeforeSwitch, hydrateDetail, toast]);
 
   const heatByItemId = useMemo(() => {
     const map = new Map<string, ReturnType<typeof computeMemoryHeatForItem>>();

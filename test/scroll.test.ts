@@ -1,15 +1,13 @@
-/**
- * 滚动定位纯函数的单测 + 性能回归。
- *
- * findCurrentBlock 是阅读台每帧滚动都要调用的热函数（见 shared/scrollMath.ts）。
- */
-
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { describe, it } from 'node:test';
 import { findCurrentBlock, findCurrentBlockLinear } from '../shared/scrollMath.ts';
+import {
+  AutosaveController,
+  shouldChainAutosaveFollowUp,
+  type SaveState,
+} from '../src/features/editor/useAutosave.ts';
 
-/** 生成单调不减的顶边序列（每段高度 40..280） */
 function makeOffsets(n: number): number[] {
   const offsets = new Array<number>(n);
   let y = 0;
@@ -18,6 +16,20 @@ function makeOffsets(n: number): number[] {
     offsets[i] = y;
   }
   return offsets;
+}
+
+function createDeferred<T = void>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function flushMicrotasks(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
 }
 
 describe('滚动定位 findCurrentBlock', () => {
@@ -108,5 +120,230 @@ describe('滚动定位 findCurrentBlock', () => {
         `binary=${binaryPerQuery.toExponential(2)} ms/次`,
     );
     assert.ok(Number.isFinite(sink));
+  });
+});
+
+describe('AutosaveController state machine', () => {
+  it('shouldChainAutosaveFollowUp prevents retry storms while allowing newer superseded edits', () => {
+    assert.equal(
+      shouldChainAutosaveFollowUp({
+        failed: true,
+        supersededWhileInFlight: false,
+        sameEntity: true,
+        hasPending: true,
+        keepalive: false,
+      }),
+      false,
+    );
+    assert.equal(
+      shouldChainAutosaveFollowUp({
+        failed: true,
+        supersededWhileInFlight: true,
+        sameEntity: true,
+        hasPending: true,
+        keepalive: false,
+      }),
+      true,
+    );
+    assert.equal(
+      shouldChainAutosaveFollowUp({
+        failed: false,
+        supersededWhileInFlight: false,
+        sameEntity: true,
+        hasPending: true,
+        keepalive: false,
+      }),
+      true,
+    );
+    assert.equal(
+      shouldChainAutosaveFollowUp({
+        failed: false,
+        supersededWhileInFlight: false,
+        sameEntity: false,
+        hasPending: true,
+        keepalive: false,
+      }),
+      false,
+    );
+    assert.equal(
+      shouldChainAutosaveFollowUp({
+        failed: false,
+        supersededWhileInFlight: false,
+        sameEntity: true,
+        hasPending: true,
+        keepalive: true,
+      }),
+      false,
+    );
+  });
+
+  it('settles to error on save failure without 0ms retry loop and allows explicit retry()', async () => {
+    const calls: string[] = [];
+    const states: SaveState[] = [];
+    let shouldFail = true;
+
+    const controller = new AutosaveController<string>({
+      delay: 10,
+      entityKey: 'topic-a',
+      now: () => 1700000000000,
+      onStateChange: (state) => {
+        states.push(state);
+      },
+      onSave: async (payload) => {
+        calls.push(payload);
+        if (shouldFail) {
+          throw new Error('500 internal error');
+        }
+      },
+    });
+
+    controller.schedule('draft-1');
+    await controller.flush();
+    await flushMicrotasks();
+
+    assert.deepEqual(calls, ['draft-1']);
+    assert.equal(controller.getState(), 'error');
+    assert.equal(controller.hasPending(), true);
+    assert.deepEqual(states, ['dirty', 'saving', 'error']);
+
+    shouldFail = false;
+    await controller.retry();
+    await flushMicrotasks();
+
+    assert.deepEqual(calls, ['draft-1', 'draft-1']);
+    assert.equal(controller.getState(), 'saved');
+    assert.equal(controller.getLastSavedAt(), 1700000000000);
+    assert.equal(controller.hasPending(), false);
+  });
+
+  it('chains a follow-up save when a newer edit arrives while a failing save is in flight', async () => {
+    const first = createDeferred<void>();
+    const second = createDeferred<void>();
+    const calls: string[] = [];
+
+    const controller = new AutosaveController<string>({
+      delay: 500,
+      entityKey: 'topic-a',
+      onSave: async (payload) => {
+        calls.push(payload);
+        if (calls.length === 1) return first.promise;
+        return second.promise;
+      },
+    });
+
+    controller.schedule('v1');
+    const firstFlush = controller.flush();
+    await flushMicrotasks();
+
+    assert.deepEqual(calls, ['v1']);
+    assert.equal(controller.getState(), 'saving');
+
+    controller.schedule('v2');
+    first.reject(new Error('network blip'));
+    await firstFlush;
+    await flushMicrotasks();
+
+    assert.deepEqual(calls, ['v1', 'v2']);
+    assert.equal(controller.getState(), 'saving');
+
+    second.resolve();
+    await flushMicrotasks();
+
+    assert.equal(controller.getState(), 'saved');
+    assert.equal(controller.hasPending(), false);
+  });
+
+  it('serializes old entity pending keepalive flush after in-flight save on entityKey switch', async () => {
+    const first = createDeferred<void>();
+    const events: string[] = [];
+
+    const saveA = async (payload: string, opts?: { keepalive?: boolean }) => {
+      const tag = opts?.keepalive ? `${payload}:keepalive` : payload;
+      events.push(`start:${tag}`);
+      if (payload === 'a-v1') {
+        await first.promise;
+      }
+      events.push(`end:${tag}`);
+    };
+
+    const saveB = async (payload: string) => {
+      events.push(`start-b:${payload}`);
+    };
+
+    const controller = new AutosaveController<string>({
+      delay: 500,
+      entityKey: 'topic-a',
+      onSave: saveA,
+    });
+
+    controller.schedule('a-v1');
+    const inFlightFlush = controller.flush();
+    await flushMicrotasks();
+    assert.deepEqual(events, ['start:a-v1']);
+
+    controller.schedule('a-v2');
+    const switchPromise = controller.switchEntity('topic-b', saveB);
+    await flushMicrotasks();
+
+    assert.equal(controller.getState(), 'idle');
+    assert.equal(controller.hasPending(), false);
+    assert.deepEqual(events, ['start:a-v1']);
+
+    first.resolve();
+    await inFlightFlush;
+    await switchPromise;
+
+    assert.deepEqual(events, [
+      'start:a-v1',
+      'end:a-v1',
+      'start:a-v2:keepalive',
+      'end:a-v2:keepalive',
+    ]);
+  });
+
+  it('still flushes old entity pending payload sequentially when in-flight save rejects during entityKey switch', async () => {
+    const first = createDeferred<void>();
+    const events: string[] = [];
+
+    const saveA = async (payload: string, opts?: { keepalive?: boolean }) => {
+      const tag = opts?.keepalive ? `${payload}:keepalive` : payload;
+      events.push(`start:${tag}`);
+      if (payload === 'a-v1') {
+        try {
+          await first.promise;
+        } finally {
+          events.push(`settled:${tag}`);
+        }
+        return;
+      }
+      events.push(`end:${tag}`);
+    };
+
+    const controller = new AutosaveController<string>({
+      delay: 500,
+      entityKey: 'topic-a',
+      onSave: saveA,
+    });
+
+    controller.schedule('a-v1');
+    const inFlightFlush = controller.flush();
+    await flushMicrotasks();
+
+    controller.schedule('a-v2');
+    const switchPromise = controller.switchEntity('topic-b', async () => {});
+    await flushMicrotasks();
+
+    assert.deepEqual(events, ['start:a-v1']);
+
+    first.reject(new Error('offline'));
+    await inFlightFlush;
+    await switchPromise;
+
+    assert.deepEqual(events, [
+      'start:a-v1',
+      'settled:a-v1',
+      'start:a-v2:keepalive',
+      'end:a-v2:keepalive',
+    ]);
   });
 });

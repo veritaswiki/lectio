@@ -3,7 +3,13 @@ import { READ_FONT_FAMILIES } from '../../shared/constants.ts';
 import { requiresHostedSignIn } from '../../shared/runtimeMode.ts';
 import type { Card, CustomFontItem, Extract, ReadFontFamily, ThemeMode, VocabPayload, WorkspaceSnapshot } from '../../shared/types.ts';
 import { api, type TopicPatch } from '../api/client.ts';
+import { isOfflineDegradedError } from '../api/http.ts';
 import { applyReadingFont, registerCustomFonts } from '../lib/fontLoader.ts';
+import {
+  buildFallbackWorkspaceSnapshot,
+  loadWorkspaceSnapshot,
+  persistWorkspaceSnapshotFromLive,
+} from '../lib/localVaultStore.ts';
 import { readStorageString, STORAGE_KEYS, writeStorageString } from '../lib/storage.ts';
 import { errorMessage } from '../ui/Formatters.ts';
 import type { ToastFn } from '../ui/Toast.tsx';
@@ -78,6 +84,7 @@ export function useStore(toast: ToastFn) {
   const extractsByTopicRef = useRef<Map<string, Extract[]>>(new Map());
   const activeTopicIdRef = useRef<string | null>(null);
   const guestModeRef = useRef(false);
+  const hasSnapshotRef = useRef(false);
 
   const refreshCards = useCallback(async () => {
     if (guestModeRef.current) return cards;
@@ -102,27 +109,20 @@ export function useStore(toast: ToastFn) {
 
   const { mode, reviewScope, activeTopic, cacheTopicBody } = navPublic;
   activeTopicIdRef.current = activeTopic?.id ?? null;
+  hasSnapshotRef.current = snapshot !== null;
 
   const hydrateTopicExtracts = useCallback(async (topicId: string, force = false) => {
     if (!topicId || guestModeRef.current) return;
     if (!force && extractsByTopicRef.current.has(topicId)) {
       const cached = extractsByTopicRef.current.get(topicId)!;
-      setSnapshot((prev) =>
-        prev
-          ? { ...prev, extracts: mergeExtractsForTopic(prev.extracts, topicId, cached) }
-          : prev,
-      );
+      setSnapshot((prev) => (prev ? { ...prev, extracts: mergeExtractsForTopic(prev.extracts, topicId, cached) } : prev));
       return;
     }
     try {
       const list = await api.listExtracts(topicId);
       extractsByTopicRef.current.set(topicId, list);
-      setSnapshot((prev) =>
-        prev ? { ...prev, extracts: mergeExtractsForTopic(prev.extracts, topicId, list) } : prev,
-      );
-    } catch {
-      /* ignore non-critical per-topic extract fetch failure */
-    }
+      setSnapshot((prev) => (prev ? { ...prev, extracts: mergeExtractsForTopic(prev.extracts, topicId, list) } : prev));
+    } catch { return; }
   }, []);
 
   const refreshSnapshot = useCallback(
@@ -133,13 +133,9 @@ export function useStore(toast: ToastFn) {
       force_full?: boolean;
       include_cards?: boolean;
     }) => {
-      const scopeTopicId =
-        reviewScope?.kind === 'subset' || reviewScope?.kind === 'neural'
-          ? null
-          : reviewScope?.id ?? null;
+      const scopeTopicId = reviewScope?.kind === 'subset' || reviewScope?.kind === 'neural' ? null : (reviewScope?.id ?? null);
       const wantFull = Boolean(opts?.force_full) || mode === 'memory';
-      const needFullCards =
-        opts?.include_cards !== undefined ? opts.include_cards : cardsLoadedRef.current;
+      const needFullCards = opts?.include_cards !== undefined ? opts.include_cards : cardsLoadedRef.current;
       const shouldFlagCardsLoading = needFullCards && !cardsLoadedRef.current;
       if (guestModeRef.current) {
         try {
@@ -164,14 +160,12 @@ export function useStore(toast: ToastFn) {
       }
       if (shouldFlagCardsLoading) setCardsLoading(true);
       try {
+        const targetRetention = opts?.target_retention !== undefined
+          ? opts.target_retention
+          : (bootstrappedRef.current ? retention : undefined);
         const data = await api.getSnapshot({
           horizon_sec: opts?.horizon_sec ?? horizonSec,
-          target_retention:
-            opts?.target_retention !== undefined
-              ? opts.target_retention
-              : bootstrappedRef.current
-                ? retention
-                : undefined,
+          target_retention: targetRetention,
           topic_id: opts?.topic_id !== undefined ? opts.topic_id : scopeTopicId,
           include_bodies: false,
           compact_stream: !wantFull,
@@ -181,31 +175,41 @@ export function useStore(toast: ToastFn) {
           reading_queue_limit: READING_QUEUE_LIMIT,
         });
         fullStreamLoadedRef.current = wantFull;
-        // Preserve active topic's cached extracts immediately, then refresh them in background
         const currentTopicId = activeTopicIdRef.current ?? data.reading_queue[0]?.id ?? null;
-        const cachedForActive = currentTopicId
-          ? extractsByTopicRef.current.get(currentTopicId)
-          : undefined;
+        const cachedForActive = currentTopicId ? extractsByTopicRef.current.get(currentTopicId) : undefined;
         setSnapshot(
           cachedForActive && currentTopicId
             ? { ...data, extracts: mergeExtractsForTopic(data.extracts, currentTopicId, cachedForActive) }
             : data,
         );
-        if (currentTopicId) {
-          void hydrateTopicExtracts(currentTopicId, true);
-        }
+        if (currentTopicId) void hydrateTopicExtracts(currentTopicId, true);
         if (data.cards_loaded !== false) {
           setCards(data.cards);
           cardsLoadedRef.current = true;
           setCardsLoaded(true);
         }
         setError(null);
+        void persistWorkspaceSnapshotFromLive(data).catch(() => {});
         if (!bootstrappedRef.current) {
           bootstrappedRef.current = true;
           setRetention(data.telemetry.target_retention ?? data.stream.target_retention);
         }
         return data;
       } catch (err: unknown) {
+        if (isOfflineDegradedError(err) && !hasSnapshotRef.current) {
+          const fallback = buildFallbackWorkspaceSnapshot(await loadWorkspaceSnapshot().catch(() => null));
+          if (fallback) {
+            setSnapshot(fallback);
+            if (fallback.cards_loaded !== false) {
+              setCards(fallback.cards);
+              cardsLoadedRef.current = true;
+              setCardsLoaded(true);
+            }
+            setError(null);
+            toast('已加载本地离线快照（只读降级）');
+            return fallback;
+          }
+        }
         setError(errorMessage(err, '无法连接 Lectio 本地服务'));
         return null;
       } finally {
@@ -213,7 +217,7 @@ export function useStore(toast: ToastFn) {
         setLoading(false);
       }
     },
-    [horizonSec, hydrateTopicExtracts, mode, retention, reviewScope?.id, reviewScope?.kind],
+    [horizonSec, hydrateTopicExtracts, mode, retention, reviewScope?.id, reviewScope?.kind, toast],
   );
 
   // Hydrate per-topic extracts on demand whenever the active document changes
@@ -293,6 +297,7 @@ export function useStore(toast: ToastFn) {
     fullStreamLoadedRef.current = false;
     globalVocabRequestedRef.current = false;
     extractsByTopicRef.current.clear();
+    hasSnapshotRef.current = false;
     setSnapshot(null);
     setCards([]);
     setCardsLoaded(false);

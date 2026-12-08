@@ -365,6 +365,15 @@ describe('EngineManager & Pluggable Scheduler (Wave 1)', () => {
     assert.equal(adapter.maxConcurrentObserved, 1);
   });
 
+  it('RwkvSidecarAdapter supports Symbol.asyncDispose and idempotent stop', async () => {
+    const adapter = new MockRwkvAdapter();
+    adapter.alive = true;
+    await adapter[Symbol.asyncDispose]();
+    assert.equal(adapter.isAlive, false);
+    await adapter.stop();
+    assert.equal(adapter.isAlive, false);
+  });
+
   it('StoreContext 防抖 vault sync 合并高频写入并在 flush/close 时同步落盘', async () => {
     await withTempDir(async (dir) => {
       const ctx = new StoreContext(dir);

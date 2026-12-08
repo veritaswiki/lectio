@@ -70,8 +70,8 @@ describe('Wave 6 — SSRF Fail-Closed Guard & Local-First Forward Compatibility'
         res.setHeader('Location', 'http://169.254.169.254/latest/meta-data/');
         res.end();
       });
-      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
       try {
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
         const addr = server.address();
         assert.ok(addr && typeof addr === 'object');
         await assert.rejects(
@@ -84,7 +84,7 @@ describe('Wave 6 — SSRF Fail-Closed Guard & Local-First Forward Compatibility'
         );
       } finally {
         server.close();
-        store.db.close();
+        await store.close();
       }
     });
   });
@@ -149,7 +149,7 @@ describe('Wave 6 — SSRF Fail-Closed Guard & Local-First Forward Compatibility'
         const roamPage = roam.pages.find((p) => p.uid === note.id);
         assert.ok(roamPage);
       } finally {
-        store.db.close();
+        await store.close();
       }
     });
   });
