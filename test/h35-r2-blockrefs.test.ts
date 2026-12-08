@@ -36,7 +36,7 @@ describe('Wave H3.5/R2 — Schema v23 migration, block_refs index, cycle guard, 
     assert.equal(BLOCK_REFS_KILL_DATE, '2027-01-03');
     assert.equal(SCHEMA_VERSION, 23);
 
-    await withTempDir((dir) => {
+    await withTempDir(async (dir) => {
       const store = new SymbioteStore(dir);
       try {
         const ver = queryRow<PragmaUserVersionRow>(store.db, 'PRAGMA user_version');
@@ -66,7 +66,7 @@ describe('Wave H3.5/R2 — Schema v23 migration, block_refs index, cycle guard, 
             .run('b1', 'b2', 'invalid_type', Date.now());
         });
       } finally {
-        store.db.close();
+        await store.close();
       }
     }, 'lectio-h35-v23-');
   });
@@ -126,7 +126,7 @@ describe('Wave H3.5/R2 — Schema v23 migration, block_refs index, cycle guard, 
         const refsA2After = store.getBlockRefs('blk_a2');
         assert.equal(refsA2After.embed_count, 1);
       } finally {
-        store.db.close();
+        await store.close();
       }
     }, 'lectio-h35-refs-');
   });
@@ -169,7 +169,7 @@ describe('Wave H3.5/R2 — Schema v23 migration, block_refs index, cycle guard, 
         const okCheck = store.checkBlockEmbedCycle('blk_z', 'blk_x');
         assert.equal(okCheck.cyclic, false);
       } finally {
-        store.db.close();
+        await store.close();
       }
     }, 'lectio-h35-cycle-');
   });
@@ -252,7 +252,7 @@ describe('Wave H3.5/R2 — Schema v23 migration, block_refs index, cycle guard, 
         assert.equal(refsAfter.linked.length, 2);
         assert.equal(refsAfter.unlinked.length, 0);
       } finally {
-        store.db.close();
+        await store.close();
       }
     }, 'lectio-h35-mentions-');
   });

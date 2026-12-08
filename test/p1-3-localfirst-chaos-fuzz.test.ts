@@ -264,8 +264,8 @@ describe('P1-3 — Kleppmann Local-First Chaos Fuzz, Crash Recovery, v21→v22�
           assert.equal(found.y, coords.y);
         }
       } finally {
-        restored?.db.close();
-        store.db.close();
+        await restored?.close().catch(() => {});
+        await store.close();
       }
     }, 'lectio-p13-chaos-');
   });
@@ -273,6 +273,7 @@ describe('P1-3 — Kleppmann Local-First Chaos Fuzz, Crash Recovery, v21→v22�
   it('recovers cleanly from mid-transaction crash simulation with PRAGMA integrity_check=ok and 0 partial writes', async () => {
     await withTempDir(async (dir) => {
       const store = new SymbioteStore(dir);
+      let storeClosed = false;
       let reopened: SymbioteStore | null = null;
       try {
         const topic = store.createTopic({ title: 'Committed Topic', body: 'Durable body', priority: 80 });
@@ -305,7 +306,8 @@ describe('P1-3 — Kleppmann Local-First Chaos Fuzz, Crash Recovery, v21→v22�
           }
         }, /SIMULATED_POWER_LOSS_MID_TX/);
 
-        store.db.close();
+        await store.close();
+        storeClosed = true;
 
         // Reopen fresh instance from disk WAL
         reopened = new SymbioteStore(dir);
@@ -317,7 +319,8 @@ describe('P1-3 — Kleppmann Local-First Chaos Fuzz, Crash Recovery, v21→v22�
         assert.equal(reopened.getOutlinerBlock('blk_phantom_crash'), null, 'Uncommitted block must not leak');
         assert.equal(reopened.getBlockRefs('blk_crash_1').ref_count, 1, 'Committed block_refs must remain intact');
       } finally {
-        reopened?.db.close();
+        await reopened?.close().catch(() => {});
+        if (!storeClosed) await store.close().catch(() => {});
       }
     }, 'lectio-p13-crash-');
   });
@@ -326,13 +329,18 @@ describe('P1-3 — Kleppmann Local-First Chaos Fuzz, Crash Recovery, v21→v22�
     await withTempDir(async (dir) => {
       const dbPath = path.join(dir, 'symbiote.db');
       const seedStore = new SymbioteStore(dir);
-      const topic = seedStore.createTopic({ title: 'V21 Legacy Topic', body: 'Preserved across upgrades', priority: 75 });
-      const { note } = await seedStore.createNote({ title: 'V21 Legacy Note', body: '- Pre-v22 block' });
-      await seedStore.saveOutlinerDoc(note.id, [
-        makeNode('blk_v21_a', note.id, 'Legacy block A', null, 0),
-        makeNode('blk_v21_b', note.id, 'Legacy ref ((blk_v21_a))', 'blk_v21_a', 1),
-      ]);
-      seedStore.db.close();
+      let topic!: ReturnType<SymbioteStore['createTopic']>;
+      let note!: Awaited<ReturnType<SymbioteStore['createNote']>>['note'];
+      try {
+        topic = seedStore.createTopic({ title: 'V21 Legacy Topic', body: 'Preserved across upgrades', priority: 75 });
+        ({ note } = await seedStore.createNote({ title: 'V21 Legacy Note', body: '- Pre-v22 block' }));
+        await seedStore.saveOutlinerDoc(note.id, [
+          makeNode('blk_v21_a', note.id, 'Legacy block A', null, 0),
+          makeNode('blk_v21_b', note.id, 'Legacy ref ((blk_v21_a))', 'blk_v21_a', 1),
+        ]);
+      } finally {
+        await seedStore.close();
+      }
 
       // Step 1: Roll back database cleanly to genuine Schema v21
       const rawV21 = new DatabaseSync(dbPath);
@@ -392,8 +400,8 @@ describe('P1-3 — Kleppmann Local-First Chaos Fuzz, Crash Recovery, v21→v22�
           23,
         );
       } finally {
-        reopened?.db.close();
-        upgraded.db.close();
+        await reopened?.close().catch(() => {});
+        await upgraded.close();
       }
     }, 'lectio-p13-mig-');
   });
@@ -569,8 +577,8 @@ describe('P1-3 — Kleppmann Local-First Chaos Fuzz, Crash Recovery, v21→v22�
         res.statusCode = 200;
         res.end('ok');
       });
-      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
       try {
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
         const addr = server.address();
         assert.ok(addr && typeof addr === 'object');
         const base = `http://127.0.0.1:${addr.port}`;
@@ -583,7 +591,7 @@ describe('P1-3 — Kleppmann Local-First Chaos Fuzz, Crash Recovery, v21→v22�
         }
       } finally {
         server.close();
-        store.db.close();
+        await store.close();
       }
     }, 'lectio-p13-ssrf-');
   });
