@@ -131,6 +131,7 @@ def dispatch_rpc(engine: RwkvSrsEngine, req: Any) -> dict[str, Any]:
         TypeError,
         OSError,
         RuntimeError,
+        OverflowError,
         ZeroDivisionError,
         *engine.backend.error_types,
     )

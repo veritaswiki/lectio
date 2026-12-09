@@ -170,4 +170,44 @@ export function clampUiFontScale(value: number): number {
   return Number.isFinite(value) ? Math.min(1.4, Math.max(0.85, value)) : 1;
 }
 
+export const MAX_SAFE_TIMESTAMP_MS = 4_102_444_800_000;
+export const REVIEW_DURATION_MIN_MS = 250;
+export const REVIEW_DURATION_MAX_MS = 120_000;
+export const REVIEW_DURATION_DEFAULT_MS = 3500;
+export const SQL_IN_CHUNK_SIZE = 400;
+
+export function clampFiniteInt(
+  raw: unknown,
+  min: number,
+  max: number,
+  fallback: number,
+): number {
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+export function sanitizeReviewDurationMs(raw: unknown): number {
+  if (raw === undefined || raw === null || raw === '') return REVIEW_DURATION_DEFAULT_MS;
+  return clampFiniteInt(
+    raw,
+    REVIEW_DURATION_MIN_MS,
+    REVIEW_DURATION_MAX_MS,
+    REVIEW_DURATION_DEFAULT_MS,
+  );
+}
+
+export function sanitizeTimestampMs(raw: unknown, fallback: number): number {
+  const safeFallback =
+    Number.isFinite(fallback) && fallback >= 0 && fallback <= MAX_SAFE_TIMESTAMP_MS
+      ? Math.round(fallback)
+      : Date.now();
+  if (raw === undefined || raw === null || raw === '') return safeFallback;
+  const parsed = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > MAX_SAFE_TIMESTAMP_MS) {
+    return safeFallback;
+  }
+  return Math.round(parsed);
+}
+
 export { normalizeReadFontFamily };

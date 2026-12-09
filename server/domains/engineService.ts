@@ -7,6 +7,11 @@ import type {
 } from '../../shared/types.ts';
 import { getAuthMode, getRuntimeMetadata } from '../config.ts';
 import type { StoreContext } from '../db/context.ts';
+import {
+  clampFiniteInt,
+  sanitizeReviewDurationMs,
+  sanitizeTimestampMs,
+} from '../db/contextHelpers.ts';
 import type {
   CardCatalogRow,
   CountRow,
@@ -33,7 +38,8 @@ function uniqueCreationMs(rows: readonly CardCatalogRow[]): Map<number, number> 
     const key = r.numeric_note_id === null ? `card:${r.numeric_id}` : `note:${r.numeric_note_id}`;
     const n = used.get(key) ?? 0;
     used.set(key, n + 1);
-    out.set(Number(r.numeric_id), Number(r.created_at) + n);
+    const baseMs = sanitizeTimestampMs(r.created_at, 0);
+    out.set(Number(r.numeric_id), baseMs + n);
   }
   return out;
 }
@@ -48,7 +54,7 @@ export function creationMsForCardRow(
     row.numeric_note_id,
     row.numeric_id,
   );
-  return Number(row.created_at) + Number(siblings?.c || 0);
+  return sanitizeTimestampMs(row.created_at, 0) + Number(siblings?.c || 0);
 }
 
 function buildRwkvCatalogFromRows(cardRows: readonly CardCatalogRow[]): {
@@ -96,11 +102,12 @@ function getRwkvCatalogAndEvents(ctx: StoreContext): {
     note_id: r.numeric_note_id !== null ? Number(r.numeric_note_id) : null,
     deck_id: r.numeric_deck_id !== null ? Number(r.numeric_deck_id) : null,
     preset_id: DEFAULT_PRESET_ID,
-    card_creation_ms: creationMs.get(Number(r.numeric_card_id)) ?? Number(r.card_created_at),
-    timestamp_ms: Number(r.reviewed_at),
-    duration_ms: Number(r.duration_ms),
-    rating: r.rating,
-    state: Number(r.state_before),
+    card_creation_ms:
+      creationMs.get(Number(r.numeric_card_id)) ?? sanitizeTimestampMs(r.card_created_at, 0),
+    timestamp_ms: sanitizeTimestampMs(r.reviewed_at, 0),
+    duration_ms: sanitizeReviewDurationMs(r.duration_ms),
+    rating: clampFiniteInt(r.rating, 1, 4, 3) as RwkvReviewEvent['rating'],
+    state: clampFiniteInt(r.state_before, 0, 3, 0),
   }));
 
   return { cards, events };

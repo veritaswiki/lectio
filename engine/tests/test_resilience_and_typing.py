@@ -853,5 +853,116 @@ class TestModelFluencyAndValidatorInvariants(unittest.TestCase):
         finally:
             engine.close()
 
+
+class TestDeterminismAndEdgeHardening(unittest.TestCase):
+    def test_row_validators_reject_negative_and_overflow_timestamps_and_durations(self) -> None:
+        from engine.rows import (
+            MAX_DURATION_MS,
+            MAX_TIMESTAMP_MS,
+            to_v1_process_row,
+            to_v1_query_row,
+            to_v5o_answer_row,
+            to_v5o_query_row,
+        )
+
+        for bad_ts in (-1, -1_000_000, MAX_TIMESTAMP_MS + 1, 10**400):
+            with self.assertRaises(ValueError):
+                to_v1_process_row(
+                    {"card_id": 1, "timestamp_ms": bad_ts, "duration_ms": 1000, "rating": 3},
+                    prev_ms=None,
+                    prev_state=None,
+                )
+            with self.assertRaises(ValueError):
+                to_v1_query_row(card_id=1, timestamp_ms=bad_ts)
+            with self.assertRaises(ValueError):
+                to_v5o_answer_row(
+                    {"card_id": 1, "timestamp_ms": bad_ts, "duration_ms": 1000, "rating": 3},
+                    is_first=True,
+                    ordinal=0,
+                )
+            with self.assertRaises(ValueError):
+                to_v5o_query_row(card_id=1, target_timestamp_ms=bad_ts)
+
+        for bad_dur in (-1, MAX_DURATION_MS + 1, 10**400):
+            with self.assertRaises(ValueError):
+                to_v1_process_row(
+                    {"card_id": 1, "timestamp_ms": DEFAULT_EPOCH_MS, "duration_ms": bad_dur, "rating": 3},
+                    prev_ms=None,
+                    prev_state=None,
+                )
+
+        row_zero_floor = to_v5o_answer_row(
+            {"card_id": 1, "timestamp_ms": 500, "duration_ms": 1200, "rating": 3},
+            is_first=True,
+            ordinal=0,
+        )
+        self.assertEqual(row_zero_floor["review_start_ms"], 0)
+        self.assertEqual(row_zero_floor["review_finish_ms"], 500)
+
+    def test_fluency_overflow_and_extreme_horizon_guard(self) -> None:
+        from engine.fluency import _validate_horizons_sec, apply_rt_fluency_calibration
+
+        calibrated = apply_rt_fluency_calibration(1.7e308, 1000, 4000, 4)
+        self.assertTrue(math.isfinite(calibrated))
+        self.assertEqual(calibrated, 1.7e308)
+
+        with self.assertRaises(ValueError):
+            _validate_horizons_sec([1e20])
+
+    def test_empty_process_many_preserves_undo_and_empty_rebuild_is_deterministic(self) -> None:
+        engine = RwkvSrsEngine(model_path=Path("fake_v1.safetensors"), runtime=_FakeRuntime())
+        try:
+            engine.register_cards([{"card_id": 1}])
+            engine.process_review(
+                {"card_id": 1, "timestamp_ms": DEFAULT_EPOCH_MS, "duration_ms": 1000, "rating": 3},
+                undoable=True,
+            )
+            self.assertEqual(engine.status()["undo_depth"], 1)
+            empty_res = engine.process_many([])
+            self.assertEqual(empty_res["ingested"], 0)
+            self.assertEqual(empty_res["pre_review_probabilities"], [])
+            self.assertEqual(engine.status()["undo_depth"], 1)
+
+            reb = engine.rebuild(cards=[], events=[])
+            self.assertEqual(reb["retained_review_count"], 0)
+            self.assertEqual(reb["catalog_card_count"], 0)
+            pred = engine.predict_cards(timestamp_ms=DEFAULT_EPOCH_MS + 1000)
+            self.assertEqual(pred["predictions"], {})
+            self.assertEqual(pred["mode_used"], "none")
+        finally:
+            engine.close()
+
+    def test_non_finite_runtime_outputs_are_sanitized_or_rejected_cleanly(self) -> None:
+        class _BadOutputRuntime(_FakeRuntime):
+            def get_interval(self, curve: ReviewCurve, retention_probability: float) -> float | None:
+                _ = (curve, retention_probability)
+                return float("inf")
+
+            def get_probability(self, curve: ReviewCurve, elapsed_seconds: float) -> float:
+                _ = (curve, elapsed_seconds)
+                return float("nan")
+
+        engine = RwkvSrsEngine(model_path=Path("fake_v1.safetensors"), runtime=_BadOutputRuntime())
+        try:
+            engine.register_cards([{"card_id": 7}])
+            res = engine.process_review(
+                {"card_id": 7, "timestamp_ms": DEFAULT_EPOCH_MS, "duration_ms": 1000, "rating": 3},
+                target_retention=0.90,
+            )
+            self.assertIsNone(res["curve"]["recommended_interval_sec"])
+            self.assertIsNone(res["curve"]["recommended_interval_days"])
+
+            from engine.protocol import dispatch_rpc
+
+            err_resp = dispatch_rpc(
+                engine,
+                {"id": 91, "method": "query_curve", "params": {"card_id": 7}},
+            )
+            self.assertFalse(err_resp["ok"])
+            self.assertEqual(err_resp["error"]["type"], "ValueError")
+        finally:
+            engine.close()
+
+
 if __name__ == "__main__":
     unittest.main()
