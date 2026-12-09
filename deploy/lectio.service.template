@@ -10,6 +10,7 @@ After=network-online.target
 Type=simple
 WorkingDirectory=%h/.local/share/lectio/current
 Environment=NODE_ENV=production
+Environment=LECTIO_RUNTIME_CHANNEL=release
 Environment=SYMBIOTE_HOST=127.0.0.1
 Environment=SYMBIOTE_PORT=4318
 Environment=SYMBIOTE_DATA_DIR={{DATA_DIR}}

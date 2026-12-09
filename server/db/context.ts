@@ -72,16 +72,13 @@ export {
   type VocabTopicCacheEntry,
 };
 
-/** 静态列表缓存的兜底有效期：文件系统侧的改动（外部目录扫描结果）指纹看不见 */
 export const STATIC_CACHE_TTL_MS = 2000;
-
-/** 全库 R(t) 预测的复用窗口 */
 export const PREDICTION_CACHE_TTL_MS = getPredictionCacheTtlMs();
-
-/** Vault / Mirror 防抖落盘合并窗口（毫秒） */
 export const VAULT_SYNC_DEBOUNCE_MS = 450;
 
 const STMT_CACHE_MAX = 256;
+const HTTP_RESPONSE_CACHE_MAX = 16;
+const VOCAB_TOPIC_CACHE_MAX = 16;
 const VALID_SCHEDULER_MODES = new Set<string>(SCHEDULER_MODES);
 const contextByDb = new WeakMap<DatabaseSync, StoreContext>();
 const fallbackStmtCache = new WeakMap<DatabaseSync, Map<string, StatementSync>>();
@@ -92,47 +89,43 @@ interface ExtendedDataRevisionRow extends DataRevisionRow {
   note_count: number;
 }
 
-/**
- * 复用 `StoreContext` 有界预编译语句池；若调用方传入裸 `DatabaseSync`（如独立迁移测试），
- * 自动查找所属 `StoreContext` 或回退到按连接隔离的语句缓存，杜绝重复 `db.prepare()`。
- */
+function lruTouch<K, V>(map: Map<K, V>, key: K): V | undefined {
+  const hit = map.get(key);
+  if (hit === undefined) return undefined;
+  map.delete(key);
+  map.set(key, hit);
+  return hit;
+}
+
+function lruPut<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number): void {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= maxSize) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
 export function getCachedStatement(
   target: StoreContext | DatabaseSync,
   sql: string,
 ): StatementSync {
-  if (target instanceof StoreContext) {
-    return target.stmt(sql);
-  }
+  if (target instanceof StoreContext) return target.stmt(sql);
   const ctx = contextByDb.get(target);
-  if (ctx) {
-    return ctx.stmt(sql);
-  }
+  if (ctx) return ctx.stmt(sql);
   let map = fallbackStmtCache.get(target);
   if (!map) {
     map = new Map<string, StatementSync>();
     fallbackStmtCache.set(target, map);
   }
-  const cached = map.get(sql);
-  if (cached) {
-    map.delete(sql);
-    map.set(sql, cached);
-    return cached;
-  }
-  if (map.size >= STMT_CACHE_MAX) {
-    const oldest = map.keys().next().value;
-    if (oldest) map.delete(oldest);
-  }
+  const cached = lruTouch(map, sql);
+  if (cached) return cached;
   const prepared = target.prepare(sql);
-  map.set(sql, prepared);
+  lruPut(map, sql, prepared, STMT_CACHE_MAX);
   return prepared;
 }
 
-const HTTP_RESPONSE_CACHE_MAX = 16;
-const VOCAB_TOPIC_CACHE_MAX = 16;
-
-/**
- * 数据库连接、预编译语句池、可重入事务、引擎管理器、全局配置与内存缓存上下文。
- */
 export class StoreContext {
   readonly dataDir: string;
   readonly dbPath: string;
@@ -252,12 +245,10 @@ export class StoreContext {
     }
   }
 
-  /** 向后兼容 Wave 1/Wave 2 迁移期直接访问 `ctx.rwkv` 的调用方 */
   get rwkv(): RwkvSidecarAdapter {
     return this.engine.rwkv;
   }
 
-  /** 向后兼容直接访问 `ctx.fsrsEngine` 的调用方 */
   get fsrsEngine(): FSRS {
     return this.engine.fsrsEngine;
   }
@@ -266,20 +257,11 @@ export class StoreContext {
     this.engine.fsrsEngine = value;
   }
 
-  /** 获取缓存的预编译语句（有界 LRU，防止动态 IN 查询无限增长） */
   stmt(sql: string): StatementSync {
-    const cached = this.stmtCache.get(sql);
-    if (cached) {
-      this.stmtCache.delete(sql);
-      this.stmtCache.set(sql, cached);
-      return cached;
-    }
-    if (this.stmtCache.size >= STMT_CACHE_MAX) {
-      const oldest = this.stmtCache.keys().next().value;
-      if (oldest) this.stmtCache.delete(oldest);
-    }
+    const cached = lruTouch(this.stmtCache, sql);
+    if (cached) return cached;
     const prepared = this.db.prepare(sql);
-    this.stmtCache.set(sql, prepared);
+    lruPut(this.stmtCache, sql, prepared, STMT_CACHE_MAX);
     return prepared;
   }
 
@@ -295,42 +277,19 @@ export class StoreContext {
     this.stmt(sql).run(...params);
   }
 
-  /**
-   * 可重入同步事务：顶层用 BEGIN IMMEDIATE / COMMIT / ROLLBACK，
-   * 嵌套层自动降级为 SAVEPOINT，避免事务套事务报错。
-   */
   inTransaction<T>(fn: () => T): T {
-    if (this.txDepth === 0) {
-      this.db.exec('BEGIN IMMEDIATE');
-      this.txDepth = 1;
-      try {
-        const result = fn();
-        this.db.exec('COMMIT');
-        return result;
-      } catch (err) {
-        try {
-          this.db.exec('ROLLBACK');
-        } catch {
-          // ignore secondary rollback error
-        }
-        throw err;
-      } finally {
-        this.txDepth = 0;
-      }
-    }
-
-    const sp = `sp_${++this.savepointSeq}`;
-    this.db.exec(`SAVEPOINT ${sp}`);
+    const isOuter = this.txDepth === 0;
+    const sp = isOuter ? '' : `sp_${++this.savepointSeq}`;
+    this.db.exec(isOuter ? 'BEGIN IMMEDIATE' : `SAVEPOINT ${sp}`);
     this.txDepth += 1;
     try {
       const result = fn();
-      this.db.exec(`RELEASE SAVEPOINT ${sp}`);
+      this.db.exec(isOuter ? 'COMMIT' : `RELEASE SAVEPOINT ${sp}`);
       return result;
     } catch (err) {
       try {
-        this.db.exec(`ROLLBACK TO SAVEPOINT ${sp}; RELEASE SAVEPOINT ${sp}`);
+        this.db.exec(isOuter ? 'ROLLBACK' : `ROLLBACK TO SAVEPOINT ${sp}; RELEASE SAVEPOINT ${sp}`);
       } catch {
-        // ignore secondary savepoint rollback error
       }
       throw err;
     } finally {
@@ -473,9 +432,6 @@ export class StoreContext {
     return `${this.cacheRevision()}|${mode}|${retention}|${scopeKey}`;
   }
 
-  /**
-   * 请求合并（Singleflight）：将同一时刻针对相同 key 的并发异步重计算合并为单次执行，防止缓存击穿。
-   */
   singleflight<T>(key: string, fn: () => Promise<T>): Promise<T> {
     const existing = this.inflightRequests.get(key) as Promise<T> | undefined;
     if (existing) return existing;
@@ -509,26 +465,13 @@ export class StoreContext {
   getCachedVocabTopic(topicId: string, revision: string): VocabPayload | null {
     const hit = this.vocabTopicCache.get(topicId);
     if (!hit || hit.revision !== revision) return null;
-    this.vocabTopicCache.delete(topicId);
-    this.vocabTopicCache.set(topicId, hit);
-    return hit.payload;
+    return lruTouch(this.vocabTopicCache, topicId)!.payload;
   }
 
   setCachedVocabTopic(topicId: string, revision: string, payload: VocabPayload): void {
-    if (this.vocabTopicCache.has(topicId)) {
-      this.vocabTopicCache.delete(topicId);
-    } else if (this.vocabTopicCache.size >= VOCAB_TOPIC_CACHE_MAX) {
-      const oldest = this.vocabTopicCache.keys().next().value;
-      if (oldest !== undefined) this.vocabTopicCache.delete(oldest);
-    }
-    this.vocabTopicCache.set(topicId, { revision, payload });
+    lruPut(this.vocabTopicCache, topicId, { revision, payload }, VOCAB_TOPIC_CACHE_MAX);
   }
 
-  /**
-   * Granular invalidation for review/undo mutations: bumps prediction/mutation versions
-   * and clears card/snapshot/analytics/HTTP caches WITHOUT wiping immutable topic, extract,
-   * note, or vocab caches (so reviewing a card never forces reloading 10k topics or 20k vocab).
-   */
   invalidateReviewCaches(): void {
     this.predictionEpoch += 1;
     this.mutationVersion += 1;
@@ -560,19 +503,11 @@ export class StoreContext {
   getCachedHttpResponse(key: string, etag: string): HttpResponseCacheEntry | null {
     const hit = this.httpResponseCache.get(key);
     if (!hit || hit.etag !== etag) return null;
-    this.httpResponseCache.delete(key);
-    this.httpResponseCache.set(key, hit);
-    return hit;
+    return lruTouch(this.httpResponseCache, key) ?? null;
   }
 
   setCachedHttpResponse(key: string, entry: HttpResponseCacheEntry): void {
-    if (this.httpResponseCache.has(key)) {
-      this.httpResponseCache.delete(key);
-    } else if (this.httpResponseCache.size >= HTTP_RESPONSE_CACHE_MAX) {
-      const oldest = this.httpResponseCache.keys().next().value;
-      if (oldest !== undefined) this.httpResponseCache.delete(oldest);
-    }
-    this.httpResponseCache.set(key, entry);
+    lruPut(this.httpResponseCache, key, entry, HTTP_RESPONSE_CACHE_MAX);
   }
 
   hasFts(): boolean {
@@ -614,15 +549,9 @@ export class StoreContext {
     try {
       this.onMirrorRefresh?.();
     } catch {
-      // ignore non-critical mirror write error
     }
   }
 
-  /**
-   * 合并高频写操作后的异步 Vault / Mirror 落盘。
-   * 对 <= 500 篇常规知识库自动防抖落盘；对超大知识库（> 500 篇）标记 dirty，
-   * 避免单次评分/编辑阻塞主事件循环重写数万 Markdown 文件（仍支持手动 syncVaultNow / syncMirrorNow 全量落盘）。
-   */
   scheduleVaultSync(delayMs = VAULT_SYNC_DEBOUNCE_MS): void {
     if (this.closed) return;
     this.invalidateCache();
@@ -645,7 +574,6 @@ export class StoreContext {
     this.vaultSyncTimer.unref();
   }
 
-  /** 取消挂起的异步 Vault 落盘（用于大库优雅关机，不阻塞退出）。 */
   cancelPendingVaultSync(): void {
     if (this.vaultSyncTimer) {
       clearTimeout(this.vaultSyncTimer);
@@ -654,7 +582,6 @@ export class StoreContext {
     this.vaultSyncDirty = false;
   }
 
-  /** 立即执行挂起的 Vault / Mirror 同步（若无待同步任务则安全空操作）。 */
   flushVaultSync(): void {
     if (this.vaultSyncTimer) {
       clearTimeout(this.vaultSyncTimer);
@@ -666,7 +593,6 @@ export class StoreContext {
       const handler = this.onVaultSync ?? this.onMirrorRefresh;
       handler?.();
     } catch {
-      // ignore non-critical vault/mirror flush error
     }
   }
 
@@ -676,11 +602,9 @@ export class StoreContext {
     try {
       this.db.close();
     } catch {
-      // ignore if database was already closed
     }
   }
 
-  /** 冲刷挂起的磁盘同步、停止引擎并干净关闭 SQLite 连接。 */
   async close(): Promise<void> {
     this.closed = true;
     this.flushVaultSync();

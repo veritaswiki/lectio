@@ -170,14 +170,6 @@ export function getTopicBranchStats(ctx: StoreContext, id: string): TopicBranchS
   };
 }
 
-/**
- * SuperMemo `Process Branch` (`处理分支`) atomic batch governance across an arbitrarily deep subtree:
- * - reprioritize (uniform / spread)
- * - postpone (smoothly shift open docs & optionally cards)
- * - advance (pull branch docs & cards due now)
- * - dismiss / restore (toggle branch reading queue status)
- * - reset_cards (reset branch cards to starting line, SuperMemo Process branch -> Reset)
- */
 export function executeBranchAction(
   ctx: StoreContext,
   id: string,
@@ -377,11 +369,6 @@ export function runReadingMercy(ctx: StoreContext): { postponed_count: number } 
   return { postponed_count: overflow.length };
 }
 
-/**
- * SuperMemo 官方 `Done!` (`Ctrl+Shift+Enter`)：
- * 精读与摘录提取完毕后，将主题移出复习队列并清空已消化正文（避免死文本污染全文搜索），
- * 同时完整保留下级所有子主题、摘录与挖空/问答卡片。
- */
 export function completeTopicDone(
   ctx: StoreContext,
   id: string,
@@ -408,6 +395,8 @@ export function completeTopicDone(
       id,
     );
     syncBlocks(ctx, id, '');
+    // INVARIANT: I5 invalidate stale outliner_blocks projection when topic body is cleared
+    ctx.execRun('DELETE FROM outliner_blocks WHERE doc_id = ?', id);
     deleteWikiLinksForSource(ctx, 'topic', id);
     ctx.logEvent('topic_done', id, 0);
 

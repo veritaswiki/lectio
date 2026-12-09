@@ -38,7 +38,38 @@ export function resolveSafeVaultDeletePath(vaultDir: string, rel: string): strin
   const resolvedVaultDir = path.resolve(vaultDir);
   const full = path.resolve(resolvedVaultDir, rel);
   const prefix = resolvedVaultDir.endsWith(path.sep) ? resolvedVaultDir : `${resolvedVaultDir}${path.sep}`;
-  return full.startsWith(prefix) ? full : null;
+  if (!full.startsWith(prefix)) return null;
+  try {
+    const realVaultDir = fs.realpathSync(resolvedVaultDir);
+    const realPrefix = realVaultDir.endsWith(path.sep) ? realVaultDir : `${realVaultDir}${path.sep}`;
+    let cur = path.dirname(full);
+    while (cur.startsWith(resolvedVaultDir) && cur !== resolvedVaultDir) {
+      if (fs.existsSync(cur)) {
+        const realParent = fs.realpathSync(cur);
+        if (realParent !== realVaultDir && !realParent.startsWith(realPrefix)) return null;
+        break;
+      }
+      cur = path.dirname(cur);
+    }
+  } catch {
+    return null;
+  }
+  return full;
+}
+
+function resolveSafeVaultReadPath(vaultDir: string, rel: string): string | null {
+  const full = resolveSafeVaultDeletePath(vaultDir, rel);
+  if (!full) return null;
+  try {
+    const st = fs.lstatSync(full);
+    if (st.isSymbolicLink() || !st.isFile()) return null;
+    const realVaultDir = fs.realpathSync(path.resolve(vaultDir));
+    const realFull = fs.realpathSync(full);
+    const realPrefix = realVaultDir.endsWith(path.sep) ? realVaultDir : `${realVaultDir}${path.sep}`;
+    return realFull.startsWith(realPrefix) ? realFull : null;
+  } catch {
+    return null;
+  }
 }
 
 function writeWhiteboardCanvases(
@@ -356,7 +387,9 @@ export async function syncVaultNow(
 
       const claimedIds = new Set<string>();
       for (const relPath of mdRelPaths) {
-        const rawDisk = fs.readFileSync(path.join(ctx.vaultDir, relPath), 'utf8');
+        const safeReadPath = resolveSafeVaultReadPath(ctx.vaultDir, relPath);
+        if (!safeReadPath) continue;
+        const rawDisk = fs.readFileSync(safeReadPath, 'utf8');
         const mEntry = manifest.entries[relPath];
         if (mEntry && mEntry.sha1 === sha1Hex(rawDisk)) {
           claimedIds.add(mEntry.id);
@@ -461,7 +494,9 @@ export function readVaultWhiteboards(vaultDir: string): WhiteboardDetail[] {
   const boards: WhiteboardDetail[] = [];
   for (const rel of walkVaultCanvasFiles(vaultDir)) {
     try {
-      boards.push(parseWhiteboardCanvasContent(fs.readFileSync(path.join(vaultDir, rel), 'utf8'), path.posix.basename(rel, '.canvas')));
+      const safePath = resolveSafeVaultReadPath(vaultDir, rel);
+      if (!safePath) continue;
+      boards.push(parseWhiteboardCanvasContent(fs.readFileSync(safePath, 'utf8'), path.posix.basename(rel, '.canvas')));
     } catch {}
   }
   return boards;

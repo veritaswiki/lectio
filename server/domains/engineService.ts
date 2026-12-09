@@ -5,6 +5,7 @@ import type {
   SchedulerMode,
   WorkspaceSnapshot,
 } from '../../shared/types.ts';
+import { getAuthMode, getRuntimeMetadata } from '../config.ts';
 import type { StoreContext } from '../db/context.ts';
 import type {
   CardCatalogRow,
@@ -15,6 +16,7 @@ import type {
 import { assertSchedulerMode } from '../errors.ts';
 import {
   MODEL_CATALOG,
+  PROJECT_ROOT,
   type EngineBootResult,
   type RwkvCardMeta,
   type RwkvRebuildResult,
@@ -24,10 +26,6 @@ import {
 
 export const DEFAULT_PRESET_ID = 1;
 
-/**
- * RWKV v5o 要求同一条笔记下的兄弟卡不能共用同一毫秒的 card_creation_ms。
- * 按 numeric_id 升序给同一笔记内的第 n 张卡加 n 毫秒偏移。
- */
 function uniqueCreationMs(rows: readonly CardCatalogRow[]): Map<number, number> {
   const used = new Map<string, number>();
   const out = new Map<number, number>();
@@ -135,8 +133,6 @@ export async function bootAndHydrateEngine(
   }
   ctx.engine.setTargetRetention(ctx.targetRetention);
   ensureEngineHydrationProvider(ctx);
-  // FSRS-6 模式下无需预加载全部卡片目录与 50 万级 review_log（engine.boot 直接切本地 FSRS-6，
-  // 若后续切换到 RWKV 仍会通过 hydrationProvider / switchEngine 完整恢复状态）
   const { cards, events } =
     mode === 'fsrs-6' ? { cards: [], events: [] } : getRwkvCatalogAndEvents(ctx);
   const result = await ctx.engine.boot(ctx.db, cards, events, {
@@ -179,14 +175,12 @@ export function health(ctx: StoreContext): HealthStatus {
     schemaVersion = Number(row?.user_version ?? 0);
     dbOk = true;
   } catch {
-    // 保持 false，让探活直接暴露数据库问题
   }
 
   let checkpointCount = 0;
   try {
     checkpointCount = fs.readdirSync(ctx.checkpointDir).filter((name) => name.endsWith('.bin')).length;
   } catch {
-    // checkpoint 目录不存在时按 0 处理
   }
 
   let dataDirWritable = false;
@@ -194,7 +188,6 @@ export function health(ctx: StoreContext): HealthStatus {
     fs.accessSync(ctx.dataDir, fs.constants.W_OK);
     dataDirWritable = true;
   } catch {
-    // 只读或目录不存在
   }
 
   const effectiveMode = ctx.engine.getEffectiveMode();
@@ -202,6 +195,7 @@ export function health(ctx: StoreContext): HealthStatus {
 
   return {
     alive: dbOk,
+    ...getRuntimeMetadata(getAuthMode(), PROJECT_ROOT),
     mode: ctx.activeMode,
     effective_mode: effectiveMode,
     data_dir: ctx.dataDir,

@@ -1,67 +1,28 @@
-import {
-  clampPriority,
-  DAY_MS,
-  PRIORITY_MAX,
-} from '../../shared/constants.ts';
-import type {
-  SourceKind,
-  Topic,
-  TopicStatus,
-} from '../../shared/types.ts';
+import { clampPriority, DAY_MS, PRIORITY_MAX } from '../../shared/constants.ts';
+import type { SourceKind, Topic, TopicStatus } from '../../shared/types.ts';
 import { bigrams, dice, PAIR_MIN_SIMILARITY } from '../blocksDp.ts';
 import type { StoreContext } from '../db/context.ts';
 import {
-  mapTopicRow,
-  uid,
-  type CountRow,
-  type TopicRow,
-  type TopicTreeRow,
-  type TopicWithCountsRow,
+  mapTopicRow, uid, type CountRow, type TopicRow, type TopicTreeRow, type TopicWithCountsRow,
 } from '../db/rows.ts';
-import {
-  deleteWikiLinksForSource,
-  getBacklinksForTitle,
-  syncWikiLinksForSource,
-} from '../db/wikiLinks.ts';
+import { deleteWikiLinksForSource, getBacklinksForTitle, syncWikiLinksForSource } from '../db/wikiLinks.ts';
 import { NotFoundError, ValidationError } from '../errors.ts';
 import { sanitizeDeterministicVaultId } from '../vault/vaultFormat.ts';
 import { toLinkSourceEntries } from './linksAndSearch.ts';
 import {
-  captureRowsByColumn,
-  captureSingleTableSnapshot,
-  captureTopicScopeSnapshot,
-  captureWikiLinks,
-  createEmptySnapshot,
-  recordRevision,
-  recordUndoAction,
-  softDeleteEntity,
-  withUndoSuppressed,
+  captureRowsByColumn, captureSingleTableSnapshot, captureTopicScopeSnapshot, captureWikiLinks,
+  createEmptySnapshot, recordRevision, recordUndoAction, softDeleteEntity, withUndoSuppressed,
   type TableSnapshot,
 } from './safetyService.ts';
 import {
-  advanceTopic,
-  completeTopicDone,
-  executeBranchAction,
-  getTopicBranchStats,
-  runReadingMercy,
+  advanceTopic, completeTopicDone, executeBranchAction, getTopicBranchStats, runReadingMercy,
 } from './topicBranchService.ts';
 import { ensureBlocks, readBlocks, syncBlocks, topicScopeIds } from './topicsBlocks.ts';
 import { getReadingQueue, getTopic, listTopics, summarizeTopic } from './topicsQueryService.ts';
 
 export {
-  advanceTopic,
-  completeTopicDone,
-  ensureBlocks,
-  executeBranchAction,
-  getReadingQueue,
-  getTopic,
-  getTopicBranchStats,
-  listTopics,
-  readBlocks,
-  runReadingMercy,
-  summarizeTopic,
-  syncBlocks,
-  topicScopeIds,
+  advanceTopic, completeTopicDone, ensureBlocks, executeBranchAction, getReadingQueue, getTopic,
+  getTopicBranchStats, listTopics, readBlocks, runReadingMercy, summarizeTopic, syncBlocks, topicScopeIds,
 };
 
 function assertValidParentTopic(ctx: StoreContext, id: string, parentId: string | null): void {
@@ -97,7 +58,24 @@ function countNonEmptyBlocks(text: string): number {
   return count;
 }
 
-/** 单段微调快路径：改动仅落于单段内部且与 reconcileBlocks 完全等价时，原地 O(log N) 更新该行。 */
+function captureTopicUndoSnapshot(
+  ctx: StoreContext,
+  ids: readonly string[],
+  includeBodyTables: boolean,
+): TableSnapshot {
+  return {
+    tables: {
+      topics: captureRowsByColumn(ctx, 'topics', 'id', ids),
+      ...(includeBodyTables
+        ? {
+            topic_blocks: captureRowsByColumn(ctx, 'topic_blocks', 'topic_id', ids),
+            wiki_links: captureWikiLinks(ctx, 'topic', ids),
+          }
+        : {}),
+    },
+  };
+}
+
 function trySyncSingleEditedBlock(
   ctx: StoreContext,
   topicId: string,
@@ -351,18 +329,8 @@ export function updateTopic(
     parentId !== existing.parent_id;
 
   ctx.inTransaction(() => {
-    const beforeUndoSnap: TableSnapshot | null = structuralOrMetaChanged
-      ? {
-          tables: {
-            topics: captureRowsByColumn(ctx, 'topics', 'id', [id]),
-            ...(bodyChanged
-              ? {
-                  topic_blocks: captureRowsByColumn(ctx, 'topic_blocks', 'topic_id', [id]),
-                  wiki_links: captureWikiLinks(ctx, 'topic', [id]),
-                }
-              : {}),
-          },
-        }
+    const beforeUndoSnap = structuralOrMetaChanged
+      ? captureTopicUndoSnapshot(ctx, [id], bodyChanged)
       : null;
 
     if (addDwell > 0) ctx.logEvent('dwell', id, addDwell);
@@ -383,7 +351,7 @@ export function updateTopic(
       if (!Number(existing.is_folder) && !fastSync?.wikiLinksUnchanged) {
         syncWikiLinksForSource(ctx, 'topic', id, body);
       }
-      // Invariant I5: invalidate stale outliner_blocks projection whenever topics.body changes
+      // INVARIANT: I5 invalidate stale outliner_blocks projection whenever topics.body changes
       ctx.execRun('DELETE FROM outliner_blocks WHERE doc_id = ?', id);
     } else {
       ensureBlocks(ctx, id, body);
@@ -405,17 +373,7 @@ export function updateTopic(
     }
 
     if (beforeUndoSnap) {
-      const afterUndoSnap: TableSnapshot = {
-        tables: {
-          topics: captureRowsByColumn(ctx, 'topics', 'id', [id]),
-          ...(bodyChanged
-            ? {
-                topic_blocks: captureRowsByColumn(ctx, 'topic_blocks', 'topic_id', [id]),
-                wiki_links: captureWikiLinks(ctx, 'topic', [id]),
-              }
-            : {}),
-        },
-      };
+      const afterUndoSnap = captureTopicUndoSnapshot(ctx, [id], bodyChanged);
       const label =
         status !== existing.status
           ? `变更状态「${title}」`
@@ -597,6 +555,7 @@ export function deleteTopic(
             ctx.execRun('DELETE FROM cards WHERE topic_id = ?', tid);
             ctx.execRun('DELETE FROM extracts WHERE topic_id = ?', tid);
             ctx.execRun('DELETE FROM topic_blocks WHERE topic_id = ?', tid);
+            ctx.execRun('DELETE FROM outliner_blocks WHERE doc_id = ?', tid);
             deleteWikiLinksForSource(ctx, 'topic', tid);
           }
           for (let idx = deletedIds.length - 1; idx >= 0; idx -= 1) {
@@ -605,6 +564,7 @@ export function deleteTopic(
         } else {
           ctx.execRun('UPDATE topics SET parent_id = ? WHERE parent_id = ?', rootTopic.parent_id ?? null, id);
           ctx.execRun('DELETE FROM topic_blocks WHERE topic_id = ?', id);
+          ctx.execRun('DELETE FROM outliner_blocks WHERE doc_id = ?', id);
           deleteWikiLinksForSource(ctx, 'topic', id);
           ctx.execRun('DELETE FROM topics WHERE id = ?', id);
           deletedCount = 1;
@@ -612,18 +572,18 @@ export function deleteTopic(
       },
       captureAfter: () => {
         const afterTables: TableSnapshot['tables'] = {};
-        const survivingTopics = captureRowsByColumn(ctx, 'topics', 'id', captured.affectedTopicIds);
-        const survivingCards = captureRowsByColumn(ctx, 'cards', 'id', captured.affectedCardIds);
-        const survivingNotes = captureRowsByColumn(ctx, 'notes', 'id', captured.affectedNoteIds);
-        const survivingMedia = captureRowsByColumn(ctx, 'media_items', 'id', captured.affectedMediaIds);
-        const survivingExams = captureRowsByColumn(ctx, 'exam_plans', 'id', captured.affectedExamIds);
-        const survivingTasks = captureRowsByColumn(ctx, 'incremental_tasks', 'id', captured.affectedTaskIds);
-        if (survivingTopics.length > 0) afterTables.topics = survivingTopics;
-        if (survivingCards.length > 0) afterTables.cards = survivingCards;
-        if (survivingNotes.length > 0) afterTables.notes = survivingNotes;
-        if (survivingMedia.length > 0) afterTables.media_items = survivingMedia;
-        if (survivingExams.length > 0) afterTables.exam_plans = survivingExams;
-        if (survivingTasks.length > 0) afterTables.incremental_tasks = survivingTasks;
+        const checks = [
+          ['topics', captured.affectedTopicIds],
+          ['cards', captured.affectedCardIds],
+          ['notes', captured.affectedNoteIds],
+          ['media_items', captured.affectedMediaIds],
+          ['exam_plans', captured.affectedExamIds],
+          ['incremental_tasks', captured.affectedTaskIds],
+        ] as const;
+        for (const [table, ids] of checks) {
+          const rows = captureRowsByColumn(ctx, table, 'id', ids);
+          if (rows.length > 0) afterTables[table] = rows;
+        }
         return Object.keys(afterTables).length > 0
           ? { tables: afterTables, effects: captured.snapshot.effects }
           : createEmptySnapshot(captured.snapshot.effects);
@@ -645,47 +605,37 @@ export function splitTopic(
   const splitText = input.split_text.trim();
   if (!splitText) throw new ValidationError('Split text cannot be empty');
 
-  const beforeSnap: TableSnapshot = {
-    tables: {
-      topics: captureRowsByColumn(ctx, 'topics', 'id', [id]),
-      topic_blocks: captureRowsByColumn(ctx, 'topic_blocks', 'topic_id', [id]),
-      wiki_links: captureWikiLinks(ctx, 'topic', [id]),
-    },
-  };
+  const child = ctx.inTransaction(() => {
+    const beforeSnap = captureTopicUndoSnapshot(ctx, [id], true);
+    const created = withUndoSuppressed(ctx, () => {
+      const nextChild = createTopic(ctx, {
+        title: input.child_title.trim() || `${existing.title} · 子节`,
+        body: splitText,
+        source_kind: existing.source_kind,
+        source_path: existing.source_path,
+        priority: input.priority ?? Math.min(PRIORITY_MAX, Number(existing.priority) + 5),
+        a_factor: Number(existing.a_factor),
+        parent_id: id,
+      });
 
-  const child = withUndoSuppressed(ctx, () => {
-    const created = createTopic(ctx, {
-      title: input.child_title.trim() || `${existing.title} · 子节`,
-      body: splitText,
-      source_kind: existing.source_kind,
-      source_path: existing.source_path,
-      priority: input.priority ?? Math.min(PRIORITY_MAX, Number(existing.priority) + 5),
-      a_factor: Number(existing.a_factor),
-      parent_id: id,
+      if (input.remove_from_parent !== false && existing.body.includes(splitText)) {
+        updateTopic(ctx, id, {
+          body: existing.body.replace(splitText, `> 已拆分为子主题：[[${nextChild.title}]]`),
+        });
+      }
+      return nextChild;
     });
 
-    if (input.remove_from_parent !== false && existing.body.includes(splitText)) {
-      updateTopic(ctx, id, {
-        body: existing.body.replace(splitText, `> 已拆分为子主题：[[${created.title}]]`),
-      });
-    }
+    const afterSnap = captureTopicUndoSnapshot(ctx, [id, created.id], true);
+    recordUndoAction(ctx, {
+      action_type: 'topic_split',
+      label: `拆分章节「${existing.title}」`,
+      entity_type: 'topic',
+      entity_id: id,
+      before: beforeSnap,
+      after: afterSnap,
+    });
     return created;
-  });
-
-  const afterSnap: TableSnapshot = {
-    tables: {
-      topics: captureRowsByColumn(ctx, 'topics', 'id', [id, child.id]),
-      topic_blocks: captureRowsByColumn(ctx, 'topic_blocks', 'topic_id', [id, child.id]),
-      wiki_links: captureWikiLinks(ctx, 'topic', [id, child.id]),
-    },
-  };
-  recordUndoAction(ctx, {
-    action_type: 'topic_split',
-    label: `拆分章节「${existing.title}」`,
-    entity_type: 'topic',
-    entity_id: id,
-    before: beforeSnap,
-    after: afterSnap,
   });
 
   return { parent: getTopic(ctx, id)!, child };

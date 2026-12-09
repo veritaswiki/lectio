@@ -1,6 +1,7 @@
 import type { AuthMode, AuthStatusPayload } from './types.ts';
 
 export type RuntimeDeploymentMode = 'local' | 'hosted';
+export type RuntimeChannel = 'release' | 'dev';
 
 export function isLocalSingleUserMode(authMode: AuthMode): authMode is 'off' {
   return authMode === 'off';

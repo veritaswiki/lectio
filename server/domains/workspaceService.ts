@@ -3,34 +3,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseMarkdownImport } from '../../shared/parser.ts';
 import type {
-  AtomicNote,
-  ExternalDocEntry,
-  ExternalFolder,
-  Extract,
-  ReadFontFamily,
-  ReadingTelemetry,
-  StreamQueuePayload,
-  Topic,
-  WorkspaceSettings,
-  WorkspaceSnapshot,
+  AtomicNote, ExternalDocEntry, ExternalFolder, Extract, ReadFontFamily,
+  ReadingTelemetry, StreamQueuePayload, Topic, WorkspaceSettings, WorkspaceSnapshot,
 } from '../../shared/types.ts';
 import {
-  clampDailyReadingBudget,
-  clampReadFontSize,
-  clampReadLeading,
-  clampTargetRetention,
-  clampUiFontScale,
-  normalizeReadFontFamily,
-  STATIC_CACHE_TTL_MS,
-  type StoreContext,
+  clampDailyReadingBudget, clampReadFontSize, clampReadLeading, clampTargetRetention,
+  clampUiFontScale, normalizeReadFontFamily, STATIC_CACHE_TTL_MS, type StoreContext,
 } from '../db/context.ts';
 import {
-  startOfLocalDayMs,
-  uid,
-  type CountRow,
-  type ExternalFolderRow,
-  type IdRow,
-  type TopicSourcePathRow,
+  startOfLocalDayMs, uid, type CountRow, type ExternalFolderRow, type IdRow, type TopicSourcePathRow,
 } from '../db/rows.ts';
 import { ForbiddenError, NotFoundError, ValidationError } from '../errors.ts';
 import {
@@ -97,6 +78,16 @@ function getImportedPathMap(ctx: StoreContext): Map<string, string> {
   return map;
 }
 
+function mapExternalFolderRow(r: ExternalFolderRow): ExternalFolder {
+  return {
+    id: String(r.id),
+    label: String(r.label),
+    folder_path: String(r.folder_path),
+    indexed_at: Number(r.indexed_at),
+    file_count: 0,
+  };
+}
+
 function scanExternalFoldersFresh(
   ctx: StoreContext,
   rows: readonly ExternalFolderRow[],
@@ -104,15 +95,8 @@ function scanExternalFoldersFresh(
   if (rows.length === 0) return [];
   const importedMap = getImportedPathMap(ctx);
   return rows.map((r) => {
-    const f: ExternalFolder = {
-      id: String(r.id),
-      label: String(r.label),
-      folder_path: String(r.folder_path),
-      indexed_at: Number(r.indexed_at),
-      file_count: 0,
-    };
-    const docs = scanExternalFolderDocs(f, importedMap);
-    return { ...f, file_count: docs.length };
+    const f = mapExternalFolderRow(r);
+    return { ...f, file_count: scanExternalFolderDocs(f, importedMap).length };
   });
 }
 
@@ -180,13 +164,7 @@ export function addExternalFolder(
     'SELECT * FROM external_folders WHERE folder_path = ?',
     resolved,
   )!;
-  const baseFolder: ExternalFolder = {
-    id: String(row.id),
-    label: String(row.label),
-    folder_path: String(row.folder_path),
-    indexed_at: Number(row.indexed_at),
-    file_count: 0,
-  };
+  const baseFolder = mapExternalFolderRow(row);
   const docs = scanExternalFolderDocs(baseFolder, getImportedPathMap(ctx));
   const folder: ExternalFolder = { ...baseFolder, file_count: docs.length };
   return { folder, docs };
@@ -198,17 +176,7 @@ export function listExternalDocs(ctx: StoreContext, query?: string): ExternalDoc
   );
   if (rows.length === 0) return [];
   const importedMap = getImportedPathMap(ctx);
-  const all: ExternalDocEntry[] = [];
-  for (const r of rows) {
-    const f: ExternalFolder = {
-      id: String(r.id),
-      label: String(r.label),
-      folder_path: String(r.folder_path),
-      indexed_at: Number(r.indexed_at),
-      file_count: 0,
-    };
-    all.push(...scanExternalFolderDocs(f, importedMap));
-  }
+  const all = rows.flatMap((r) => scanExternalFolderDocs(mapExternalFolderRow(r), importedMap));
   const q = query?.trim().toLowerCase();
   if (!q) return all;
   return all.filter(
@@ -240,7 +208,6 @@ export function importExternalDoc(
     try {
       allowedRoots.push(fs.realpathSync(String(row.folder_path)));
     } catch {
-      // Skip external folders that no longer exist on disk
     }
   }
 
@@ -252,11 +219,9 @@ export function importExternalDoc(
     try {
       parentReal = fs.realpathSync(parentReal);
     } catch {
-      // keep lexical parent if missing
     }
     const candidatePath = path.join(parentReal, path.basename(expanded));
-    const insideByParent = allowedRoots.some((root) => isStrictlyInsideRoot(candidatePath, root));
-    if (!insideByParent) {
+    if (!allowedRoots.some((root) => isStrictlyInsideRoot(candidatePath, root))) {
       throw new ValidationError('仅允许从已登记的外部文件夹导入文本/Markdown 文件');
     }
     throw new NotFoundError(`文件不存在: ${expanded}`);
@@ -341,23 +306,17 @@ export function updateSettings(
     active_hook_topic_id: string | null;
   }>,
 ): WorkspaceSettings {
-  if (typeof patch.target_retention === 'number' && Number.isFinite(patch.target_retention)) {
-    ctx.setSetting('target_retention', clampTargetRetention(patch.target_retention).toFixed(2));
-  }
-  if (typeof patch.daily_reading_budget === 'number' && Number.isFinite(patch.daily_reading_budget)) {
-    ctx.setSetting(
-      'daily_reading_budget',
-      String(clampDailyReadingBudget(patch.daily_reading_budget)),
-    );
-  }
-  if (typeof patch.read_font_size === 'number' && Number.isFinite(patch.read_font_size)) {
-    ctx.setSetting('read_font_size', clampReadFontSize(patch.read_font_size).toFixed(2));
-  }
-  if (typeof patch.read_leading === 'number' && Number.isFinite(patch.read_leading)) {
-    ctx.setSetting('read_leading', clampReadLeading(patch.read_leading).toFixed(2));
-  }
-  if (typeof patch.ui_font_scale === 'number' && Number.isFinite(patch.ui_font_scale)) {
-    ctx.setSetting('ui_font_scale', clampUiFontScale(patch.ui_font_scale).toFixed(2));
+  const numericFields: ReadonlyArray<[string, number | undefined, (v: number) => string]> = [
+    ['target_retention', patch.target_retention, (v) => clampTargetRetention(v).toFixed(2)],
+    ['daily_reading_budget', patch.daily_reading_budget, (v) => String(clampDailyReadingBudget(v))],
+    ['read_font_size', patch.read_font_size, (v) => clampReadFontSize(v).toFixed(2)],
+    ['read_leading', patch.read_leading, (v) => clampReadLeading(v).toFixed(2)],
+    ['ui_font_scale', patch.ui_font_scale, (v) => clampUiFontScale(v).toFixed(2)],
+  ];
+  for (const [key, val, format] of numericFields) {
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      ctx.setSetting(key, format(val));
+    }
   }
   if (patch.read_font_family !== undefined) {
     ctx.setSetting('read_font_family', normalizeReadFontFamily(patch.read_font_family));
@@ -657,20 +616,19 @@ export async function getSnapshot(
       if (includeCards) cards = allCards;
     }
 
-    const engine = await buildEngineStatus(ctx, totalCardsForEngine);
-    const snapshot: WorkspaceSnapshot = {
-      engine,
-      telemetry: getTelemetry(ctx),
-      topics,
-      reading_queue: readingQueue,
-      extracts,
-      cards,
-      cards_loaded: includeCards,
-      stream,
-      notes,
-      external_folders: externalFolders,
-    };
-    ctx.snapshotCache = { key: sfKey, at: Date.now(), snapshot };
-    return snapshot;
+  const snapshot: WorkspaceSnapshot = {
+    engine: await buildEngineStatus(ctx, totalCardsForEngine),
+    telemetry: getTelemetry(ctx),
+    topics,
+    reading_queue: readingQueue,
+    extracts,
+    cards,
+    cards_loaded: includeCards,
+    stream,
+    notes,
+    external_folders: externalFolders,
+  };
+  ctx.snapshotCache = { key: sfKey, at: Date.now(), snapshot };
+  return snapshot;
   });
 }

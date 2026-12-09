@@ -62,6 +62,34 @@ jobs:
           npm test
           (cd packaging/mygo && go test -v ./...)
 
+  build-server:
+    needs: [verify]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install, build & pack deterministic headless server release
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          npm ci
+          node scripts/pack-release.mjs --version "${VERSION}" --out-dir "$RUNNER_TEMP/release-out"
+          ls -lh "$RUNNER_TEMP/release-out"
+
+      - name: Upload headless server artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-server
+          path: |
+            ${{ runner.temp }}/release-out/lectio-server-*.tar.gz
+            ${{ runner.temp }}/release-out/lectio-server-*.tar.gz.sha256
+          if-no-files-found: error
+
   build-desktop:
     needs: [verify]
     runs-on: ubuntu-latest
@@ -252,7 +280,7 @@ jobs:
           if-no-files-found: error
 
   publish-release:
-    needs: [verify, build-desktop, build-android]
+    needs: [verify, build-server, build-desktop, build-android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -272,7 +300,7 @@ jobs:
         run: |
           ASSETS="$RUNNER_TEMP/release-assets"
           ls -lh "$ASSETS"
-          (cd "$ASSETS" && LC_ALL=C ls -1 | grep -v '^SHA256SUMS\.txt$' | xargs sha256sum | tee SHA256SUMS.txt)
+          (cd "$ASSETS" && LC_ALL=C ls -1 | grep -Ev '^(SHA256SUMS\.txt|.*\.sha256)$' | xargs sha256sum | tee SHA256SUMS.txt)
 
           python3 - "$RUNNER_TEMP/RELEASE_NOTES.md" "$VERSION" "$COMMIT_SHA" "$ASSETS/SHA256SUMS.txt" <<'PY'
           import sys, textwrap
@@ -281,7 +309,9 @@ jobs:
           rows = []
           for line in sums_lines:
               digest, name = line.split(None, 1)
-              if "macOS-arm64" in name:
+              if name.startswith("lectio-server-"):
+                  plat = "Headless Server (Node.js `.tar.gz`)"
+              elif "macOS-arm64" in name:
                   plat = "macOS (Apple Silicon, arm64)"
               elif "macOS-x64" in name:
                   plat = "macOS (Intel, x64)"

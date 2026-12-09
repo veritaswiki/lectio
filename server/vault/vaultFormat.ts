@@ -335,17 +335,36 @@ export function parseExternalVaultMarkdown(
   return { meta, title: title.trim() || fallbackTitle, body: body.trim() };
 }
 
+function isRealPathInside(rootReal: string, targetPath: string): boolean {
+  try {
+    const targetReal = fs.realpathSync(targetPath);
+    return targetReal === rootReal || targetReal.startsWith(`${rootReal}${path.sep}`);
+  } catch {
+    return false;
+  }
+}
+
 export function walkVaultFiles(rootDir: string, subDir: string, mdOnly: boolean): string[] {
   const base = path.join(rootDir, subDir);
   if (!fs.existsSync(base)) return [];
+  let rootReal: string;
+  try {
+    rootReal = fs.realpathSync(rootDir);
+  } catch {
+    return [];
+  }
+  if (!isRealPathInside(rootReal, base)) return [];
   const out: string[] = [];
   const walk = (dir: string) => {
     for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (item.name.startsWith('.')) continue;
+      if (item.name.startsWith('.') || item.isSymbolicLink()) continue;
       const abs = path.join(dir, item.name);
-      if (item.isDirectory()) walk(abs);
-      else if (item.isFile() && (!mdOnly || item.name.toLowerCase().endsWith('.md'))) {
-        out.push(path.relative(rootDir, abs).split(path.sep).join('/'));
+      if (item.isDirectory()) {
+        if (isRealPathInside(rootReal, abs)) walk(abs);
+      } else if (item.isFile() && (!mdOnly || item.name.toLowerCase().endsWith('.md'))) {
+        if (isRealPathInside(rootReal, abs)) {
+          out.push(path.relative(rootDir, abs).split(path.sep).join('/'));
+        }
       }
     }
   };
@@ -366,14 +385,24 @@ export function parseWhiteboardCanvasContent(rawDisk: string, fallbackId?: strin
 export function walkVaultCanvasFiles(rootDir: string): string[] {
   const base = path.join(rootDir, VAULT_WHITEBOARDS_DIR);
   if (!fs.existsSync(base)) return [];
+  let rootReal: string;
+  try {
+    rootReal = fs.realpathSync(rootDir);
+  } catch {
+    return [];
+  }
+  if (!isRealPathInside(rootReal, base)) return [];
   const out: string[] = [];
   const walk = (dir: string) => {
     for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (item.name.startsWith('.')) continue;
+      if (item.name.startsWith('.') || item.isSymbolicLink()) continue;
       const abs = path.join(dir, item.name);
-      if (item.isDirectory()) walk(abs);
-      else if (item.isFile() && item.name.toLowerCase().endsWith('.canvas')) {
-        out.push(path.relative(rootDir, abs).split(path.sep).join('/'));
+      if (item.isDirectory()) {
+        if (isRealPathInside(rootReal, abs)) walk(abs);
+      } else if (item.isFile() && item.name.toLowerCase().endsWith('.canvas')) {
+        if (isRealPathInside(rootReal, abs)) {
+          out.push(path.relative(rootDir, abs).split(path.sep).join('/'));
+        }
       }
     }
   };
