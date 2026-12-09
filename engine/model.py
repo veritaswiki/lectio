@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import math
 from pathlib import Path
 import threading
 import time
-from typing import Any
+from typing import Any, Final
 
 from engine.fluency import (
     _is_valid_rt_ms,
@@ -63,6 +64,33 @@ DEFAULT_CURVE_HORIZONS_SEC: list[float] = [
     7776000.0,
 ]
 DEFAULT_TARGET_RETENTIONS: list[float] = [0.95, 0.90, 0.85, 0.80]
+_MAX_INTERVAL_SEC: Final[float] = 3_155_760_000.0
+
+
+def _sanitize_probability(value: Any, field_name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{field_name} must be a finite probability, got {value!r}")
+    fval = float(value)
+    if not math.isfinite(fval):
+        raise ValueError(f"{field_name} must be finite, got {value!r}")
+    return min(1.0, max(0.0, fval))
+
+
+def _sanitize_optional_probability(value: Any, field_name: str) -> float | None:
+    if value is None:
+        return None
+    return _sanitize_probability(value, field_name)
+
+
+def _sanitize_interval_sec(value: Any) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    fval = float(value)
+    if not math.isfinite(fval) or fval < 0.0:
+        return None
+    return min(_MAX_INTERVAL_SEC, fval)
 
 
 class RwkvSrsEngine:
@@ -108,16 +136,13 @@ class RwkvSrsEngine:
         )
         self.has_gpu_predict = bool(self.runtime.gpu_available("predict"))
 
-        # Catalog & causal state tracking for seamless integer-ms backend calls
         self.cards: dict[int, CardMeta] = {}
         self.history_events: list[dict[str, Any]] = []
         self.last_review_ms: dict[int, int] = {}
         self.card_state: dict[int, int] = {}
         self.seen_cards: set[int] = set()
         self.curves: dict[int, ReviewCurve] = {}
-        # Sorted card catalog is stable between registrations; rebuild lazily on demand.
         self._sorted_card_ids: list[int] | None = None
-        # LIFO undo stack mirroring runtime's undo_limit for Python-side metadata/curves
         self._meta_undo_stack: list[dict[str, Any]] = []
 
     def close(self) -> None:
@@ -218,13 +243,18 @@ class RwkvSrsEngine:
                 self.curves[cid] = curve
                 curve_summary: dict[str, Any] | None = {}
                 if validated_horizons:
-                    probs = self.backend.get_probability_many(
+                    raw_probs = self.backend.get_probability_many(
                         [curve] * len(validated_horizons), validated_horizons
                     )
+                    probs = [
+                        _sanitize_probability(p, "curve_probability") for p in raw_probs
+                    ]
                     curve_summary["horizons_sec"] = validated_horizons
                     curve_summary["probabilities"] = probs
                 if validated_retention is not None:
-                    ivl = self.backend.get_interval(curve, validated_retention)
+                    ivl = _sanitize_interval_sec(
+                        self.backend.get_interval(curve, validated_retention)
+                    )
                     curve_summary["target_retention"] = validated_retention
                     curve_summary["recommended_interval_sec"] = ivl
                     curve_summary["recommended_interval_days"] = (
@@ -271,10 +301,13 @@ class RwkvSrsEngine:
             self.card_state[cid] = post_state
             self.seen_cards.add(cid)
             self.history_events.append(dict(event))
+            safe_pre_prob = _sanitize_optional_probability(
+                pre_prob, "pre_review_recall_probability"
+            )
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             return {
                 "card_id": cid,
-                "pre_review_recall_probability": pre_prob,
+                "pre_review_recall_probability": safe_pre_prob,
                 "processed_review_count": self.runtime.processed_review_count,
                 "undo_depth": self.runtime.current_undo_depth,
                 "curve": curve_summary,
@@ -289,6 +322,13 @@ class RwkvSrsEngine:
         mode: str = "fast",
     ) -> dict[str, Any]:
         with self._lock:
+            if not events:
+                return {
+                    "ingested": 0,
+                    "pre_review_probabilities": [],
+                    "processed_review_count": self.runtime.processed_review_count,
+                    "latency_ms": 0.0,
+                }
             t0 = time.perf_counter()
             staged_cards = dict(self.cards)
             cards_added = False
@@ -457,7 +497,10 @@ class RwkvSrsEngine:
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             return {
                 "timestamp_ms": target_ms,
-                "predictions": {str(cid): float(p) for cid, p in zip(eligible, probs)},
+                "predictions": {
+                    str(cid): _sanitize_probability(p, "prediction_probability")
+                    for cid, p in zip(eligible, probs)
+                },
                 "skipped_unseen_card_ids": skipped_unseen,
                 "mode_used": chosen_mode,
                 "latency_ms": round(elapsed_ms, 4),
@@ -487,7 +530,8 @@ class RwkvSrsEngine:
                 else []
             )
             horizons = validated_horizons if validated_horizons else list(DEFAULT_CURVE_HORIZONS_SEC)
-            probs = self.backend.get_probability_many([curve] * len(horizons), horizons)
+            raw_probs = self.backend.get_probability_many([curve] * len(horizons), horizons)
+            probs = [_sanitize_probability(p, "curve_probability") for p in raw_probs]
 
             validated_targets = (
                 _validate_target_retentions(target_retentions, "target_retentions")
@@ -497,7 +541,7 @@ class RwkvSrsEngine:
             targets = validated_targets if validated_targets else list(DEFAULT_TARGET_RETENTIONS)
             intervals: dict[str, dict[str, float | None]] = {}
             for r in targets:
-                ivl = self.backend.get_interval(curve, r)
+                ivl = _sanitize_interval_sec(self.backend.get_interval(curve, r))
                 intervals[f"{r:.2f}"] = {
                     "seconds": ivl,
                     "days": (ivl / SECONDS_PER_DAY) if ivl is not None else None,

@@ -76,7 +76,7 @@ export const STATIC_CACHE_TTL_MS = 2000;
 export const PREDICTION_CACHE_TTL_MS = getPredictionCacheTtlMs();
 export const VAULT_SYNC_DEBOUNCE_MS = 450;
 
-const STMT_CACHE_MAX = 256;
+export const STMT_CACHE_MAX = 256;
 const HTTP_RESPONSE_CACHE_MAX = 16;
 const VOCAB_TOPIC_CACHE_MAX = 16;
 const VALID_SCHEDULER_MODES = new Set<string>(SCHEDULER_MODES);
@@ -98,13 +98,23 @@ function lruTouch<K, V>(map: Map<K, V>, key: K): V | undefined {
 }
 
 function lruPut<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number): void {
+  if (maxSize <= 0) return;
   if (map.has(key)) {
     map.delete(key);
-  } else if (map.size >= maxSize) {
-    const oldest = map.keys().next().value;
-    if (oldest !== undefined) map.delete(oldest);
+  } else {
+    while (map.size >= maxSize) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
   }
   map.set(key, value);
+}
+
+export function getFallbackStmtCacheSize(db: DatabaseSync): number {
+  const ctx = contextByDb.get(db);
+  if (ctx) return ctx.stmtCacheSize;
+  return fallbackStmtCache.get(db)?.size ?? 0;
 }
 
 export function getCachedStatement(
@@ -257,6 +267,10 @@ export class StoreContext {
     this.engine.fsrsEngine = value;
   }
 
+  get stmtCacheSize(): number {
+    return this.stmtCache.size;
+  }
+
   stmt(sql: string): StatementSync {
     const cached = lruTouch(this.stmtCache, sql);
     if (cached) return cached;
@@ -395,11 +409,12 @@ export class StoreContext {
   }
 
   logEvent(kind: string, refId: string | null, valueMs = 0): void {
+    const safeValueMs = Number.isFinite(valueMs) ? Math.max(0, Math.round(valueMs)) : 0;
     this.execRun(
       'INSERT INTO reading_events (kind, ref_id, value_ms, created_at) VALUES (?, ?, ?, ?)',
       kind,
       refId,
-      Math.max(0, Math.round(valueMs)),
+      safeValueMs,
       Date.now(),
     );
     this.mutationVersion += 1;
@@ -567,10 +582,11 @@ export class StoreContext {
     if (this.vaultSyncTimer) {
       clearTimeout(this.vaultSyncTimer);
     }
+    const safeDelayMs = Number.isFinite(delayMs) ? Math.max(0, delayMs) : VAULT_SYNC_DEBOUNCE_MS;
     this.vaultSyncTimer = setTimeout(() => {
       this.vaultSyncTimer = null;
       this.flushVaultSync();
-    }, Math.max(0, delayMs));
+    }, safeDelayMs);
     this.vaultSyncTimer.unref();
   }
 

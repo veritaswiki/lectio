@@ -12,6 +12,8 @@ COLD_ELAPSED_SENTINEL: Final[float] = -1.0
 MS_PER_SECOND: Final[float] = 1_000.0
 SECONDS_PER_DAY: Final[float] = 86_400.0
 MS_PER_DAY: Final[int] = 86_400_000
+MAX_TIMESTAMP_MS: Final[int] = 8_640_000_000_000_000
+MAX_DURATION_MS: Final[int] = MS_PER_DAY * 365
 
 
 class CardMeta(TypedDict):
@@ -148,10 +150,24 @@ def _resolve_meta(card_id: int, meta: CardMeta | Mapping[str, Any] | None) -> Ca
     return normalize_card_meta({**meta, "card_id": card_id})
 
 
+def _validate_timestamp_ms(value: Any, field_name: str = "timestamp_ms") -> int:
+    ts = strict_int(value, field_name)
+    if ts < 0 or ts > MAX_TIMESTAMP_MS:
+        raise ValueError(f"{field_name} must be in [0, {MAX_TIMESTAMP_MS}], got {ts}")
+    return ts
+
+
+def _validate_duration_ms(value: Any, field_name: str = "duration_ms") -> int:
+    dur = strict_int(value, field_name)
+    if dur < 0 or dur > MAX_DURATION_MS:
+        raise ValueError(f"{field_name} must be in [0, {MAX_DURATION_MS}], got {dur}")
+    return dur
+
+
 def compute_day_offset(timestamp_ms: int, epoch_ms: int = DEFAULT_EPOCH_MS) -> float:
     """Compute floating-point day offset relative to epoch_ms."""
-    ts = strict_int(timestamp_ms, "timestamp_ms")
-    ep = strict_int(epoch_ms, "epoch_ms")
+    ts = _validate_timestamp_ms(timestamp_ms, "timestamp_ms")
+    ep = _validate_timestamp_ms(epoch_ms, "epoch_ms")
     return (ts - ep) / float(MS_PER_DAY)
 
 
@@ -177,10 +193,8 @@ def to_v1_process_row(
     """Convert a unified integer-ms review event into a V1 process row."""
     cid = strict_int(event["card_id"], "card_id")
     card_meta = _resolve_meta(cid, meta)
-    finish_ms = strict_int(event["timestamp_ms"], "timestamp_ms")
-    duration_ms = strict_int(event["duration_ms"], "duration_ms")
-    if duration_ms < 0:
-        raise ValueError(f"duration_ms must be >= 0, got {duration_ms}")
+    finish_ms = _validate_timestamp_ms(event["timestamp_ms"], "timestamp_ms")
+    duration_ms = _validate_duration_ms(event["duration_ms"], "duration_ms")
     rating = _validate_rating(event["rating"])
     review_id = (
         strict_int(event["review_id"], "review_id")
@@ -198,7 +212,7 @@ def to_v1_process_row(
         elapsed_s = COLD_ELAPSED_SENTINEL
         elapsed_d = COLD_ELAPSED_SENTINEL
     else:
-        prev = strict_int(prev_ms, "prev_ms")
+        prev = _validate_timestamp_ms(prev_ms, "prev_ms")
         elapsed_s = max(0.0, (finish_ms - prev) / MS_PER_SECOND)
         elapsed_d = elapsed_s / SECONDS_PER_DAY
 
@@ -228,7 +242,7 @@ def to_v1_query_row(
 ) -> V1QueryRow:
     """Convert an observational card query at timestamp_ms into a V1 PredictionBatch row."""
     cid = strict_int(card_id, "card_id")
-    target_ms = strict_int(timestamp_ms, "timestamp_ms")
+    target_ms = _validate_timestamp_ms(timestamp_ms, "timestamp_ms")
     rid = strict_int(review_id, "review_id") if review_id is not None else target_ms
     card_meta = _resolve_meta(cid, meta)
 
@@ -236,7 +250,7 @@ def to_v1_query_row(
         elapsed_s = COLD_ELAPSED_SENTINEL
         elapsed_d = COLD_ELAPSED_SENTINEL
     else:
-        prev = strict_int(prev_ms, "prev_ms")
+        prev = _validate_timestamp_ms(prev_ms, "prev_ms")
         elapsed_s = max(0.0, (target_ms - prev) / MS_PER_SECOND)
         elapsed_d = elapsed_s / SECONDS_PER_DAY
 
@@ -263,14 +277,12 @@ def to_v5o_answer_row(
     """Convert a unified integer-ms review event into a 13-field V5o answer row."""
     cid = strict_int(event["card_id"], "card_id")
     card_meta = _resolve_meta(cid, meta)
-    finish_ms = strict_int(event["timestamp_ms"], "timestamp_ms")
-    duration_ms = strict_int(event["duration_ms"], "duration_ms")
-    if duration_ms < 0:
-        raise ValueError(f"duration_ms must be >= 0, got {duration_ms}")
+    finish_ms = _validate_timestamp_ms(event["timestamp_ms"], "timestamp_ms")
+    duration_ms = _validate_duration_ms(event["duration_ms"], "duration_ms")
     start_ms = (
-        strict_int(event["review_start_ms"], "review_start_ms")
+        _validate_timestamp_ms(event["review_start_ms"], "review_start_ms")
         if event.get("review_start_ms") is not None
-        else (finish_ms - duration_ms)
+        else max(0, finish_ms - duration_ms)
     )
     if start_ms > finish_ms:
         raise ValueError(
@@ -332,6 +344,6 @@ def to_v5o_query_row(
     """Convert an observational card query into a 3-field V5o query row."""
     return {
         "card_id": strict_int(card_id, "card_id"),
-        "target_timestamp_ms": strict_int(target_timestamp_ms, "target_timestamp_ms"),
+        "target_timestamp_ms": _validate_timestamp_ms(target_timestamp_ms, "target_timestamp_ms"),
         "rollover_phase_ms": validate_rollover_phase_ms(rollover_phase_ms),
     }

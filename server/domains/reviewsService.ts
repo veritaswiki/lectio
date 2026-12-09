@@ -8,6 +8,11 @@ import type {
   StreamQueuePayload,
 } from '../../shared/types.ts';
 import { clampTargetRetention, type StoreContext } from '../db/context.ts';
+import {
+  MAX_SAFE_TIMESTAMP_MS,
+  sanitizeReviewDurationMs,
+  sanitizeTimestampMs,
+} from '../db/contextHelpers.ts';
 import type {
   CardRow,
   CountRow,
@@ -66,6 +71,32 @@ function enqueueReviewOp<T>(ctx: StoreContext, fn: () => Promise<T>): Promise<T>
   return next;
 }
 
+const MAX_RWKV_INTERVAL_DAYS = 36_500;
+
+function captureReviewCardCaches(ctx: StoreContext) {
+  const prevRevision = ctx.cacheRevision();
+  return {
+    prevJoinedRows:
+      ctx.joinedCardsCache && ctx.joinedCardsCache.revision === prevRevision
+        ? ctx.joinedCardsCache.rows
+        : null,
+    prevCompactEntry:
+      ctx.compactCardsCache && ctx.compactCardsCache.revision === prevRevision
+        ? ctx.compactCardsCache
+        : null,
+  };
+}
+
+function finalizeReviewCacheMutation(
+  ctx: StoreContext,
+  prevCaches: ReturnType<typeof captureReviewCardCaches>,
+  cardId: string,
+): void {
+  ctx.scheduleVaultSyncForReview();
+  patchJoinedCardCacheAfterMutation(ctx, prevCaches.prevJoinedRows, cardId);
+  patchCompactCardCacheAfterMutation(ctx, prevCaches.prevCompactEntry, cardId);
+}
+
 function escapeCsvCell(raw: string): string {
   const normalized = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   const safe = FORMULA_TRIGGER_RE.test(normalized) ? `'${normalized}` : normalized;
@@ -98,23 +129,43 @@ async function submitReviewImpl(
   },
 ): Promise<ReviewSubmissionResult> {
   const rating = assertReviewRating(input.rating);
+  if (
+    input.duration_ms !== undefined &&
+    (typeof input.duration_ms !== 'number' ||
+      !Number.isFinite(input.duration_ms) ||
+      input.duration_ms < 0)
+  ) {
+    throw new ValidationError(`无效的复习耗时 (duration_ms 必须为非负有限数值): ${String(input.duration_ms)}`);
+  }
+  if (
+    input.stream_limit !== undefined &&
+    (typeof input.stream_limit !== 'number' ||
+      !Number.isFinite(input.stream_limit) ||
+      input.stream_limit < 0)
+  ) {
+    throw new ValidationError(
+      `无效的复习流上限 (stream_limit 必须为非负有限数值): ${String(input.stream_limit)}`,
+    );
+  }
   const row = ctx.queryGet<CardRow>('SELECT * FROM cards WHERE id = ?', input.card_id);
   if (!row) throw new NotFoundError(`Card not found: ${input.card_id}`);
 
-  const prevReviewAt = row.last_review_at !== null ? Number(row.last_review_at) : null;
-  const now = prevReviewAt !== null ? Math.max(Date.now(), prevReviewAt + 1) : Date.now();
-  const durationMs = Math.min(120_000, Math.max(250, Math.round(input.duration_ms || 3500)));
+  const rawPrev = row.last_review_at !== null ? Number(row.last_review_at) : null;
+  const prevReviewAt =
+    rawPrev !== null &&
+    Number.isFinite(rawPrev) &&
+    rawPrev >= 0 &&
+    rawPrev <= MAX_SAFE_TIMESTAMP_MS
+      ? Math.round(rawPrev)
+      : null;
+  const now =
+    prevReviewAt !== null
+      ? Math.min(MAX_SAFE_TIMESTAMP_MS, Math.max(Date.now(), prevReviewAt + 1))
+      : Date.now();
+  const durationMs = sanitizeReviewDurationMs(input.duration_ms === 0 ? undefined : input.duration_ms);
   const targetRetention = clampTargetRetention(input.target_retention ?? ctx.targetRetention);
   const effectiveMode = ctx.engine.getEffectiveMode();
-  const prevRevision = ctx.cacheRevision();
-  const prevJoinedRows =
-    ctx.joinedCardsCache && ctx.joinedCardsCache.revision === prevRevision
-      ? ctx.joinedCardsCache.rows
-      : null;
-  const prevCompactEntry =
-    ctx.compactCardsCache && ctx.compactCardsCache.revision === prevRevision
-      ? ctx.compactCardsCache
-      : null;
+  const prevCaches = captureReviewCardCaches(ctx);
 
   const allBefore =
     effectiveMode === 'fsrs-6'
@@ -163,21 +214,27 @@ async function submitReviewImpl(
     );
     if (rwkvRes) {
       rwkvProcessed = true;
-      if (typeof rwkvRes.pre_review_recall_probability === 'number') {
-        preReviewRecall = Number(rwkvRes.pre_review_recall_probability.toFixed(6));
+      if (
+        typeof rwkvRes.pre_review_recall_probability === 'number' &&
+        Number.isFinite(rwkvRes.pre_review_recall_probability)
+      ) {
+        preReviewRecall = Number(
+          Math.max(0, Math.min(1, rwkvRes.pre_review_recall_probability)).toFixed(6),
+        );
       }
       undoDepth = rwkvRes.undo_depth;
       engineLatencyMs = rwkvRes.latency_ms;
-      if (typeof rwkvRes.curve?.recommended_interval_days === 'number') {
-        rwkvIntervalDays = Number(rwkvRes.curve.recommended_interval_days.toFixed(2));
+      const rawIvl = rwkvRes.curve?.recommended_interval_days;
+      if (typeof rawIvl === 'number' && Number.isFinite(rawIvl) && rawIvl > 0) {
+        rwkvIntervalDays = Number(Math.min(MAX_RWKV_INTERVAL_DAYS, rawIvl).toFixed(2));
       }
     }
   }
 
   const nextDueAt =
-    rwkvIntervalDays !== null && rwkvIntervalDays > 0
-      ? Math.round(now + rwkvIntervalDays * DAY_MS)
-      : fsrsAfter.due.getTime();
+    rwkvIntervalDays !== null && Number.isFinite(rwkvIntervalDays) && rwkvIntervalDays > 0
+      ? sanitizeTimestampMs(Math.round(now + rwkvIntervalDays * DAY_MS), now)
+      : sanitizeTimestampMs(fsrsAfter.due.getTime(), now);
 
   try {
     ctx.inTransaction(() => {
@@ -265,9 +322,7 @@ async function submitReviewImpl(
     throw err;
   }
 
-  ctx.scheduleVaultSyncForReview();
-  patchJoinedCardCacheAfterMutation(ctx, prevJoinedRows, String(row.id));
-  patchCompactCardCacheAfterMutation(ctx, prevCompactEntry, String(row.id));
+  finalizeReviewCacheMutation(ctx, prevCaches, String(row.id));
 
   const streamT0 = performance.now();
   const useFastWindowedFsrs =
@@ -399,15 +454,7 @@ async function undoReviewImpl(
   if (!lastLog) throw new ValidationError('当前没有可撤销的复习记录');
 
   const effectiveMode = ctx.engine.getEffectiveMode();
-  const prevRevision = ctx.cacheRevision();
-  const prevJoinedRows =
-    ctx.joinedCardsCache && ctx.joinedCardsCache.revision === prevRevision
-      ? ctx.joinedCardsCache.rows
-      : null;
-  const prevCompactEntry =
-    ctx.compactCardsCache && ctx.compactCardsCache.revision === prevRevision
-      ? ctx.compactCardsCache
-      : null;
+  const prevCaches = captureReviewCardCaches(ctx);
   let remainingUndo = 0;
   let needsRebuild = false;
   let rwkvUndone = false;
@@ -454,9 +501,7 @@ async function undoReviewImpl(
     remainingUndo = 0;
   }
 
-  ctx.scheduleVaultSyncForReview();
-  patchJoinedCardCacheAfterMutation(ctx, prevJoinedRows, String(lastLog.card_id));
-  patchCompactCardCacheAfterMutation(ctx, prevCompactEntry, String(lastLog.card_id));
+  finalizeReviewCacheMutation(ctx, prevCaches, String(lastLog.card_id));
   const stream = await getStreamPayload(ctx, { streamLimit: opts?.streamLimit });
 
   if (effectiveMode === 'fsrs-6') {

@@ -17,6 +17,7 @@ _RT_MAX_MULTIPLIER = 1.12
 _RT_HARD_MIN_MULTIPLIER = 0.92
 _LOG_FLUENT_SPAN = math.log(_RT_FLUENT_RATIO / _RT_MIN_RATIO)
 _LOG_EFFORTFUL_SPAN = math.log(_RT_MAX_RATIO / _RT_EFFORTFUL_RATIO)
+_MAX_HORIZON_SEC = 1e12
 
 
 def _is_valid_rt_ms(value: Any) -> bool:
@@ -81,7 +82,10 @@ def apply_rt_fluency_calibration(
     multiplier = compute_rt_fluency_multiplier(duration_ms, median_rt_ms, rating)
     if multiplier == 1.0:
         return base
-    return round(max(0.01, base * multiplier), 8)
+    scaled = base * multiplier
+    if not math.isfinite(scaled):
+        return base
+    return round(max(0.01, scaled), 8)
 
 
 def _validate_target_retention(value: Any, field_name: str = "target_retention") -> float:
@@ -119,8 +123,10 @@ def _validate_horizons_sec(
                 f"{field_name} items must be numeric values >= 0, got {type(item).__name__}"
             )
         fval = float(item)
-        if not math.isfinite(fval) or fval < 0.0:
-            raise ValueError(f"{field_name} items must be finite and >= 0, got {item!r}")
+        if not math.isfinite(fval) or fval < 0.0 or fval > _MAX_HORIZON_SEC:
+            raise ValueError(
+                f"{field_name} items must be finite and in [0, {_MAX_HORIZON_SEC:g}], got {item!r}"
+            )
         validated.append(fval)
     return validated
 
