@@ -8,6 +8,7 @@ import {
 import { deleteWikiLinksForSource, syncWikiLinksForSource } from '../db/wikiLinks.ts';
 import { NotFoundError } from '../errors.ts';
 import type { RwkvCardMeta } from '../scheduler/types.ts';
+import { sanitizeDeterministicVaultId } from '../vault/vaultFormat.ts';
 import { listCardsWithLiveRecall, reconcileSyncedCards } from './cardsService.ts';
 import { rebuildEngine } from './engineService.ts';
 import { buildLinkIndex, buildTopicBreadcrumb, type LinkIndex } from './linksAndSearch.ts';
@@ -60,11 +61,15 @@ async function hydrateNoteWithCards(
 
 export function createNoteSync(
   ctx: StoreContext,
-  input: { title: string; body: string; topic_id?: string | null; tags?: string },
+  input: { id?: string; title: string; body: string; topic_id?: string | null; tags?: string },
 ): { noteId: string; numericId: number; newCardRegs: RwkvCardMeta[] } {
   return ctx.inTransaction(() => {
     const now = Date.now();
-    const noteId = uid('nte');
+    const safeId = sanitizeDeterministicVaultId(input.id);
+    const noteId =
+      safeId && !ctx.queryGet<IdRow>('SELECT id FROM notes WHERE id = ?', safeId)
+        ? safeId
+        : uid('nte');
     const numericId = ctx.nextSeq('note_source', 1000);
     const title = input.title.trim() || '未命名原子笔记';
     const tags = input.tags?.trim() ?? '';
@@ -111,7 +116,7 @@ export function getNote(ctx: StoreContext, id: string, linkIndex?: LinkIndex): A
 
 export async function createNote(
   ctx: StoreContext,
-  input: { title: string; body: string; topic_id?: string | null; tags?: string },
+  input: { id?: string; title: string; body: string; topic_id?: string | null; tags?: string },
 ): Promise<{ note: AtomicNote; synced_cards: Card[] }> {
   const { noteId, newCardRegs } = createNoteSync(ctx, input);
   await ctx.engine.registerCards(newCardRegs);

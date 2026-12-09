@@ -174,6 +174,20 @@ export function optionalNumber(obj: Record<string, unknown>, key: string, label 
   return val;
 }
 
+export function optionalNullableNumber(
+  obj: Record<string, unknown>,
+  key: string,
+  label = key,
+): number | null | undefined {
+  const val = obj[key];
+  if (val === undefined) return undefined;
+  if (val === null) return null;
+  if (typeof val !== 'number' || !Number.isFinite(val)) {
+    throw new ValidationError(`${label}必须是有限数字或 null`);
+  }
+  return val;
+}
+
 export function optionalBoolean(obj: Record<string, unknown>, key: string, label = key): boolean | undefined {
   const val = obj[key];
   if (val === undefined) return undefined;
@@ -245,6 +259,15 @@ export function optionalQueryNumber(
   if (bounds?.min !== undefined) clamped = Math.max(bounds.min, clamped);
   if (bounds?.max !== undefined) clamped = Math.min(bounds.max, clamped);
   return clamped;
+}
+
+export function optionalQueryBool(
+  url: URL,
+  key: string,
+  defaultValue?: boolean,
+): boolean | undefined {
+  if (!url.searchParams.has(key)) return defaultValue;
+  return url.searchParams.get(key) !== '0';
 }
 
 export async function readBinaryBody(

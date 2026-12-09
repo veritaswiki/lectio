@@ -11,6 +11,7 @@ import {
   decodePathParam,
   optionalBoolean,
   optionalEnum,
+  optionalNullableNumber,
   optionalNumber,
   optionalString,
   readJsonBody,
@@ -23,20 +24,6 @@ export interface AdminRoutesContext {
   storePool: StorePool;
   authMode: AuthMode;
   rwkvPolicy: RwkvPolicy;
-}
-
-function optionalNullableNumber(
-  obj: Record<string, unknown>,
-  key: string,
-  label = key,
-): number | null | undefined {
-  const val = obj[key];
-  if (val === undefined) return undefined;
-  if (val === null) return null;
-  if (typeof val !== 'number' || !Number.isFinite(val)) {
-    throw new ValidationError(`${label}必须是有限数字或 null`);
-  }
-  return val;
 }
 
 function optionalCapPatch(

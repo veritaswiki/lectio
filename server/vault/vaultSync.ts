@@ -18,7 +18,7 @@ import type { RwkvCardMeta } from '../scheduler/types.ts';
 import { cleanImportedTitle } from './clipperAndConverters.ts';
 import {
   claimUniquePath, ensureVaultDirs, extractFrontmatterId, formatNoteMarkdownContent,
-  formatTopicMarkdownContent, formatWhiteboardCanvasContent, parseExternalVaultMarkdown,
+  formatTopicMarkdownContent, formatWhiteboardCanvasContent, isPathInsideRoot, parseExternalVaultMarkdown,
   parseWhiteboardCanvasContent, sanitizeDeterministicVaultId, sanitizeVaultSegment,
   syncVaultAssets, VAULT_STATE_FILENAME, VAULT_WHITEBOARDS_DIR, walkVaultCanvasFiles, walkVaultFiles,
 } from './vaultFormat.ts';
@@ -37,36 +37,36 @@ export function resolveSafeVaultDeletePath(vaultDir: string, rel: string): strin
   if (rel.split('/').some((seg) => seg === '..')) return null;
   const resolvedVaultDir = path.resolve(vaultDir);
   const full = path.resolve(resolvedVaultDir, rel);
-  const prefix = resolvedVaultDir.endsWith(path.sep) ? resolvedVaultDir : `${resolvedVaultDir}${path.sep}`;
-  if (!full.startsWith(prefix)) return null;
+  if (!isPathInsideRoot(resolvedVaultDir, full)) return null;
   try {
-    const realVaultDir = fs.realpathSync(resolvedVaultDir);
-    const realPrefix = realVaultDir.endsWith(path.sep) ? realVaultDir : `${realVaultDir}${path.sep}`;
-    let cur = path.dirname(full);
-    while (cur.startsWith(resolvedVaultDir) && cur !== resolvedVaultDir) {
-      if (fs.existsSync(cur)) {
-        const realParent = fs.realpathSync(cur);
-        if (realParent !== realVaultDir && !realParent.startsWith(realPrefix)) return null;
-        break;
-      }
-      cur = path.dirname(cur);
+    const realRoot = fs.realpathSync(resolvedVaultDir);
+    let ancestor = path.dirname(full);
+    while (!fs.existsSync(ancestor)) {
+      const parent = path.dirname(ancestor);
+      if (parent === ancestor) break;
+      ancestor = parent;
     }
+    const realAncestor = fs.realpathSync(ancestor);
+    if (!isPathInsideRoot(realRoot, realAncestor)) return null;
   } catch {
     return null;
   }
   return full;
 }
 
-function resolveSafeVaultReadPath(vaultDir: string, rel: string): string | null {
+function resolveSafeVaultReadPath(
+  vaultDir: string,
+  rel: string,
+  vaultRealRoot?: string,
+): string | null {
   const full = resolveSafeVaultDeletePath(vaultDir, rel);
   if (!full) return null;
   try {
     const st = fs.lstatSync(full);
     if (st.isSymbolicLink() || !st.isFile()) return null;
-    const realVaultDir = fs.realpathSync(path.resolve(vaultDir));
+    const realRoot = vaultRealRoot ?? fs.realpathSync(path.resolve(vaultDir));
     const realFull = fs.realpathSync(full);
-    const realPrefix = realVaultDir.endsWith(path.sep) ? realVaultDir : `${realVaultDir}${path.sep}`;
-    return realFull.startsWith(realPrefix) ? realFull : null;
+    return isPathInsideRoot(realRoot, realFull) ? realFull : null;
   } catch {
     return null;
   }
@@ -385,9 +385,10 @@ export async function syncVaultNow(
         return parentId;
       };
 
+      const vaultRealRoot = fs.realpathSync(ctx.vaultDir);
       const claimedIds = new Set<string>();
       for (const relPath of mdRelPaths) {
-        const safeReadPath = resolveSafeVaultReadPath(ctx.vaultDir, relPath);
+        const safeReadPath = resolveSafeVaultReadPath(ctx.vaultDir, relPath, vaultRealRoot);
         if (!safeReadPath) continue;
         const rawDisk = fs.readFileSync(safeReadPath, 'utf8');
         const mEntry = manifest.entries[relPath];
@@ -408,7 +409,13 @@ export async function syncVaultNow(
             await updateNote(ctx, existing.id, { title: parsed.title, body: parsed.body, tags: parsed.meta.tags, reason: 'Vault 同步' });
             pulledUpdates++;
           } else {
-            const created = await createNote(ctx, { title: parsed.title, body: parsed.body, tags: parsed.meta.tags ?? '' });
+            const deterministicId = safeFrontmatterId && !claimedIds.has(safeFrontmatterId) ? safeFrontmatterId : undefined;
+            const created = await createNote(ctx, {
+              ...(deterministicId ? { id: deterministicId } : {}),
+              title: parsed.title,
+              body: parsed.body,
+              tags: parsed.meta.tags ?? '',
+            });
             claimedIds.add(created.note.id);
             uncanonicalPaths.push(relPath);
             pulledCreated++;

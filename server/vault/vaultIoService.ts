@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { clampPriority } from '../../shared/constants.ts';
 import { parseMarkdownImport, plainText } from '../../shared/parser.ts';
 import type {
   ChapterImportResult,
@@ -33,6 +34,7 @@ import {
   importVaultUrl,
 } from './vaultClipAndExport.ts';
 import { appendVaultLog, summarizeOneLine } from './vaultIndexes.ts';
+import { stripVaultMirrorDecorations } from './vaultFormat.ts';
 import {
   ensureVaultDirs,
   sanitizeVaultSegment,
@@ -43,8 +45,6 @@ import { extractZipArchive } from './zipArchive.ts';
 export { exportAnkiTsv, exportTopicMarkdown, exportVaultZipBuffer, importVaultUrl };
 
 const MAX_IMPORT_BYTES = 64 * 1024 * 1024;
-const EXTRACTS_BLOCK_RE = /\n*<!-- symbiote:extracts:start -->[\s\S]*?<!-- symbiote:extracts:end -->\s*/g;
-const REL_ASSET_BACK_RE = /\]\((?:\.\.\/|\.\/)+assets\/([^)\s]+)\)/g;
 
 function decodeBase64File(raw: string, filename: string): Buffer {
   if (typeof raw !== 'string') throw new ValidationError(`文件内容缺失: ${filename}`);
@@ -148,7 +148,7 @@ export async function importVaultFiles(
     let sourceKind: SourceKind = 'file';
 
     if (ext === '.md' || ext === '.markdown' || ext === '.txt') {
-      const rawText = buf.toString('utf8').replace(EXTRACTS_BLOCK_RE, '\n').replace(REL_ASSET_BACK_RE, '](assets/$1)');
+      const rawText = stripVaultMirrorDecorations(buf.toString('utf8'));
       const parsed = parseMarkdownImport(rewriteRelativeImageLinks(rawText, entryDirPosix, assetMap), fallbackTitle);
       title = cleanImportedTitle(parsed.title) || fallbackTitle;
       body = parsed.body;
@@ -440,10 +440,7 @@ export function importVaultChapters(
     if (!parent) throw new NotFoundError(`父主题不存在: ${parentId}`);
   }
 
-  const priority =
-    typeof input.priority === 'number' && Number.isFinite(input.priority)
-      ? Math.min(100, Math.max(0, Math.round(input.priority)))
-      : 75;
+  const priority = clampPriority(input.priority ?? 75, 75);
 
   const result = ctx.inTransaction(() => {
     const folder = createTopic(ctx, {
