@@ -356,6 +356,27 @@ export function ReviewCardCanvas({
     activeCard.context_breadcrumb || sourceTopicTitle || activeCard.deck_name
   ).replace(/\s*[▸›]\s*/g, ' › ');
 
+  const renderMenuBtn = (
+    icon: ReactNode,
+    label: string,
+    action: () => void,
+    opts?: { kbd?: string; danger?: boolean; disabled?: boolean },
+  ) => (
+    <button
+      type="button"
+      className={`mem-card-menu-item${opts?.danger ? ' is-danger' : ''}`}
+      disabled={opts?.disabled}
+      onClick={() => {
+        onSetCardMenuOpen(false);
+        action();
+      }}
+    >
+      {icon}
+      <span>{label}</span>
+      {opts?.kbd && <kbd className="mono mem-kbd-hint">{opts.kbd}</kbd>}
+    </button>
+  );
+
   return (
     <article className="mem-flashcard" aria-live="polite">
       <header className="mem-card-meta">
@@ -419,113 +440,23 @@ export function ReviewCardCanvas({
                 <MoreHorizontal size={14} strokeWidth={1.75} />
               </UiPopoverTrigger>
               <UiPopoverContent align="end" sideOffset={6} className="mem-card-menu">
-                {activeCard.topic_id && (
-                  <button
-                    type="button"
-                    className="mem-card-menu-item"
-                    onClick={() => {
-                      onSetCardMenuOpen(false);
-                      onOpenTopic(activeCard.topic_id!);
-                    }}
-                  >
-                    <BookOpen size={13} strokeWidth={1.75} />
-                    <span>查看原文</span>
-                    <kbd className="mono mem-kbd-hint">⌃↑</kbd>
-                  </button>
+                {activeCard.topic_id &&
+                  renderMenuBtn(<BookOpen size={13} strokeWidth={1.75} />, '查看原文', () => onOpenTopic(activeCard.topic_id!), { kbd: '⌃↑' })}
+                {activeCard.note_id &&
+                  renderMenuBtn(<FileText size={13} strokeWidth={1.75} />, '查看笔记', () => onOpenNote(activeCard.note_id!))}
+                {renderMenuBtn(<Pencil size={13} strokeWidth={1.75} />, '编辑卡片', () => onSetEditingCard(activeCard), { kbd: 'Q' })}
+                {renderMenuBtn(<SlidersHorizontal size={13} strokeWidth={1.75} />, '元素参数', () => onSetParamsTarget({ kind: 'card', card: activeCard }), { kbd: '⌃⇧P' })}
+                {renderMenuBtn(
+                  <FolderTree size={13} strokeWidth={1.75} />,
+                  '移动卡片节点',
+                  () => onSetMoveTarget({ kind: 'card', id: activeCard.id, title: buildCardMoveTitle(activeCard), currentParentId: activeCard.topic_id }),
+                  { kbd: '⇧⌃V' },
                 )}
-                {activeCard.note_id && (
-                  <button
-                    type="button"
-                    className="mem-card-menu-item"
-                    onClick={() => {
-                      onSetCardMenuOpen(false);
-                      onOpenNote(activeCard.note_id!);
-                    }}
-                  >
-                    <FileText size={13} strokeWidth={1.75} />
-                    <span>查看笔记</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="mem-card-menu-item"
-                  onClick={() => {
-                    onSetCardMenuOpen(false);
-                    onSetEditingCard(activeCard);
-                  }}
-                >
-                  <Pencil size={13} strokeWidth={1.75} />
-                  <span>编辑卡片</span>
-                  <kbd className="mono mem-kbd-hint">Q</kbd>
-                </button>
-                <button
-                  type="button"
-                  className="mem-card-menu-item"
-                  onClick={() => {
-                    onSetCardMenuOpen(false);
-                    onSetParamsTarget({ kind: 'card', card: activeCard });
-                  }}
-                >
-                  <SlidersHorizontal size={13} strokeWidth={1.75} />
-                  <span>元素参数</span>
-                  <kbd className="mono mem-kbd-hint">⌃⇧P</kbd>
-                </button>
-                <button
-                  type="button"
-                  className="mem-card-menu-item"
-                  onClick={() => {
-                    onSetCardMenuOpen(false);
-                    onSetMoveTarget({
-                      kind: 'card',
-                      id: activeCard.id,
-                      title: buildCardMoveTitle(activeCard),
-                      currentParentId: activeCard.topic_id,
-                    });
-                  }}
-                >
-                  <FolderTree size={13} strokeWidth={1.75} />
-                  <span>移动卡片节点</span>
-                  <kbd className="mono mem-kbd-hint">⇧⌃V</kbd>
-                </button>
                 <hr className="mem-row-menu-sep" />
-                <button
-                  type="button"
-                  className="mem-card-menu-item"
-                  onClick={() => {
-                    onSetCardMenuOpen(false);
-                    onSelectInsightTab('curve');
-                  }}
-                >
-                  <TrendingUp size={13} strokeWidth={1.75} />
-                  <span>遗忘曲线与洞察</span>
-                </button>
-                <button
-                  type="button"
-                  className="mem-card-menu-item"
-                  disabled={submitting}
-                  onClick={() => {
-                    onSetCardMenuOpen(false);
-                    onToggleIntervalPicker();
-                  }}
-                >
-                  <CalendarClock size={13} strokeWidth={1.75} />
-                  <span>自选间隔重排</span>
-                  <kbd className="mono mem-kbd-hint">J</kbd>
-                </button>
-                {activeCard.reps > 0 && (
-                  <button
-                    type="button"
-                    className="mem-card-menu-item is-danger"
-                    disabled={submitting || scheduling}
-                    onClick={() => {
-                      onSetCardMenuOpen(false);
-                      onOpenResetConfirm();
-                    }}
-                  >
-                    <RotateCcw size={13} strokeWidth={1.75} />
-                    <span>重置履历</span>
-                  </button>
-                )}
+                {renderMenuBtn(<TrendingUp size={13} strokeWidth={1.75} />, '遗忘曲线与洞察', () => onSelectInsightTab('curve'))}
+                {renderMenuBtn(<CalendarClock size={13} strokeWidth={1.75} />, '自选间隔重排', onToggleIntervalPicker, { kbd: 'J', disabled: submitting })}
+                {activeCard.reps > 0 &&
+                  renderMenuBtn(<RotateCcw size={13} strokeWidth={1.75} />, '重置履历', onOpenResetConfirm, { danger: true, disabled: submitting || scheduling })}
               </UiPopoverContent>
             </UiPopover>
           </div>

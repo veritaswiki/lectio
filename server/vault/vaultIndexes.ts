@@ -4,6 +4,7 @@ import path from 'node:path';
 import { plainText } from '../../shared/parser.ts';
 import type { AtomicNote, Extract, Topic, VocabWord } from '../../shared/types.ts';
 import type { JoinedCardRow } from '../db/rows.ts';
+import { writeFileAtomic } from '../db/contextHelpers.ts';
 import type { MirrorFileState } from '../mirror.ts';
 
 export type VaultLogAction = 'bootstrap' | 'ingest' | 'clip' | 'capture' | 'sync';
@@ -30,23 +31,34 @@ export function sha1Hex(content: string): string {
   return crypto.createHash('sha1').update(content).digest('hex');
 }
 
+function assertNotSymlinkTarget(fullPath: string): void {
+  try {
+    if (fs.lstatSync(fullPath).isSymbolicLink()) {
+      throw new Error(`Refusing to write through symbolic link: ${path.basename(fullPath)}`);
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err;
+  }
+}
+
 export function writeVaultTextIfChanged(
   fullPath: string,
   content: string,
   cache?: Map<string, MirrorFileState>,
 ): { sha1: string; size: number; mtime_ms: number; wrote: boolean } {
+  assertNotSymlinkTarget(fullPath);
   const hash = sha1Hex(content);
   const cached = cache?.get(fullPath);
   if (cached && cached.hash === hash) {
     try {
-      const st = fs.statSync(fullPath);
-      if (st.size === cached.size && Math.round(st.mtimeMs) === cached.mtime_ms) {
+      const st = fs.lstatSync(fullPath);
+      if (!st.isSymbolicLink() && st.size === cached.size && Math.round(st.mtimeMs) === cached.mtime_ms) {
         return { sha1: hash, size: cached.size, mtime_ms: cached.mtime_ms, wrote: false };
       }
-    } catch { /* rewrite if deleted */ }
+    } catch {
+    }
   }
-  fs.mkdirSync(path.dirname(fullPath), { recursive: true });
-  fs.writeFileSync(fullPath, content, 'utf8');
+  writeFileAtomic(fullPath, content, { fsync: false });
   const st = fs.statSync(fullPath);
   const state: MirrorFileState = { hash, size: st.size, mtime_ms: Math.round(st.mtimeMs) };
   cache?.set(fullPath, state);

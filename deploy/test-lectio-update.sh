@@ -60,7 +60,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(b'{"alive":true,"db_ok":true}')
+            self.wfile.write(b'{"ok":true,"data":{"alive":true,"db_ok":true,"runtime_channel":"release"}}')
+        elif status == "degraded-200":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"ok":true,"data":{"alive":false,"db_ok":false}}')
         else:
             self.send_response(500)
             self.end_headers()
@@ -211,4 +216,32 @@ assert_eq "$rel_count" "2" "T6 release retention pruned to 2"
 assert_data_intact
 printf 'PASS T6: dry-run non-mutation & release retention pruning (keep=2)\n'
 
-printf 'ALL 6 LECTIO DEPLOY SANDBOX TESTS PASSED\n'
+# 7. lectio-server-<ver>.tar.gz naming + SHA256SUMS.txt + 200-with-alive:false rollback + symlink tarball rejection
+srv_src="${TMP_ROOT}/src-srv-1.6.0"
+mkdir -p "${srv_src}/lectio-server-1.6.0/server"
+printf '1.6.0\n' > "${srv_src}/lectio-server-1.6.0/VERSION"
+printf 'degraded-200\n' > "${srv_src}/lectio-server-1.6.0/HEALTH_MODE"
+printf '{"name":"lectio","version":"1.6.0"}\n' > "${srv_src}/lectio-server-1.6.0/package.json"
+tar -czf "${BUNDLES_DIR}/lectio-server-1.6.0.tar.gz" -C "$srv_src" "lectio-server-1.6.0"
+(cd "$BUNDLES_DIR" && sha256sum "lectio-server-1.6.0.tar.gz" > "SHA256SUMS.txt")
+if run_updater --local-bundle "${BUNDLES_DIR}/lectio-server-1.6.0.tar.gz" --sha256-file "${BUNDLES_DIR}/SHA256SUMS.txt" >/dev/null 2>&1; then
+  printf 'FAIL [T7]: expected HTTP 200 alive:false release to fail and auto-rollback\n' >&2
+  exit 1
+fi
+assert_eq "$(basename "$(readlink -f "${INSTALL_ROOT}/current")")" "v1.5.0" "T7 auto-rolled back to v1.5.0 on alive:false"
+assert_eq "$(cat "$STATE_FILE")" "healthy" "T7 post-rollback healthy"
+
+sym_src="${TMP_ROOT}/src-sym-1.7.0"
+mkdir -p "${sym_src}/lectio-server-1.7.0"
+ln -s /etc/passwd "${sym_src}/lectio-server-1.7.0/escape.txt"
+tar -czf "${BUNDLES_DIR}/lectio-server-1.7.0.tar.gz" -C "$sym_src" "lectio-server-1.7.0"
+(cd "$BUNDLES_DIR" && sha256sum "lectio-server-1.7.0.tar.gz" > "lectio-server-1.7.0.tar.gz.sha256")
+if run_updater --local-bundle "${BUNDLES_DIR}/lectio-server-1.7.0.tar.gz" >/dev/null 2>&1; then
+  printf 'FAIL [T7]: expected symlink tarball to fail closed\n' >&2
+  exit 1
+fi
+assert_eq "$(basename "$(readlink -f "${INSTALL_ROOT}/current")")" "v1.5.0" "T7 symlink tarball did not mutate current"
+assert_data_intact
+printf 'PASS T7: lectio-server-* naming, SHA256SUMS.txt, alive:false rollback & symlink tarball fail-closed\n'
+
+printf 'ALL 7 LECTIO DEPLOY SANDBOX TESTS PASSED\n'

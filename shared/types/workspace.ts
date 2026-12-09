@@ -106,6 +106,9 @@ export interface ReadingTelemetry {
 
 export interface HealthStatus {
   alive: boolean;
+  app_version: string;
+  deployment_mode: 'local' | 'hosted';
+  runtime_channel: 'release' | 'dev';
   mode: SchedulerMode;
   effective_mode: SchedulerMode;
   data_dir: string;

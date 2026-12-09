@@ -288,6 +288,8 @@ function restoreTopicRevision(
       target.entity_id,
     );
     syncBlocks(ctx, target.entity_id, nextBody);
+    // INVARIANT: I5 invalidate stale outliner_blocks projection when topic revision is restored
+    ctx.execRun('DELETE FROM outliner_blocks WHERE doc_id = ?', target.entity_id);
     if (!Number(existing.is_folder)) {
       syncWikiLinksForSource(ctx, 'topic', target.entity_id, nextBody);
     }

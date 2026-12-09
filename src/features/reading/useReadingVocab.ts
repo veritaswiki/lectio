@@ -116,24 +116,12 @@ export interface ReadingVocabController {
   stepVocabWord: (delta: -1 | 1, pendingSave?: VocabSavePatch) => Promise<void>;
 }
 
-export function useReadingVocab({
-  topic,
-  hasActiveCard,
-  bodyDraft,
-  blocks,
-  vocab,
-  showUnseenVocab,
-  posHighlightEnabled,
-  posEnabledTags,
-  editingBlock,
-  scrollRef,
-  proseRef,
-  onUpdateReadingPrefs,
-  onRefreshVocab,
-  onRefreshSnapshot,
-  onClearSelection,
-  toast,
-}: UseReadingVocabOptions): ReadingVocabController {
+export function useReadingVocab(opts: UseReadingVocabOptions): ReadingVocabController {
+  const {
+    topic, hasActiveCard, bodyDraft, blocks, vocab, showUnseenVocab,
+    posHighlightEnabled, posEnabledTags, editingBlock, scrollRef, proseRef,
+    onUpdateReadingPrefs, onRefreshVocab, onRefreshSnapshot, onClearSelection, toast,
+  } = opts;
   const [vocabTarget, setVocabTarget] = useState<VocabPopoverTarget | null>(null);
   const [vocabBusy, setVocabBusy] = useState(false);
   const [liveDictPosMap, setLiveDictPosMap] = useState<Record<string, string>>({});
@@ -144,10 +132,7 @@ export function useReadingVocab({
   const currentTopicIdRef = useRef<string | null>(topic?.id ?? null);
   const lastVocabTargetRef = useRef<VocabPopoverTarget | null>(null);
 
-  if (vocabTarget) {
-    lastVocabTargetRef.current = vocabTarget;
-  }
-
+  if (vocabTarget) lastVocabTargetRef.current = vocabTarget;
   const highlightSupported = supportsVocabHighlights();
 
   useEffect(() => {
@@ -156,25 +141,13 @@ export function useReadingVocab({
     setVocabTarget(null);
   }, [topic?.id]);
 
-  const strippedProseText = useMemo(
-    () => stripMarkdownForVocab(bodyDraft),
-    [bodyDraft],
-  );
-
-  const learnableDocTokens = useMemo(
-    () => tokenizeLearnableWords(strippedProseText),
-    [strippedProseText],
-  );
-
+  const strippedProseText = useMemo(() => stripMarkdownForVocab(bodyDraft), [bodyDraft]);
+  const learnableDocTokens = useMemo(() => tokenizeLearnableWords(strippedProseText), [strippedProseText]);
   const vocabStatusByNorm = useMemo(
     () => new Map((vocab?.words ?? []).map((w) => [w.normalized, w.status])),
     [vocab?.words],
   );
-
-  const docIsPredominantlyCjk = useMemo(
-    () => isPredominantlyCjk(strippedProseText),
-    [strippedProseText],
-  );
+  const docIsPredominantlyCjk = useMemo(() => isPredominantlyCjk(strippedProseText), [strippedProseText]);
 
   const orderedAllWords = useMemo(() => {
     const seen = new Set<string>();
@@ -190,44 +163,32 @@ export function useReadingVocab({
     return out;
   }, [learnableDocTokens, vocabStatusByNorm]);
 
-  const unseenUniqueWords = useMemo(() => {
-    const out: string[] = [];
-    for (const item of orderedAllWords) {
-      const st = vocabStatusByNorm.get(item.normalized);
-      if (st === 'known' || st === 'learning' || st === 'ignored') continue;
-      if (!st) {
-        if (isIgnoredUnseenProperNoun(item.normalized)) continue;
-        if (docIsPredominantlyCjk && isCapitalizedOrCodeIdentifier(item.raw)) continue;
+  const filterOrderedWords = useCallback(
+    (excludeLearning: boolean): string[] => {
+      const out: string[] = [];
+      for (const item of orderedAllWords) {
+        const st = vocabStatusByNorm.get(item.normalized);
+        if (st === 'known' || st === 'ignored' || (excludeLearning && st === 'learning')) continue;
+        if (!st) {
+          if (isIgnoredUnseenProperNoun(item.normalized)) continue;
+          if (docIsPredominantlyCjk && isCapitalizedOrCodeIdentifier(item.raw)) continue;
+        }
+        out.push(item.raw);
       }
-      out.push(item.raw);
-    }
-    return out;
-  }, [docIsPredominantlyCjk, orderedAllWords, vocabStatusByNorm]);
-
-  const orderedStudyWords = useMemo(() => {
-    const out: string[] = [];
-    for (const item of orderedAllWords) {
-      const st = vocabStatusByNorm.get(item.normalized);
-      if (st === 'known' || st === 'ignored') continue;
-      if (!st) {
-        if (isIgnoredUnseenProperNoun(item.normalized)) continue;
-        if (docIsPredominantlyCjk && isCapitalizedOrCodeIdentifier(item.raw)) continue;
-      }
-      out.push(item.raw);
-    }
-    return out;
-  }, [docIsPredominantlyCjk, orderedAllWords, vocabStatusByNorm]);
-
-  const unseenNormSet = useMemo(
-    () => new Set(unseenUniqueWords.map((w) => normalizeWord(w))),
-    [unseenUniqueWords],
+      return out;
+    },
+    [docIsPredominantlyCjk, orderedAllWords, vocabStatusByNorm],
   );
 
-  const unseenWords = useMemo(
-    () => (showUnseenVocab ? unseenUniqueWords : []),
-    [showUnseenVocab, unseenUniqueWords],
+  const unseenUniqueWords = useMemo(() => filterOrderedWords(true), [filterOrderedWords]);
+  const orderedStudyWords = useMemo(() => filterOrderedWords(false), [filterOrderedWords]);
+  const fallbackStudyList = useMemo(
+    () => (orderedStudyWords.length > 0 ? orderedStudyWords : (vocab?.candidates.map((c) => c.word) ?? [])),
+    [orderedStudyWords, vocab?.candidates],
   );
 
+  const unseenNormSet = useMemo(() => new Set(unseenUniqueWords.map((w) => normalizeWord(w))), [unseenUniqueWords]);
+  const unseenWords = useMemo(() => (showUnseenVocab ? unseenUniqueWords : []), [showUnseenVocab, unseenUniqueWords]);
   const mergedDictPosMap = useMemo<Record<string, string>>(() => {
     const serverMap = vocab?.dict_pos_map;
     if (!serverMap && Object.keys(liveDictPosMap).length === 0) return {};
@@ -235,31 +196,18 @@ export function useReadingVocab({
   }, [liveDictPosMap, vocab?.dict_pos_map]);
 
   useVocabHighlights({
-    proseRef,
-    words: vocab?.words ?? [],
-    unseenWords,
-    activeWord: vocabTarget?.word ?? null,
-    showOverlay: showUnseenVocab && !hasActiveCard,
-    posActive: posHighlightEnabled && !hasActiveCard,
-    editingBlock,
-    topicId: hasActiveCard ? null : (topic?.id ?? null),
-    body: bodyDraft,
+    proseRef, words: vocab?.words ?? [], unseenWords, activeWord: vocabTarget?.word ?? null,
+    showOverlay: showUnseenVocab && !hasActiveCard, posActive: posHighlightEnabled && !hasActiveCard,
+    editingBlock, topicId: hasActiveCard ? null : (topic?.id ?? null), body: bodyDraft,
   });
 
   usePosHighlights({
-    proseRef,
-    enabled: posHighlightEnabled && !hasActiveCard,
-    enabledTags: posEnabledTags,
-    vocabWords: vocab?.words ?? [],
-    dictPosMap: mergedDictPosMap,
-    editingBlock,
-    entityKey: topic?.id ?? null,
-    contentVersion: bodyDraft,
+    proseRef, enabled: posHighlightEnabled && !hasActiveCard, enabledTags: posEnabledTags,
+    vocabWords: vocab?.words ?? [], dictPosMap: mergedDictPosMap, editingBlock,
+    entityKey: topic?.id ?? null, contentVersion: bodyDraft,
   });
 
-  const clearVocabTarget = useCallback(() => {
-    setVocabTarget(null);
-  }, []);
+  const clearVocabTarget = useCallback(() => setVocabTarget(null), []);
 
   const toggleUnseenVocab = useCallback(() => {
     const next = !showUnseenVocab;
@@ -447,7 +395,6 @@ export function useReadingVocab({
     [blocks, onClearSelection, proseRef, strippedProseText, toast, topic, vocab?.words],
   );
 
-  // Keep open VocabPopover anchored to its word on scroll / resize
   useEffect(() => {
     if (!vocabTarget) return;
     const scroller = scrollRef.current;
@@ -637,12 +584,10 @@ export function useReadingVocab({
       }
 
       if (!nextWord) {
-        const fallbackList =
-          orderedStudyWords.length > 0
-            ? orderedStudyWords
-            : (vocab?.candidates.map((c) => c.word) ?? []);
         nextWord =
-          delta > 0 ? (fallbackList[0] ?? null) : (fallbackList[fallbackList.length - 1] ?? null);
+          delta > 0
+            ? (fallbackStudyList[0] ?? null)
+            : (fallbackStudyList[fallbackStudyList.length - 1] ?? null);
       }
       if (!nextWord) {
         toast('本文生词与学习中词条已全部掌握');
@@ -650,20 +595,16 @@ export function useReadingVocab({
       }
       void openVocabLookup(nextWord, null, null, { locateInProse: true });
     },
-    [openVocabLookup, orderedAllWords, orderedStudyWords, saveVocabEntry, toast, vocab?.candidates, vocabTarget],
+    [fallbackStudyList, openVocabLookup, orderedAllWords, orderedStudyWords, saveVocabEntry, toast, vocabTarget],
   );
 
   const vocabPositionLabel = useMemo(() => {
-    if (!vocabTarget) return null;
-    const list =
-      orderedStudyWords.length > 0
-        ? orderedStudyWords
-        : (vocab?.candidates.map((c) => c.word) ?? []);
-    if (list.length === 0) return null;
-    const idx = list.findIndex((w) => normalizeWord(w) === normalizeWord(vocabTarget.word));
-    if (idx < 0) return null;
-    return `${idx + 1}/${list.length}`;
-  }, [orderedStudyWords, vocab?.candidates, vocabTarget]);
+    if (!vocabTarget || fallbackStudyList.length === 0) return null;
+    const idx = fallbackStudyList.findIndex(
+      (w) => normalizeWord(w) === normalizeWord(vocabTarget.word),
+    );
+    return idx < 0 ? null : `${idx + 1}/${fallbackStudyList.length}`;
+  }, [fallbackStudyList, vocabTarget]);
 
   return {
     strippedProseText,

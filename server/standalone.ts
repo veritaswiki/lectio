@@ -9,6 +9,7 @@ import {
   getDefaultDataDir,
   getParentPid,
   getReadyFilePath,
+  getRuntimeMetadata,
   getRwkvPolicy,
   getServerHost,
   getServerPort,
@@ -37,10 +38,6 @@ const MIME_MAP: Record<string, string> = {
 
 const COMPRESSIBLE_EXTS = new Set(['.html', '.js', '.mjs', '.css', '.svg', '.json', '.webmanifest']);
 
-/**
- * 入口 HTML 必须每次回源，否则部署后浏览器会继续用旧 HTML，继续引用旧 hash 资源。
- * /assets/ 下的文件名带内容 hash，可以永久缓存；其余静态文件也按不缓存处理。
- */
 function cacheControlFor(pathname: string, ext: string): string {
   if (ext === '.html' || pathname === '/') {
     return 'no-store, no-cache, must-revalidate';
@@ -66,7 +63,6 @@ function resolveStaticFile(distDir: string, pathname: string): string | null {
     const stat = fs.statSync(candidate);
     if (stat.isFile()) return candidate;
   } catch {
-    // Missing hashed asset must 404 instead of serving index.html with JS/CSS MIME mismatch
   }
   return isImmutableAssetPath(pathname) ? null : path.join(distDir, 'index.html');
 }
@@ -82,13 +78,9 @@ function removeReadyFile(file: string | null | undefined): void {
   try {
     fs.unlinkSync(file);
   } catch {
-    // 已被清理或从未写入，不影响退出
   }
 }
 
-/**
- * 父进程是否还活着。Linux 额外读 /proc/<pid>/stat 的 state 位，Z/X 视为已死。
- */
 function parentAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -197,8 +189,9 @@ async function main(): Promise<void> {
   server.listen(port, host, () => {
     const address = server.address();
     const actualPort = typeof address === 'object' && address ? address.port : port;
+    const runtimeMeta = getRuntimeMetadata(authMode, PROJECT_ROOT);
     console.log(
-      `[lectio] Workbench server ready at http://${host}:${actualPort} (auth=${authMode}, rwkv=${rwkvPolicy})`,
+      `[lectio] Workbench server ready at http://${host}:${actualPort} (auth=${authMode}, rwkv=${rwkvPolicy}, channel=${runtimeMeta.runtime_channel}, v=${runtimeMeta.app_version})`,
     );
     console.log(`[lectio] Data root: ${dataDirDisplay}`);
     writeReadyFile(readyFile, {
@@ -208,6 +201,7 @@ async function main(): Promise<void> {
       data_dir: dataDirDisplay,
       auth_mode: authMode,
       rwkv_policy: rwkvPolicy,
+      ...runtimeMeta,
     });
   });
 

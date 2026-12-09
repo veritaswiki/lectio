@@ -21,10 +21,6 @@ interface RequestByteQuota {
 
 const requestByteQuotas = new WeakMap<IncomingMessage, RequestByteQuota>();
 
-/**
- * 为当前 HTTP 请求挂载流式字节配额上限（用于覆盖无 `Content-Length` 的 chunked 上传）。
- * `readBodyBuffer` 会在超限时排空流并抛指定 `AppError`，防止未检字节落盘。
- */
 export function setRequestByteQuota(
   req: IncomingMessage,
   maxBytes: number,
@@ -70,9 +66,6 @@ function formatSizeLimit(maxBytes: number): string {
   return `${Math.max(1, Math.round(maxBytes / 1024))} KiB`;
 }
 
-/**
- * 统一的限流请求体读取器。超限后继续把流读干再抛 413，避免连接半关闭导致客户端报网络错误。
- */
 async function readBodyBuffer(
   req: IncomingMessage,
   maxBytes: number,
@@ -87,15 +80,9 @@ async function readBodyBuffer(
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += buf.length;
-    if (quota && total > quota.maxBytes) {
-      quotaExceeded = true;
-    }
-    if (total > maxBytes) {
-      tooLarge = true;
-    }
-    if (tooLarge || quotaExceeded) {
-      continue;
-    }
+    if (quota && total > quota.maxBytes) quotaExceeded = true;
+    if (total > maxBytes) tooLarge = true;
+    if (tooLarge || quotaExceeded) continue;
     chunks.push(buf);
   }
 
@@ -108,19 +95,14 @@ async function readBodyBuffer(
   return chunks.length === 0 ? Buffer.alloc(0) : Buffer.concat(chunks);
 }
 
-/**
- * 读取有上限的 JSON 请求体。超限后继续把流读干再抛 413，避免连接半关闭导致客户端报网络错误。
- */
 export async function readJsonBody<T = Record<string, unknown>>(
   req: IncomingMessage,
   maxBytes = MAX_JSON_BYTES,
 ): Promise<T> {
   const buf = await readBodyBuffer(req, maxBytes, 'JSON 请求体');
   if (buf.length === 0) return {} as T;
-
   const raw = buf.toString('utf8').trim();
   if (!raw) return {} as T;
-
   try {
     return JSON.parse(raw) as T;
   } catch {
@@ -128,19 +110,14 @@ export async function readJsonBody<T = Record<string, unknown>>(
   }
 }
 
-/**
- * 读取可选 JSON 对象请求体：仅在空请求体时返回 `{}`，畸形 JSON / 非对象 JSON 仍抛 400，超限仍抛 413。
- */
 export async function readOptionalJsonBody(
   req: IncomingMessage,
   maxBytes = MAX_JSON_BYTES,
 ): Promise<Record<string, unknown>> {
   const buf = await readBodyBuffer(req, maxBytes, 'JSON 请求体');
   if (buf.length === 0) return {};
-
   const raw = buf.toString('utf8').trim();
   if (!raw) return {};
-
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -150,7 +127,6 @@ export async function readOptionalJsonBody(
   return assertJsonObject(parsed);
 }
 
-/** 断言请求体是普通 JSON 对象，防止数组/原始值透传到领域层。 */
 export function assertJsonObject(value: unknown, label = '请求体'): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new ValidationError(`${label}必须是 JSON 对象`);
@@ -246,7 +222,6 @@ export function optionalEnum<T extends string>(
   return val as T;
 }
 
-/** 安全解码 URL 路径参数，拦截非法百分号编码（避免抛出未捕获的 URIError 500）。 */
 export function decodePathParam(raw: string, label = '路径参数'): string {
   try {
     return decodeURIComponent(raw);
@@ -255,7 +230,6 @@ export function decodePathParam(raw: string, label = '路径参数'): string {
   }
 }
 
-/** 安全解析查询字符串数值并按上下界钳制。 */
 export function optionalQueryNumber(
   url: URL,
   key: string,
@@ -273,9 +247,6 @@ export function optionalQueryNumber(
   return clamped;
 }
 
-/**
- * 读取有上限的二进制上传体。超限后把流读干再抛 413。
- */
 export async function readBinaryBody(
   req: IncomingMessage,
   maxBytes: number,
@@ -331,10 +302,6 @@ export interface PreEncodedJsonBuffer {
   gzip?: Buffer;
 }
 
-/**
- * Send a pre-serialized JSON response with lazy Brotli/Gzip buffer caching keyed by ETag.
- * Eliminates repeated `JSON.stringify` + compression CPU across warm / concurrent reads.
- */
 export function sendPreEncodedJson(
   res: ServerResponse,
   status: number,
@@ -354,26 +321,14 @@ export function sendPreEncodedJson(
   const isLarge = entry.raw.length >= FAST_GZIP_THRESHOLD_BYTES;
   const encoding =
     entry.raw.length >= COMPRESS_MIN_BYTES ? negotiateEncoding(res.req, isLarge) : null;
-  if (encoding === 'br') {
-    if (!entry.br) entry.br = compressBuffer(entry.raw, 'br', isLarge);
-    headers['Content-Encoding'] = 'br';
-    headers['Content-Length'] = entry.br.length;
-    res.writeHead(status, headers);
-    res.end(entry.br);
-    return;
+  let body = entry.raw;
+  if (encoding) {
+    body = entry[encoding] ?? (entry[encoding] = compressBuffer(entry.raw, encoding, isLarge));
+    headers['Content-Encoding'] = encoding;
   }
-  if (encoding === 'gzip') {
-    if (!entry.gzip) entry.gzip = compressBuffer(entry.raw, 'gzip', isLarge);
-    headers['Content-Encoding'] = 'gzip';
-    headers['Content-Length'] = entry.gzip.length;
-    res.writeHead(status, headers);
-    res.end(entry.gzip);
-    return;
-  }
-
-  headers['Content-Length'] = entry.raw.length;
+  headers['Content-Length'] = body.length;
   res.writeHead(status, headers);
-  res.end(entry.raw);
+  res.end(body);
 }
 
 export function sendJson(
@@ -512,9 +467,6 @@ function evictStaticCacheIfNeeded(incomingBytes: number, protectKey?: string): v
   if (staticCacheBytes < 0) staticCacheBytes = 0;
 }
 
-/**
- * 带 ETag / 304 与 Brotli/Gzip 内存缓存的静态文件响应（小文件零重复磁盘读，大文件流式传输）。
- */
 export async function serveCompressedStaticFile(
   req: IncomingMessage,
   res: ServerResponse,
@@ -561,42 +513,22 @@ export async function serveCompressedStaticFile(
 
     const encoding =
       compressible && cached.raw.length >= COMPRESS_MIN_BYTES ? negotiateEncoding(req) : null;
-    if (encoding === 'br') {
-      if (!cached.br) {
-        const compressed = compressBuffer(cached.raw, 'br');
-        evictStaticCacheIfNeeded(compressed.length, filePath);
-        cached.br = compressed;
-        if (staticCache.get(filePath) === cached) {
-          staticCacheBytes += compressed.length;
-        }
+    if (encoding) {
+      let body = cached[encoding];
+      if (!body) {
+        body = compressBuffer(cached.raw, encoding);
+        evictStaticCacheIfNeeded(body.length, filePath);
+        cached[encoding] = body;
+        if (staticCache.get(filePath) === cached) staticCacheBytes += body.length;
       }
       res.writeHead(200, {
         ...headers,
         ETag: etag,
         Vary: 'Accept-Encoding',
-        'Content-Encoding': 'br',
-        'Content-Length': cached.br.length,
+        'Content-Encoding': encoding,
+        'Content-Length': body.length,
       });
-      res.end(cached.br);
-      return;
-    }
-    if (encoding === 'gzip') {
-      if (!cached.gzip) {
-        const compressed = compressBuffer(cached.raw, 'gzip');
-        evictStaticCacheIfNeeded(compressed.length, filePath);
-        cached.gzip = compressed;
-        if (staticCache.get(filePath) === cached) {
-          staticCacheBytes += compressed.length;
-        }
-      }
-      res.writeHead(200, {
-        ...headers,
-        ETag: etag,
-        Vary: 'Accept-Encoding',
-        'Content-Encoding': 'gzip',
-        'Content-Length': cached.gzip.length,
-      });
-      res.end(cached.gzip);
+      res.end(body);
       return;
     }
 
@@ -613,9 +545,6 @@ export async function serveCompressedStaticFile(
   await pipeFileSafely(filePath, res, { ...headers, ETag: etag });
 }
 
-/**
- * 安全流式传输本地文件：挂载 stream error 与连接中断回收，防止坏流或客户端断连击穿 Node 进程。
- */
 export function pipeFileSafely(
   filePath: string,
   res: ServerResponse,

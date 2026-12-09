@@ -110,14 +110,10 @@ export interface HttpResponseCacheEntry {
   gzip?: Buffer;
 }
 
-/**
- * 原子落盘写入：先写入同目录唯一临时文件并 fsync，再通过 renameSync 原子替换目标文件；
- * 任一步骤异常均会关闭句柄并清理临时文件，避免进程崩溃留下半写损坏文件。
- */
 export function writeFileAtomic(
   filePath: string,
   data: string | Uint8Array,
-  options?: { mode?: number },
+  options?: { mode?: number; fsync?: boolean },
 ): void {
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
@@ -130,10 +126,11 @@ export function writeFileAtomic(
     } else {
       fs.writeFileSync(fd, data);
     }
-    try {
-      fs.fsyncSync(fd);
-    } catch {
-      // 忽略部分文件系统不支持 fsync 的场景
+    if (options?.fsync !== false) {
+      try {
+        fs.fsyncSync(fd);
+      } catch {
+      }
     }
     fs.closeSync(fd);
     fd = null;
@@ -143,13 +140,11 @@ export function writeFileAtomic(
       try {
         fs.closeSync(fd);
       } catch {
-        // ignore close error during cleanup
       }
     }
     try {
       fs.unlinkSync(tmpPath);
     } catch {
-      // ignore unlink error during cleanup
     }
     throw err;
   }

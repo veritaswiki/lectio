@@ -47,9 +47,7 @@ export interface BootstrapOwnerInput {
   password: string;
   display_name?: string;
   email?: string | null;
-  /** 将现有数据根目录 `.` 绑定给 Owner（避免新用户或重新迁移丢失历史库）。 */
   claimRootDataDir?: boolean;
-  /** 预留个人 RWKV 能力位；实际生效仍受全局 LECTIO_RWKV_POLICY / SYMBIOTE_RWKV_POLICY 策略控制。 */
   rwkvEnabled?: boolean;
 }
 
@@ -163,10 +161,6 @@ const V2_OPTIONAL_COLUMNS = [
   'max_cards_override',
 ] as const;
 
-/**
- * 轻量多用户认证与配额注册表（单库 `<rootDir>/auth.sqlite`，零外部依赖）。
- * 负责连接/迁移/预编译语句 LRU 缓存、账号/会话/设备令牌仓库，并统一聚合邀请码、授权码与管理员能力。
- */
 export class AuthStore implements AuthStoreContext {
   readonly rootDir: string;
   readonly dbPath: string;
@@ -193,7 +187,6 @@ export class AuthStore implements AuthStoreContext {
     this.pruneExpiredSessions();
   }
 
-  /** 有界 LRU 预编译语句池，消除高频认证/管理查询的重复 `db.prepare()` 开销。 */
   stmt(sql: string): StatementSync {
     const cached = this.stmtCache.get(sql);
     if (cached) {
@@ -210,7 +203,6 @@ export class AuthStore implements AuthStoreContext {
     return prepared;
   }
 
-  /** 可重入同步事务：顶层使用 `BEGIN IMMEDIATE`，嵌套层自动降级为 `SAVEPOINT`。 */
   inTx<T>(fn: () => T): T {
     const isOuter = this.txDepth === 0;
     const sp = isOuter ? '' : `auth_sp_${++this.savepointSeq}`;
@@ -224,7 +216,6 @@ export class AuthStore implements AuthStoreContext {
       try {
         this.db.exec(isOuter ? 'ROLLBACK' : `ROLLBACK TO SAVEPOINT ${sp}; RELEASE SAVEPOINT ${sp}`);
       } catch {
-        // ignore secondary rollback failure
       }
       throw err;
     } finally {
@@ -234,8 +225,6 @@ export class AuthStore implements AuthStoreContext {
 
   private initSchema(): void {
     this.db.exec(AUTH_SCHEMA_SQL);
-
-    // Idempotent v1 -> v2 column migration for existing auth.sqlite instances
     const existingCols = new Set(
       (this.stmt('PRAGMA table_info(users)').all() as unknown as TableInfoRow[]).map((c) =>
         String(c.name),
@@ -250,7 +239,6 @@ export class AuthStore implements AuthStoreContext {
         this.db.exec(`ALTER TABLE users ADD COLUMN ${col} INTEGER`);
       }
     }
-
     this.stmt(
       'INSERT INTO auth_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
     ).run('schema_version', '2');
@@ -261,7 +249,6 @@ export class AuthStore implements AuthStoreContext {
     try {
       this.db.close();
     } catch {
-      // already closed
     }
   }
 
@@ -335,9 +322,6 @@ export class AuthStore implements AuthStoreContext {
     return created;
   }
 
-  /**
-   * 显式引导创建 Owner 账号（仅由本机运维 CLI 调用，绝不经公网注册触发）。
-   */
   bootstrapOwner(input: BootstrapOwnerInput): AuthUserRecord {
     const username = codec.normalizeUsername(input.username, { allowReserved: true });
     const passwordHash = codec.hashPassword(codec.validatePassword(input.password));
@@ -362,31 +346,23 @@ export class AuthStore implements AuthStoreContext {
     });
   }
 
-  /**
-   * 公开 / 邀请码注册普通用户：永远分配独立子目录 `users/<id>`、`role='user'`、`tier='free'`、`rwkv_enabled=0`。
-   */
   registerUser(authMode: AuthMode, input: RegisterUserInput): AuthUserRecord {
     if (authMode === 'off' || authMode === 'single') {
       throw new ForbiddenError('当前服务未开放自主注册', 'REGISTRATION_CLOSED');
     }
-
     const username = codec.normalizeUsername(input.username);
     const passwordHash = codec.hashPassword(codec.validatePassword(input.password));
     const email = codec.normalizeOptionalEmail(input.email);
     const displayName = codec.normalizeDisplayName(input.display_name, username);
     const inviteCode = (input.invite_code ?? '').trim();
-
     if (authMode === 'invite' && !inviteCode) {
       throw new ValidationError('当前处于邀请制注册模式，请输入邀请码');
     }
-
     const now = Date.now();
     const userId = `u_${crypto.randomBytes(9).toString('hex')}`;
 
     return this.inTx(() => {
-      if (authMode === 'invite') {
-        licenseSvc.consumeInviteCode(this, inviteCode, now);
-      }
+      if (authMode === 'invite') licenseSvc.consumeInviteCode(this, inviteCode, now);
       this.assertUniqueIdentity(username, email, '该用户名已被占用，请更换');
       return this.insertAndLoadUser(
         userId, username, email, displayName, passwordHash, 'user', 'free',
@@ -396,9 +372,6 @@ export class AuthStore implements AuthStoreContext {
     });
   }
 
-  /**
-   * 支持用户名或已绑定邮箱登录；账号不存在时仍执行常数时间校验，降低用户名枚举侧信道。
-   */
   authenticatePassword(identifier: string, password: string): AuthUserRecord {
     const trimmed = identifier.trim().toLowerCase();
     if (!trimmed || typeof password !== 'string' || password.length === 0) {
@@ -630,8 +603,6 @@ export class AuthStore implements AuthStoreContext {
     }
     return codec.mapUserRow(row);
   }
-
-  // ── Delegated Invite / License & Owner Admin Domains ──────────────────────
 
   createInviteCode(createdByUserId: string, opts?: CreateInviteCodeOptions): CreatedInviteCode {
     return licenseSvc.createInviteCode(this, createdByUserId, opts);

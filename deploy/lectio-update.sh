@@ -153,6 +153,17 @@ verify_tarball_safety() {
       return 1
     fi
   done <<< "$listing"
+  local verbose_listing
+  verbose_listing="$(tar -tvzf "$tar_path")"
+  while IFS= read -r line; do
+    [ -z "$line" ] && continue
+    case "${line:0:1}" in
+      l|h|b|c|p)
+        err "unsafe tarball entry rejected (symlink/hardlink/device): $line"
+        return 1
+        ;;
+    esac
+  done <<< "$verbose_listing"
 }
 
 atomic_swap_symlink() {
@@ -183,8 +194,9 @@ restart_service() {
 
 probe_health() {
   local attempt=1
+  local body=""
   while [ "$attempt" -le "$HEALTH_RETRIES" ]; do
-    if curl -fsS --max-time 3 "$HEALTH_URL" >/dev/null 2>&1; then
+    if body="$(curl -fsS --max-time 3 "$HEALTH_URL" 2>/dev/null)" && [[ "$body" == *'"alive":true'* ]]; then
       log "health probe OK ($HEALTH_URL) on attempt $attempt/$HEALTH_RETRIES"
       return 0
     fi
@@ -245,8 +257,20 @@ cleanup() {
 }
 trap cleanup EXIT
 
-case "$DATA_DIR" in
-  "$RELEASES_DIR"|"$RELEASES_DIR"/*|"$CURRENT_LINK"|"$CURRENT_LINK"/*)
+canonicalize_path() {
+  local p="$1"
+  if command -v realpath >/dev/null 2>&1; then
+    realpath -m "$p" 2>/dev/null || printf '%s\n' "$p"
+  else
+    printf '%s\n' "$p"
+  fi
+}
+
+CANON_DATA_DIR="$(canonicalize_path "$DATA_DIR")"
+CANON_RELEASES_DIR="$(canonicalize_path "$RELEASES_DIR")"
+CANON_CURRENT_LINK="$(canonicalize_path "$CURRENT_LINK")"
+case "$CANON_DATA_DIR" in
+  "$CANON_RELEASES_DIR"|"$CANON_RELEASES_DIR"/*|"$CANON_CURRENT_LINK"|"$CANON_CURRENT_LINK"/*)
     err "DATA_DIR ($DATA_DIR) must be physically isolated from INSTALL_ROOT releases ($RELEASES_DIR)"
     exit 1
     ;;
@@ -301,6 +325,7 @@ if [ -n "$LOCAL_BUNDLE" ]; then
   if [ -z "$TARGET_VERSION" ]; then
     TARGET_VERSION="${ASSET_NAME%.tar.gz}"
     TARGET_VERSION="${TARGET_VERSION%.tgz}"
+    TARGET_VERSION="${TARGET_VERSION#lectio-server-}"
     TARGET_VERSION="${TARGET_VERSION#lectio-}"
   fi
 elif [ -n "$RELEASE_URL" ]; then
@@ -310,6 +335,7 @@ elif [ -n "$RELEASE_URL" ]; then
   if [ -z "$TARGET_VERSION" ]; then
     TARGET_VERSION="${ASSET_NAME%.tar.gz}"
     TARGET_VERSION="${TARGET_VERSION%.tgz}"
+    TARGET_VERSION="${TARGET_VERSION#lectio-server-}"
     TARGET_VERSION="${TARGET_VERSION#lectio-}"
   fi
   local_sha_url="${SHA256_URL:-${RELEASE_URL}.sha256}"
@@ -318,7 +344,6 @@ elif [ -n "$RELEASE_URL" ]; then
   log "downloading checksum: $local_sha_url"
   curl -fsSL --max-time 30 -o "$CHECKSUM_PATH" "$local_sha_url"
 else
-  # Formal GitHub Release channel via gh CLI
   if ! command -v "$GH_BIN" >/dev/null 2>&1; then
     err "gh CLI not found (set --local-bundle, --release-url, or install gh)"
     exit 1
@@ -327,12 +352,13 @@ else
     TARGET_VERSION="$("$GH_BIN" release view --repo "$REPO" --json tagName -q '.tagName')"
   fi
   validate_safe_version "$TARGET_VERSION"
-  ASSET_NAME="lectio-${TARGET_VERSION}.tar.gz"
+  VER_NO_V="${TARGET_VERSION#v}"
+  ASSET_NAME="lectio-server-${VER_NO_V}.tar.gz"
   TARBALL_PATH="${WORK_DIR}/${ASSET_NAME}"
-  CHECKSUM_PATH="${WORK_DIR}/SHA256SUMS"
+  CHECKSUM_PATH="${WORK_DIR}/SHA256SUMS.txt"
   log "fetching formal GitHub release $TARGET_VERSION from $REPO"
   "$GH_BIN" release download "$TARGET_VERSION" --repo "$REPO" \
-    --pattern "$ASSET_NAME" --pattern "SHA256SUMS" --dir "$WORK_DIR"
+    --pattern "$ASSET_NAME" --pattern "SHA256SUMS.txt" --dir "$WORK_DIR"
 fi
 
 validate_safe_version "$TARGET_VERSION"
