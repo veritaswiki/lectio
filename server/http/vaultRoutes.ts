@@ -14,6 +14,7 @@ import {
   optionalEnum,
   optionalNullableString,
   optionalNumber,
+  optionalQueryBool,
   optionalString,
   optionalStringArray,
   pipeFileSafely,
@@ -204,9 +205,7 @@ export async function handleVaultAndExportRoutes(
           stderrBuf += String(chunk);
         }
       });
-      child.stderr.on('error', () => {
-        // ignore secondary stderr error
-      });
+      child.stderr.on('error', () => {});
 
       child.stdout.once('data', (firstChunk: Buffer) => {
         if (settled || res.writableEnded || res.destroyed) return;
@@ -268,9 +267,7 @@ export async function handleVaultAndExportRoutes(
   const topicExportMatch = ROUTE_PATTERNS.exportTopicMarkdown.exec(pathname);
   if (method === 'GET' && topicExportMatch) {
     const topicId = decodePathParam(topicExportMatch[1]!, 'topic_id');
-    const includeExtracts = url.searchParams.has('include_extracts')
-      ? url.searchParams.get('include_extracts') !== '0'
-      : true;
+    const includeExtracts = optionalQueryBool(url, 'include_extracts', true) ?? true;
     const { filename, content } = store.exportTopicMarkdown(topicId, includeExtracts);
     const asciiFallback = filename.replace(/[^\x20-\x7e]|["\\]/g, '_') || 'topic.md';
     res.writeHead(200, {

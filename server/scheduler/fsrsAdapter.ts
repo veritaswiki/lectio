@@ -11,9 +11,16 @@ import {
   computeFluencyMultiplier,
   type FluencyModulation,
 } from '../../shared/cognitiveScheduler.ts';
-import { clampRetention, DAY_MS, TARGET_RETENTION_DEFAULT } from '../../shared/constants.ts';
+import { clampNumber, clampRetention, DAY_MS, TARGET_RETENTION_DEFAULT } from '../../shared/constants.ts';
 import type { ReviewRating } from '../../shared/types.ts';
 import type { CardRow } from '../db/rows.ts';
+
+export const FSRS_MIN_STABILITY = 0.01;
+export const FSRS_MAX_STABILITY = 36_500;
+export const FSRS_MIN_DIFFICULTY = 1;
+export const FSRS_MAX_DIFFICULTY = 10;
+const FSRS_RETENTION_MIN = 0.01;
+const FSRS_RETENTION_MAX = 0.9999;
 
 export type FsrsMemoryState = Parameters<FSRS['model']['forgettingCurve']>[0];
 
@@ -26,6 +33,56 @@ export interface FsrsCurvePoint {
 export interface FsrsCurveSummary {
   fsrs_interval_days: number | null;
   points: FsrsCurvePoint[];
+}
+
+function finiteOr(value: unknown, fallback: number): number {
+  const num = Number(value);
+  return Number.isFinite(num) ? num : fallback;
+}
+
+function boundedInt(value: unknown, fallback: number, min = 0, max = 1_000_000): number {
+  const num = finiteOr(value, fallback);
+  return Math.round(clampNumber(num, min, max));
+}
+
+function clampFsrsStability(value: number, fallback = 1): number {
+  if (!Number.isFinite(value) || value <= 0) return fallback;
+  return clampNumber(value, FSRS_MIN_STABILITY, FSRS_MAX_STABILITY);
+}
+
+function clampFsrsDifficulty(value: number, fallback = 5): number {
+  if (!Number.isFinite(value)) return fallback;
+  return clampNumber(value, FSRS_MIN_DIFFICULTY, FSRS_MAX_DIFFICULTY);
+}
+
+function sanitizeFsrsOutputCard(card: FsrsCard, nowMs: number, maximumInterval: number): FsrsCard {
+  const stability = Number(clampFsrsStability(card.stability, FSRS_MIN_STABILITY).toFixed(8));
+  const difficulty = Number(clampFsrsDifficulty(card.difficulty, 5).toFixed(8));
+  const rawScheduled = finiteOr(card.scheduled_days, 0);
+  const scheduledDays = rawScheduled <= 0 ? 0 : Math.min(maximumInterval, Math.max(1, Math.round(rawScheduled)));
+  const rawDueMs = card.due instanceof Date ? card.due.getTime() : Number(card.due);
+  const minDueMs = nowMs;
+  const maxDueMs = nowMs + maximumInterval * DAY_MS;
+  const dueMs =
+    Number.isFinite(rawDueMs) && rawDueMs >= minDueMs && rawDueMs <= maxDueMs
+      ? rawDueMs
+      : nowMs + scheduledDays * DAY_MS;
+  const lastReviewMs =
+    card.last_review instanceof Date && Number.isFinite(card.last_review.getTime())
+      ? card.last_review.getTime()
+      : nowMs;
+  return {
+    ...card,
+    due: new Date(dueMs),
+    stability,
+    difficulty,
+    scheduled_days: scheduledDays,
+    learning_steps: boundedInt(card.learning_steps, 0, 0, 100),
+    reps: boundedInt(card.reps, 1, 0),
+    lapses: boundedInt(card.lapses, 0, 0),
+    state: boundedInt(card.state, 0, 0, 3) as FsrsCard['state'],
+    last_review: new Date(lastReviewMs),
+  };
 }
 
 export function createFsrsEngine(targetRetention = TARGET_RETENTION_DEFAULT): FSRS {
@@ -47,22 +104,28 @@ export function toFsrsGrade(rating: ReviewRating): Grade {
 }
 
 export function rowToFsrsCard(row: CardRow, nowMs = Date.now()): FsrsCard {
-  if (!row.reps || Number(row.reps) === 0) {
-    return createEmptyCard(new Date(Number(row.created_at)));
+  const safeNow = finiteOr(nowMs, Date.now());
+  const createdAt = finiteOr(row.created_at, safeNow);
+  const reps = boundedInt(row.reps, 0, 0);
+  if (reps === 0) {
+    return createEmptyCard(new Date(createdAt));
   }
+  const rawLastReviewMs = row.last_review_at != null ? finiteOr(row.last_review_at, Number.NaN) : Number.NaN;
+  const hasLastReview = Number.isFinite(rawLastReviewMs);
+  const lastReviewMs = hasLastReview ? Math.min(rawLastReviewMs, safeNow) : Number.NaN;
+  const elapsedDays = hasLastReview ? Math.max(0, (safeNow - lastReviewMs) / DAY_MS) : 0;
+  const dueAt = finiteOr(row.due_at, safeNow);
   return {
-    due: new Date(Number(row.due_at)),
-    stability: Number(row.stability ?? 1),
-    difficulty: Number(row.difficulty ?? 5),
-    elapsed_days: row.last_review_at
-      ? Math.max(0, (nowMs - Number(row.last_review_at)) / DAY_MS)
-      : 0,
-    scheduled_days: Number(row.scheduled_days ?? 0),
-    learning_steps: Number(row.learning_steps ?? 0),
-    reps: Number(row.reps ?? 0),
-    lapses: Number(row.lapses ?? 0),
-    state: Number(row.state ?? 0),
-    last_review: row.last_review_at ? new Date(Number(row.last_review_at)) : undefined,
+    due: new Date(dueAt),
+    stability: clampFsrsStability(finiteOr(row.stability, 1), 1),
+    difficulty: clampFsrsDifficulty(finiteOr(row.difficulty, 5), 5),
+    elapsed_days: elapsedDays,
+    scheduled_days: boundedInt(row.scheduled_days, 0, 0, FSRS_MAX_STABILITY),
+    learning_steps: boundedInt(row.learning_steps, 0, 0, 100),
+    reps,
+    lapses: boundedInt(row.lapses, 0, 0),
+    state: boundedInt(row.state, 0, 0, 3),
+    last_review: hasLastReview ? new Date(lastReviewMs) : undefined,
   } as FsrsCard;
 }
 
@@ -73,7 +136,11 @@ export function fsrsMemoryStateOf(
   state: number,
 ): FsrsMemoryState {
   void fsrsEngine;
-  return { stability, difficulty, state } as unknown as FsrsMemoryState;
+  return {
+    stability: clampFsrsStability(stability, 1),
+    difficulty: clampFsrsDifficulty(difficulty, 5),
+    state: boundedInt(state, 0, 0, 3),
+  } as unknown as FsrsMemoryState;
 }
 
 export interface FsrsFastKernel {
@@ -81,27 +148,24 @@ export interface FsrsFastKernel {
   readonly invDecay: number;
   readonly factor: number;
   readonly maximumInterval: number;
-  /** Exact FSRS-6 power-law forgetting curve with zero object allocations. */
   forgettingCurve(stability: number, elapsedDays: number): number;
-  /** Exact FSRS-6 target-retention interval in days with zero object allocations. */
   nextInterval(stability: number, desiredRetention: number): number;
 }
 
 const fastKernelCache = new WeakMap<FSRS, FsrsFastKernel>();
 
-/**
- * Extract pure IEEE-754 FSRS-6 power-law constants from a `ts-fsrs` engine once.
- * Produces bit-for-bit identical 6-decimal retrievability and exact integer intervals
- * while running ~50x–80x faster than allocating `FsrsMemoryState` wrapper objects per card.
- */
 export function getFsrsKernel(fsrsEngine: FSRS): FsrsFastKernel {
   const cached = fastKernelCache.get(fsrsEngine);
   if (cached) return cached;
   const w = fsrsEngine.parameters.w;
-  const decay = -(w && w.length > 20 ? Number(w[20]) : 0.1542);
+  const rawDecay = w && w.length > 20 ? Number(w[20]) : 0.1542;
+  const decay = -(Number.isFinite(rawDecay) && rawDecay > 0 ? rawDecay : 0.1542);
   const invDecay = 1 / decay;
   const factor = Math.pow(0.9, invDecay) - 1;
-  const maximumInterval = Math.max(1, Number(fsrsEngine.parameters.maximum_interval ?? 36500));
+  const maximumInterval = Math.max(
+    1,
+    Math.round(finiteOr(fsrsEngine.parameters.maximum_interval, FSRS_MAX_STABILITY)),
+  );
 
   const kernel: FsrsFastKernel = {
     decay,
@@ -109,15 +173,21 @@ export function getFsrsKernel(fsrsEngine: FSRS): FsrsFastKernel {
     factor,
     maximumInterval,
     forgettingCurve(stability: number, elapsedDays: number): number {
-      if (!(stability > 0)) return 0;
-      if (elapsedDays <= 0) return 1;
+      if (!Number.isFinite(stability) || stability <= 0) return 0;
+      if (!Number.isFinite(elapsedDays) || elapsedDays <= 0) return 1;
       const r = Math.pow(1 + (factor * elapsedDays) / stability, decay);
-      return Number.isFinite(r) ? r : 0;
+      if (!Number.isFinite(r)) return 0;
+      return clampNumber(r, 0, 1);
     },
     nextInterval(stability: number, desiredRetention: number): number {
-      if (!(stability > 0)) return 1;
-      const raw = (stability / factor) * (Math.pow(desiredRetention, invDecay) - 1);
-      if (!Number.isFinite(raw)) return 1;
+      if (!Number.isFinite(stability) || stability <= 0) return 1;
+      const safeRetention = clampNumber(
+        Number.isFinite(desiredRetention) ? desiredRetention : TARGET_RETENTION_DEFAULT,
+        FSRS_RETENTION_MIN,
+        FSRS_RETENTION_MAX,
+      );
+      const raw = (stability / factor) * (Math.pow(safeRetention, invDecay) - 1);
+      if (!Number.isFinite(raw) || raw <= 0) return 1;
       return Math.min(Math.max(1, Math.round(raw)), maximumInterval);
     },
   };
@@ -130,14 +200,16 @@ export function predictFsrsCard(
   row: CardRow,
   queryTimestampMs: number,
 ): number | null {
-  if (!row.reps || Number(row.reps) === 0 || !row.stability || !row.last_review_at) {
+  if (!row.reps || boundedInt(row.reps, 0, 0) === 0 || row.stability == null || row.last_review_at == null) {
     return null;
   }
   const stability = Number(row.stability);
-  if (!(stability > 0)) return null;
-  const elapsedDays = Math.max(0, (queryTimestampMs - Number(row.last_review_at)) / DAY_MS);
+  const lastReviewAt = Number(row.last_review_at);
+  if (!Number.isFinite(stability) || stability <= 0 || !Number.isFinite(lastReviewAt)) return null;
+  const safeQueryMs = finiteOr(queryTimestampMs, lastReviewAt);
+  const elapsedDays = Math.max(0, (safeQueryMs - lastReviewAt) / DAY_MS);
   const r = getFsrsKernel(fsrsEngine).forgettingCurve(stability, elapsedDays);
-  return Number.isFinite(r) ? Math.round(r * 1e6) / 1e6 : null;
+  return Number.isFinite(r) ? clampNumber(Math.round(r * 1e6) / 1e6, 0, 1) : null;
 }
 
 export function evaluateFsrsReview(
@@ -148,49 +220,55 @@ export function evaluateFsrsReview(
   durationMs?: number | null,
   medianRtMs?: number | null,
 ): RecordLogItem {
-  const card = rowToFsrsCard(row, nowMs);
-  const outcome = fsrsEngine.next(card, new Date(nowMs), toFsrsGrade(rating));
+  const safeNow = finiteOr(nowMs, Date.now());
+  const kernel = getFsrsKernel(fsrsEngine);
+  const card = rowToFsrsCard(row, safeNow);
+  const outcome = fsrsEngine.next(card, new Date(safeNow), toFsrsGrade(rating));
+  const sanitizedBase = sanitizeFsrsOutputCard(outcome.card, safeNow, kernel.maximumInterval);
   if (durationMs == null || medianRtMs == null) {
-    return outcome;
+    return { ...outcome, card: sanitizedBase };
   }
 
   const fluency: FluencyModulation = computeFluencyMultiplier(durationMs, medianRtMs, rating);
-  if (fluency.multiplier === 1) {
-    return outcome;
+  if (!Number.isFinite(fluency.multiplier) || fluency.multiplier === 1) {
+    return { ...outcome, card: sanitizedBase };
   }
 
-  const baseCard = outcome.card;
   const calibratedStability = Number(
-    Math.max(0.01, baseCard.stability * fluency.multiplier).toFixed(8),
+    clampFsrsStability(sanitizedBase.stability * fluency.multiplier, FSRS_MIN_STABILITY).toFixed(8),
   );
-  let nextScheduledDays = baseCard.scheduled_days;
-  let nextDue = baseCard.due;
+  let nextScheduledDays = sanitizedBase.scheduled_days;
+  let nextDue = sanitizedBase.due;
 
-  if (baseCard.scheduled_days > 0) {
+  if (sanitizedBase.scheduled_days > 0) {
     const requestRetention = clampRetention(
       fsrsEngine.parameters.request_retention ?? TARGET_RETENTION_DEFAULT,
     );
     const memState = fsrsMemoryStateOf(
       fsrsEngine,
       calibratedStability,
-      baseCard.difficulty,
-      baseCard.state,
+      sanitizedBase.difficulty,
+      sanitizedBase.state,
     );
     const rawInterval = fsrsEngine.model.nextInterval(memState, requestRetention);
     if (Number.isFinite(rawInterval) && rawInterval > 0) {
-      nextScheduledDays = Math.max(1, Math.round(rawInterval));
-      nextDue = new Date(nowMs + nextScheduledDays * DAY_MS);
+      nextScheduledDays = Math.min(kernel.maximumInterval, Math.max(1, Math.round(rawInterval)));
+      nextDue = new Date(safeNow + nextScheduledDays * DAY_MS);
     }
   }
 
   return {
     ...outcome,
-    card: {
-      ...baseCard,
-      stability: calibratedStability,
-      scheduled_days: nextScheduledDays,
-      due: nextDue,
-    },
+    card: sanitizeFsrsOutputCard(
+      {
+        ...sanitizedBase,
+        stability: calibratedStability,
+        scheduled_days: nextScheduledDays,
+        due: nextDue,
+      },
+      safeNow,
+      kernel.maximumInterval,
+    ),
   };
 }
 
@@ -200,16 +278,20 @@ export function buildFsrsCurve(
   horizons: ReadonlyArray<{ sec: number; label: string }>,
   targetRetention: number,
 ): FsrsCurveSummary {
-  const seen = Number(row.reps) > 0;
-  const stability = Number(row.stability || 1.0);
+  const seen = boundedInt(row.reps, 0, 0) > 0;
+  const stability = clampFsrsStability(finiteOr(row.stability, 1.0), 1.0);
+  const safeRetention = clampRetention(targetRetention);
   const kernel = getFsrsKernel(fsrsEngine);
   const fsrsIntervalDays = seen
-    ? Number(kernel.nextInterval(stability, targetRetention).toFixed(2))
+    ? Number(kernel.nextInterval(stability, safeRetention).toFixed(2))
     : null;
-  const points = horizons.map((h) => ({
-    horizon_sec: h.sec,
-    label: h.label,
-    fsrs_prob: seen ? Number(kernel.forgettingCurve(stability, h.sec / 86_400).toFixed(4)) : 0,
-  }));
+  const points = horizons.map((h) => {
+    const safeSec = Number.isFinite(h.sec) && h.sec > 0 ? h.sec : 0;
+    return {
+      horizon_sec: h.sec,
+      label: h.label,
+      fsrs_prob: seen ? Number(kernel.forgettingCurve(stability, safeSec / 86_400).toFixed(4)) : 0,
+    };
+  });
   return { fsrs_interval_days: fsrsIntervalDays, points };
 }

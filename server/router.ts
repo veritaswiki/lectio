@@ -50,6 +50,7 @@ import {
   optionalEnum,
   optionalNullableString,
   optionalNumber,
+  optionalQueryBool,
   optionalQueryNumber,
   optionalString,
   pipeFileSafely,
@@ -75,9 +76,7 @@ function parseStreamParams(url: URL) {
       min: TARGET_RETENTION_MIN,
       max: TARGET_RETENTION_MAX,
     }),
-    includeUnseen: url.searchParams.has('include_unseen')
-      ? url.searchParams.get('include_unseen') !== '0'
-      : undefined,
+    includeUnseen: optionalQueryBool(url, 'include_unseen'),
     scopeTopicId: url.searchParams.get('topic_id'),
     streamLimit: optionalQueryNumber(url, 'stream_limit', { min: 1, max: 50_000 }),
   };
@@ -130,18 +129,10 @@ async function handleSystemAndAssetRoutes(
 
   if (method === 'GET' && pathname === '/api/snapshot') {
     const base = parseStreamParams(url);
-    const includeBodies = url.searchParams.has('include_bodies')
-      ? url.searchParams.get('include_bodies') !== '0'
-      : true;
-    const compactStream = url.searchParams.has('compact_stream')
-      ? url.searchParams.get('compact_stream') !== '0'
-      : false;
-    const includeCards = url.searchParams.has('include_cards')
-      ? url.searchParams.get('include_cards') !== '0'
-      : true;
-    const includeExtracts = url.searchParams.has('include_extracts')
-      ? url.searchParams.get('include_extracts') !== '0'
-      : true;
+    const includeBodies = optionalQueryBool(url, 'include_bodies', true) ?? true;
+    const compactStream = optionalQueryBool(url, 'compact_stream', false) ?? false;
+    const includeCards = optionalQueryBool(url, 'include_cards', true) ?? true;
+    const includeExtracts = optionalQueryBool(url, 'include_extracts', true) ?? true;
     const readingQueueLimit = optionalQueryNumber(url, 'reading_queue_limit', {
       min: 1,
       max: 50_000,
@@ -431,9 +422,7 @@ function isAllowedMutatingOrigin(req: IncomingMessage): boolean {
     try {
       const reqHost = new URL(`http://${host}`).hostname.toLowerCase();
       if (reqHost && originHost === reqHost) return true;
-    } catch {
-      // ignore malformed host candidate
-    }
+    } catch {}
   }
   return false;
 }

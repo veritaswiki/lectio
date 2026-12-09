@@ -23,10 +23,28 @@ export const VAULT_WHITEBOARDS_DIR = 'Whiteboards';
 const EXTRACTS_BLOCK_RE = /\n*<!-- symbiote:extracts:start -->[\s\S]*?<!-- symbiote:extracts:end -->\s*/g;
 const REL_ASSET_BACK_RE = /\]\((?:\.\.\/|\.\/)+assets\/([^)\s]+)\)/g;
 
+export function stripVaultMirrorDecorations(raw: string): string {
+  return raw.replace(EXTRACTS_BLOCK_RE, '\n').replace(REL_ASSET_BACK_RE, '](assets/$1)');
+}
+
+export function isPathInsideRoot(rootReal: string, targetReal: string): boolean {
+  if (targetReal === rootReal) return true;
+  const prefix = rootReal.endsWith(path.sep) ? rootReal : `${rootReal}${path.sep}`;
+  return targetReal.startsWith(prefix);
+}
+
 function moveDirContents(srcDir: string, dstDir: string): void {
-  if (!fs.existsSync(srcDir) || !fs.statSync(srcDir).isDirectory()) return;
+  if (!fs.existsSync(srcDir)) return;
+  let srcStat: fs.Stats;
+  try {
+    srcStat = fs.lstatSync(srcDir);
+  } catch {
+    return;
+  }
+  if (srcStat.isSymbolicLink() || !srcStat.isDirectory()) return;
   fs.mkdirSync(dstDir, { recursive: true });
   for (const item of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    if (item.isSymbolicLink()) continue;
     const srcPath = path.join(srcDir, item.name);
     const dstPath = path.join(dstDir, item.name);
     if (item.isDirectory()) {
@@ -38,7 +56,7 @@ function moveDirContents(srcDir: string, dstDir: string): void {
         try {
           fs.copyFileSync(srcPath, dstPath);
           fs.unlinkSync(srcPath);
-        } catch { /* ignore */ }
+        } catch {}
       }
     }
   }
@@ -81,7 +99,7 @@ function migrateLegacyManifest(vaultDir: string, entries: Set<string>): void {
       JSON.stringify({ version: 1, entries: remapped }, null, 2),
       'utf8',
     );
-  } catch { /* ignore */ }
+  } catch {}
 }
 
 export function migrateLegacyVaultLayout(vaultDir: string): boolean {
@@ -251,22 +269,24 @@ export function syncVaultAssets(vaultDir: string, assetsDir: string, referenced:
     const src = path.join(assetsDir, name);
     const dst = path.join(destDir, name);
     if (fs.existsSync(src) && !fs.existsSync(dst)) {
-      try { fs.copyFileSync(src, dst); } catch { /* ignore */ }
+      try { fs.copyFileSync(src, dst); } catch {}
     }
   }
   for (const f of fs.readdirSync(destDir)) {
     if (isSafeAssetName(f) && !referenced.has(f)) {
-      try { fs.unlinkSync(path.join(destDir, f)); } catch { /* ignore */ }
+      try { fs.unlinkSync(path.join(destDir, f)); } catch {}
     }
   }
 }
 
 const DETERMINISTIC_VAULT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,127}$/;
+const RESERVED_YAML_ID_LITERALS = new Set(['null', 'undefined', 'true', 'false', 'nan', 'infinity']);
 
 export function isValidDeterministicVaultId(raw: unknown): raw is string {
   if (typeof raw !== 'string') return false;
   if (!DETERMINISTIC_VAULT_ID_RE.test(raw)) return false;
   if (raw.includes('..')) return false;
+  if (RESERVED_YAML_ID_LITERALS.has(raw.toLowerCase())) return false;
   return true;
 }
 
@@ -278,13 +298,18 @@ export function sanitizeDeterministicVaultId(raw: unknown): string | null {
 
 export function unquoteYaml(raw: string): string {
   const t = raw.trim();
-  if (t.startsWith('"') && t.endsWith('"')) {
-    try { return JSON.parse(t) as string; } catch { return t.slice(1, -1); }
+  if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) {
+    try {
+      const parsed: unknown = JSON.parse(t);
+      if (typeof parsed === 'string') return parsed;
+    } catch {}
+    return t.slice(1, -1);
   }
-  return t.startsWith("'") && t.endsWith("'") ? t.slice(1, -1) : t;
+  return t.length >= 2 && t.startsWith("'") && t.endsWith("'") ? t.slice(1, -1) : t;
 }
 
 export function extractFrontmatterId(rawDisk: string): string | null {
+  if (rawDisk.includes('\0')) return null;
   const normalized = rawDisk.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
   const fm = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(normalized);
   if (!fm) return null;
@@ -300,11 +325,9 @@ export function parseExternalVaultMarkdown(
   fallbackTitle: string,
   existingTitle: string | null,
 ): { meta: Record<string, string>; title: string; body: string } {
-  let body = rawDisk
-    .replace(/^\uFEFF/, '')
-    .replace(/\r\n/g, '\n')
-    .replace(EXTRACTS_BLOCK_RE, '\n')
-    .replace(REL_ASSET_BACK_RE, '](assets/$1)');
+  let body = stripVaultMirrorDecorations(
+    rawDisk.replace(/\0/g, '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n'),
+  );
   const meta: Record<string, string> = {};
   const fm = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n+|$)/.exec(body);
   if (fm) {
@@ -335,41 +358,64 @@ export function parseExternalVaultMarkdown(
   return { meta, title: title.trim() || fallbackTitle, body: body.trim() };
 }
 
-function isRealPathInside(rootReal: string, targetPath: string): boolean {
-  try {
-    const targetReal = fs.realpathSync(targetPath);
-    return targetReal === rootReal || targetReal.startsWith(`${rootReal}${path.sep}`);
-  } catch {
-    return false;
-  }
-}
-
-export function walkVaultFiles(rootDir: string, subDir: string, mdOnly: boolean): string[] {
+function walkVaultSubdir(
+  rootDir: string,
+  subDir: string,
+  acceptFile: (name: string) => boolean,
+): string[] {
   const base = path.join(rootDir, subDir);
   if (!fs.existsSync(base)) return [];
   let rootReal: string;
+  let baseReal: string;
   try {
+    const baseLstat = fs.lstatSync(base);
+    if (baseLstat.isSymbolicLink() || !baseLstat.isDirectory()) return [];
     rootReal = fs.realpathSync(rootDir);
+    baseReal = fs.realpathSync(base);
   } catch {
     return [];
   }
-  if (!isRealPathInside(rootReal, base)) return [];
+  if (!isPathInsideRoot(rootReal, baseReal)) return [];
   const out: string[] = [];
+  const visitedDirs = new Set<string>([baseReal]);
   const walk = (dir: string) => {
-    for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const item of entries) {
       if (item.name.startsWith('.') || item.isSymbolicLink()) continue;
       const abs = path.join(dir, item.name);
+      let realPath: string;
+      try {
+        const st = fs.lstatSync(abs);
+        if (st.isSymbolicLink()) continue;
+        realPath = fs.realpathSync(abs);
+      } catch {
+        continue;
+      }
+      if (!isPathInsideRoot(rootReal, realPath)) continue;
       if (item.isDirectory()) {
-        if (isRealPathInside(rootReal, abs)) walk(abs);
-      } else if (item.isFile() && (!mdOnly || item.name.toLowerCase().endsWith('.md'))) {
-        if (isRealPathInside(rootReal, abs)) {
-          out.push(path.relative(rootDir, abs).split(path.sep).join('/'));
-        }
+        if (visitedDirs.has(realPath)) continue;
+        visitedDirs.add(realPath);
+        walk(abs);
+      } else if (item.isFile() && acceptFile(item.name)) {
+        out.push(path.relative(rootDir, abs).split(path.sep).join('/'));
       }
     }
   };
   walk(base);
   return out.sort((a, b) => a.localeCompare(b));
+}
+
+export function walkVaultFiles(rootDir: string, subDir: string, mdOnly: boolean): string[] {
+  return walkVaultSubdir(
+    rootDir,
+    subDir,
+    (name) => !mdOnly || name.toLowerCase().endsWith('.md'),
+  );
 }
 
 export function formatWhiteboardCanvasContent(detail: WhiteboardDetail): string {
@@ -383,29 +429,7 @@ export function parseWhiteboardCanvasContent(rawDisk: string, fallbackId?: strin
 }
 
 export function walkVaultCanvasFiles(rootDir: string): string[] {
-  const base = path.join(rootDir, VAULT_WHITEBOARDS_DIR);
-  if (!fs.existsSync(base)) return [];
-  let rootReal: string;
-  try {
-    rootReal = fs.realpathSync(rootDir);
-  } catch {
-    return [];
-  }
-  if (!isRealPathInside(rootReal, base)) return [];
-  const out: string[] = [];
-  const walk = (dir: string) => {
-    for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (item.name.startsWith('.') || item.isSymbolicLink()) continue;
-      const abs = path.join(dir, item.name);
-      if (item.isDirectory()) {
-        if (isRealPathInside(rootReal, abs)) walk(abs);
-      } else if (item.isFile() && item.name.toLowerCase().endsWith('.canvas')) {
-        if (isRealPathInside(rootReal, abs)) {
-          out.push(path.relative(rootDir, abs).split(path.sep).join('/'));
-        }
-      }
-    }
-  };
-  walk(base);
-  return out.sort((a, b) => a.localeCompare(b));
+  return walkVaultSubdir(rootDir, VAULT_WHITEBOARDS_DIR, (name) =>
+    name.toLowerCase().endsWith('.canvas'),
+  );
 }
