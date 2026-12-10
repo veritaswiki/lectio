@@ -22,6 +22,7 @@ const PlannerStudio = lazy(() =>
 
 export interface MemoryViewProps {
   snapshot: WorkspaceSnapshot;
+  guestPreview?: boolean;
   subMode?: MemorySubMode;
   onSubModeChange?: (next: MemorySubMode) => void;
   cards: Card[];
@@ -52,6 +53,7 @@ export interface MemoryViewProps {
 
 export function MemoryView({
   snapshot,
+  guestPreview = false,
   subMode: controlledSubMode,
   onSubModeChange,
   cards,
@@ -101,6 +103,7 @@ export function MemoryView({
   const hasLoadedAnalyticsRef = useRef(false);
 
   const loadAnalytics = useCallback(async () => {
+    if (guestPreview) return;
     const reqId = ++analyticsReqRef.current;
     setAnalyticsLoading(true);
     try {
@@ -119,7 +122,7 @@ export function MemoryView({
         setAnalyticsLoading(false);
       }
     }
-  }, [retention, toast]);
+  }, [guestPreview, retention, toast]);
 
   useEffect(() => {
     if (focusedCardId) {
@@ -244,6 +247,7 @@ export function MemoryView({
         {visibleSubMode === 'stream' ? (
           <ReviewStage
             snapshotStream={snapshot.stream}
+            guestPreview={guestPreview}
             topics={snapshot.topics}
             readingQueueCount={snapshot.reading_queue.length}
             engineMode={effectiveEngineMode}

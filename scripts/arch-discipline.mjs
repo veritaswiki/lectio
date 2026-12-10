@@ -58,6 +58,7 @@ const SRC_FORBIDDEN_CONSOLE_METHODS = new Set(['log', 'debug']);
 
 const PRIVACY_SKIP_DIRS = new Set([
   '.git',
+  '.alma-snapshots',
   'node_modules',
   'dist',
   'dev-dist',

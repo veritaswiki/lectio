@@ -144,6 +144,7 @@ export function AppSecondaryWorkspaces({
           <Suspense fallback={<div className="wb-loading">正在加载空间白板…</div>}>
             <WhiteboardView
               initialBoardId={activeWhiteboardId}
+              guestPreview={store.isGuestPreview}
               topics={snap.topics}
               notes={snap.notes}
               extracts={snap.extracts}
@@ -178,6 +179,7 @@ export function AppSecondaryWorkspaces({
           >
             <MemoryView
               snapshot={snap}
+              guestPreview={store.isGuestPreview}
               subMode={store.memorySubMode}
               onSubModeChange={store.setMemorySubMode}
               cards={store.cards}

@@ -10,6 +10,7 @@ import { WhiteboardChrome } from './WhiteboardChrome.tsx';
 
 export interface WhiteboardViewProps {
   initialBoardId?: string | null;
+  guestPreview?: boolean;
   topics: readonly Topic[];
   notes: readonly AtomicNote[];
   extracts: readonly Extract[];
@@ -26,6 +27,7 @@ export interface WhiteboardViewProps {
 
 export function WhiteboardView({
   initialBoardId,
+  guestPreview = false,
   topics,
   notes,
   extracts,
@@ -41,6 +43,7 @@ export function WhiteboardView({
 }: WhiteboardViewProps) {
   const ctrl = useWhiteboardController({
     initialBoardId,
+    guestPreview,
     topics,
     notes,
     extracts,

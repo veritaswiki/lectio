@@ -1,7 +1,8 @@
-import { Eye, EyeOff, Lock, Mail, ShieldCheck, User, UserPlus, X } from 'lucide-react';
+import { Download, Eye, EyeOff, KeyRound, Lock, Mail, ShieldCheck, User, UserPlus, X } from 'lucide-react';
 import { type FormEvent, useEffect, useId, useState } from 'react';
 import type { AuthStatusPayload } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
+import { GOLDEN_PATH_COPY, useUiLocale } from '../../lib/i18n.ts';
 import { errorMessage } from '../../ui/Formatters.ts';
 import { UiSegmentedControl } from '../../ui/Primitives.tsx';
 
@@ -13,7 +14,11 @@ export interface AuthModalProps {
 
 type AuthTab = 'login' | 'register';
 
+const DESKTOP_RELEASE_URL = 'https://github.com/veritaswiki/lectio/releases/latest';
+
 export function AuthModal({ authStatus, onAuthenticated, onClose }: AuthModalProps) {
+  const locale = useUiLocale();
+  const copy = GOLDEN_PATH_COPY[locale].auth;
   const canRegister = authStatus.capabilities.registration_open;
   const inviteRequired = authStatus.capabilities.invite_required;
   const [tab, setTab] = useState<AuthTab>('login');
@@ -57,19 +62,19 @@ export function AuthModal({ authStatus, onAuthenticated, onClose }: AuthModalPro
     if (tab === 'register') {
       const trimmedUser = username.trim().toLowerCase();
       if (!/^[a-z0-9][a-z0-9_-]{2,31}$/.test(trimmedUser)) {
-        setErrorMsg('用户名须为 3–32 位小写字母、数字、下划线或短横线，且以字母或数字开头');
+        setErrorMsg(copy.errUsername);
         return;
       }
       if (password.length < 8) {
-        setErrorMsg('密码长度至少需要 8 个字符');
+        setErrorMsg(copy.errPasswordLen);
         return;
       }
       if (password !== confirmPassword) {
-        setErrorMsg('两次输入的密码不一致');
+        setErrorMsg(copy.errPasswordMismatch);
         return;
       }
       if (inviteRequired && !inviteCode.trim()) {
-        setErrorMsg('请输入邀请码');
+        setErrorMsg(copy.errInviteRequired);
         return;
       }
 
@@ -84,7 +89,7 @@ export function AuthModal({ authStatus, onAuthenticated, onClose }: AuthModalPro
         });
         onAuthenticated(nextStatus);
       } catch (err: unknown) {
-        setErrorMsg(errorMessage(err, '注册失败，请检查输入信息'));
+        setErrorMsg(errorMessage(err, copy.errRegisterFail));
       } finally {
         setBusy(false);
       }
@@ -92,7 +97,7 @@ export function AuthModal({ authStatus, onAuthenticated, onClose }: AuthModalPro
     }
 
     if (!identifier.trim() || !password) {
-      setErrorMsg('请输入账号与密码');
+      setErrorMsg(copy.errMissingCredentials);
       return;
     }
     setBusy(true);
@@ -103,7 +108,7 @@ export function AuthModal({ authStatus, onAuthenticated, onClose }: AuthModalPro
       });
       onAuthenticated(nextStatus);
     } catch (err: unknown) {
-      setErrorMsg(errorMessage(err, '登录失败，请检查账号或密码'));
+      setErrorMsg(errorMessage(err, copy.errLoginFail));
     } finally {
       setBusy(false);
     }
@@ -132,7 +137,7 @@ export function AuthModal({ authStatus, onAuthenticated, onClose }: AuthModalPro
               <button
                 type="button"
                 className="icon-btn"
-                aria-label="关闭登录窗口"
+                aria-label={copy.closeAria}
                 disabled={busy}
                 onClick={onClose}
               >
@@ -141,12 +146,10 @@ export function AuthModal({ authStatus, onAuthenticated, onClose }: AuthModalPro
             )}
           </div>
           <h1 id={`${idPrefix}-title`} className="auth-gate-title">
-            {tab === 'register' ? '创建 Lectio 账号' : '登录以同步你的阅读与记忆'}
+            {tab === 'register' ? copy.registerTitle : copy.loginTitle}
           </h1>
           <p className="auth-gate-sub">
-            {tab === 'register'
-              ? '创建账号后可在多设备间安全同步精读进度、笔记与复习计划，并随时完整导出。'
-              : '登录账号以开启跨设备云端备份与同步，恢复你的精读、笔记与复习进度。'}
+            {tab === 'register' ? copy.registerSub : copy.loginSub}
           </p>
         </div>
 
@@ -158,10 +161,10 @@ export function AuthModal({ authStatus, onAuthenticated, onClose }: AuthModalPro
                 setTab(next);
                 setErrorMsg(null);
               }}
-              aria-label="切换登录或注册"
+              aria-label={copy.tabAria}
               options={[
-                { value: 'login', label: '登录账号' },
-                { value: 'register', label: '注册新账号' },
+                { value: 'login', label: copy.loginTab },
+                { value: 'register', label: copy.registerTab },
               ]}
             />
           </div>
@@ -173,7 +176,7 @@ export function AuthModal({ authStatus, onAuthenticated, onClose }: AuthModalPro
               <div className="auth-field">
                 <label htmlFor={`${idPrefix}-reg-user`}>
                   <User size={13} strokeWidth={1.8} />
-                  <span>用户名</span>
+                  <span>{copy.usernameLabel}</span>
                 </label>
                 <input
                   id={`${idPrefix}-reg-user`}
@@ -185,7 +188,7 @@ export function AuthModal({ authStatus, onAuthenticated, onClose }: AuthModalPro
                   spellCheck={false}
                   autoFocus
                   required
-                  placeholder="例如：alice_notes（3-32位小写字母/数字）"
+                  placeholder={copy.usernamePlaceholder}
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                 />
@@ -195,7 +198,7 @@ export function AuthModal({ authStatus, onAuthenticated, onClose }: AuthModalPro
                 <div className="auth-field">
                   <label htmlFor={`${idPrefix}-reg-pass`}>
                     <Lock size={13} strokeWidth={1.8} />
-                    <span>密码</span>
+                    <span>{copy.passwordLabel}</span>
                   </label>
                   <div className="auth-pass-wrap">
                     <input
@@ -205,14 +208,14 @@ export function AuthModal({ authStatus, onAuthenticated, onClose }: AuthModalPro
                       autoComplete="new-password"
                       required
                       minLength={8}
-                      placeholder="至少 8 位字符"
+                      placeholder={copy.passwordPlaceholder}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                     />
                     <button
                       type="button"
                       className="auth-pass-toggle"
-                      aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                      aria-label={showPassword ? copy.hidePassAria : copy.showPassAria}
                       onClick={() => setShowPassword((v) => !v)}
                     >
                       {showPassword ? <EyeOff size={14} /> : <Eye size={14} />}
@@ -223,7 +226,7 @@ export function AuthModal({ authStatus, onAuthenticated, onClose }: AuthModalPro
                 <div className="auth-field">
                   <label htmlFor={`${idPrefix}-reg-confirm`}>
                     <Lock size={13} strokeWidth={1.8} />
-                    <span>确认密码</span>
+                    <span>{copy.confirmPasswordLabel}</span>
                   </label>
                   <input
                     id={`${idPrefix}-reg-confirm`}
@@ -232,7 +235,7 @@ export function AuthModal({ authStatus, onAuthenticated, onClose }: AuthModalPro
                     autoComplete="new-password"
                     required
                     minLength={8}
-                    placeholder="再次输入密码"
+                    placeholder={copy.confirmPasswordPlaceholder}
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                   />
@@ -242,15 +245,15 @@ export function AuthModal({ authStatus, onAuthenticated, onClose }: AuthModalPro
               <div className="auth-field-row">
                 <div className="auth-field">
                   <label htmlFor={`${idPrefix}-reg-name`}>
-                    <span>显示名称</span>
-                    <em className="auth-opt">可选</em>
+                    <span>{copy.displayNameLabel}</span>
+                    <em className="auth-opt">{copy.optionalTag}</em>
                   </label>
                   <input
                     id={`${idPrefix}-reg-name`}
                     className="text-in"
                     type="text"
                     maxLength={64}
-                    placeholder="留空默认与用户名一致"
+                    placeholder={copy.displayNamePlaceholder}
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
                   />
@@ -259,15 +262,15 @@ export function AuthModal({ authStatus, onAuthenticated, onClose }: AuthModalPro
                 <div className="auth-field">
                   <label htmlFor={`${idPrefix}-reg-email`}>
                     <Mail size={13} strokeWidth={1.8} />
-                    <span>邮箱</span>
-                    <em className="auth-opt">可选</em>
+                    <span>{copy.emailLabel}</span>
+                    <em className="auth-opt">{copy.optionalTag}</em>
                   </label>
                   <input
                     id={`${idPrefix}-reg-email`}
                     className="text-in"
                     type="email"
                     autoComplete="email"
-                    placeholder="用于账号找回与同步提醒"
+                    placeholder={copy.emailPlaceholder}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                   />
@@ -277,7 +280,7 @@ export function AuthModal({ authStatus, onAuthenticated, onClose }: AuthModalPro
               {inviteRequired && (
                 <div className="auth-field">
                   <label htmlFor={`${idPrefix}-reg-invite`}>
-                    <span>邀请码</span>
+                    <span>{copy.inviteLabel}</span>
                   </label>
                   <input
                     id={`${idPrefix}-reg-invite`}
@@ -296,7 +299,7 @@ export function AuthModal({ authStatus, onAuthenticated, onClose }: AuthModalPro
               <div className="auth-field">
                 <label htmlFor={`${idPrefix}-login-id`}>
                   <User size={13} strokeWidth={1.8} />
-                  <span>用户名或邮箱</span>
+                  <span>{copy.identifierLabel}</span>
                 </label>
                 <input
                   id={`${idPrefix}-login-id`}
@@ -308,7 +311,7 @@ export function AuthModal({ authStatus, onAuthenticated, onClose }: AuthModalPro
                   spellCheck={false}
                   autoFocus
                   required
-                  placeholder="输入用户名或已绑定邮箱"
+                  placeholder={copy.identifierPlaceholder}
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
                 />
@@ -317,7 +320,7 @@ export function AuthModal({ authStatus, onAuthenticated, onClose }: AuthModalPro
               <div className="auth-field">
                 <label htmlFor={`${idPrefix}-login-pass`}>
                   <Lock size={13} strokeWidth={1.8} />
-                  <span>密码</span>
+                  <span>{copy.passwordLabel}</span>
                 </label>
                 <div className="auth-pass-wrap">
                   <input
@@ -326,14 +329,14 @@ export function AuthModal({ authStatus, onAuthenticated, onClose }: AuthModalPro
                     type={showPassword ? 'text' : 'password'}
                     autoComplete="current-password"
                     required
-                    placeholder="输入登录密码"
+                    placeholder={copy.loginPasswordPlaceholder}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                   />
                   <button
                     type="button"
                     className="auth-pass-toggle"
-                    aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                    aria-label={showPassword ? copy.hidePassAria : copy.showPassAria}
                     onClick={() => setShowPassword((v) => !v)}
                   >
                     {showPassword ? <EyeOff size={14} /> : <Eye size={14} />}
@@ -353,12 +356,12 @@ export function AuthModal({ authStatus, onAuthenticated, onClose }: AuthModalPro
             {tab === 'register' ? (
               <>
                 <UserPlus size={15} strokeWidth={1.8} />
-                <span>{busy ? '正在创建账号…' : '注册并开启同步'}</span>
+                <span>{busy ? copy.submitRegisterBusy : copy.submitRegister}</span>
               </>
             ) : (
               <>
                 <ShieldCheck size={15} strokeWidth={1.8} />
-                <span>{busy ? '正在登录…' : '登录并同步'}</span>
+                <span>{busy ? copy.submitLoginBusy : copy.submitLogin}</span>
               </>
             )}
           </button>
@@ -367,19 +370,40 @@ export function AuthModal({ authStatus, onAuthenticated, onClose }: AuthModalPro
             <button
               type="button"
               className="btn auth-submit-btn"
+              data-guest-dismiss-auth="true"
               disabled={busy}
               onClick={onClose}
             >
-              暂不登录，先体验
+              {locale === 'zh-CN' ? '暂不登录，先体验' : copy.continueGuest}
             </button>
           )}
         </form>
 
+        <div className="auth-commercial-card">
+          <div className="auth-commercial-row">
+            <strong>{copy.desktopDownloadTitle}</strong>
+            <a
+              className="btn btn-sm"
+              href={DESKTOP_RELEASE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <Download size={12} strokeWidth={1.8} />
+              <span>{copy.desktopDownloadBtn}</span>
+            </a>
+          </div>
+          <p>{copy.desktopDownloadDesc}</p>
+          <p className="auth-commercial-license">
+            <KeyRound size={12} strokeWidth={1.8} />
+            <span>
+              <strong>{copy.earlyBirdTitle}:</strong> {copy.earlyBirdDesc}
+            </span>
+          </p>
+        </div>
+
         <footer className="auth-gate-foot">
           <ShieldCheck size={13} strokeWidth={1.8} />
-          <span>
-            你的阅读与笔记保持私密，随时可导出到本地；登录仅用于跨设备云端备份与同步。
-          </span>
+          <span>{copy.footerNote}</span>
         </footer>
       </div>
     </div>

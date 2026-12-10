@@ -11,27 +11,13 @@ import {
 } from 'lucide-react';
 import { type DragEvent, useState } from 'react';
 import { usePinboard } from '../features/pinboard/PinboardContext.tsx';
+import { GOLDEN_PATH_COPY, toggleUiLocale, useUiLocale } from '../lib/i18n.ts';
 import { fmtCompactCount } from '../ui/Formatters.ts';
 import { AnimatedIconSwap } from '../ui/motion.ts';
 import { MODULE_BY_ID } from './moduleRegistry.ts';
 import type { OpenDocTab, WorkspaceMode } from './useStore.ts';
 
-const MODE_LABELS: Record<WorkspaceMode, string> = {
-  read: MODULE_BY_ID.read.label,
-  daily: MODULE_BY_ID.daily.label,
-  whiteboard: MODULE_BY_ID.whiteboard.label,
-  memory: MODULE_BY_ID.memory.label,
-  lexicon: MODULE_BY_ID.lexicon.label,
-  system: MODULE_BY_ID.system.label,
-};
-
-const PRIMARY_STAGES: readonly { id: WorkspaceMode; label: string }[] = [
-  { id: 'read', label: '精读' },
-  { id: 'daily', label: '日记' },
-  { id: 'whiteboard', label: '白板' },
-  { id: 'memory', label: '复习' },
-  { id: 'lexicon', label: '词库' },
-];
+const PRIMARY_STAGE_IDS: readonly WorkspaceMode[] = ['read', 'daily', 'whiteboard', 'memory', 'lexicon'];
 
 export interface AppTopbarProps {
   mode: WorkspaceMode;
@@ -86,6 +72,9 @@ export function AppTopbar({
   showGuestAuthAction = false,
   onOpenAuth,
 }: AppTopbarProps) {
+  const locale = useUiLocale();
+  const stageCopy = GOLDEN_PATH_COPY[locale].stages;
+  const topbarCopy = GOLDEN_PATH_COPY[locale].topbar;
   const pinboard = usePinboard();
   const pinCount = pinboard?.state.items.length ?? 0;
   const [dragTabId, setDragTabId] = useState<string | null>(null);
@@ -120,22 +109,22 @@ export function AppTopbar({
           <button
             type="button"
             className={`topbar-drawer-btn${drawerOpen ? ' is-on' : ''}`}
-            title="展开或收起资料库 (⌘\)"
-            aria-label="资料库抽屉"
+            title={topbarCopy.libraryTitle}
+            aria-label={topbarCopy.libraryAria}
             aria-expanded={drawerOpen}
             onMouseEnter={onPrefetchLibrary}
             onFocus={onPrefetchLibrary}
             onClick={onToggleDrawer}
           >
             <Library size={15} strokeWidth={1.75} />
-            <span>资料库</span>
+            <span>{topbarCopy.library}</span>
           </button>
         )}
 
         <button
           type="button"
           className={`topbar-brand serif${mode !== 'read' && mode !== 'system' ? ' is-secondary-mobile' : ''}`}
-          title="返回精读画布 (G R)"
+          title={topbarCopy.brandTitle}
           onClick={() => onModeChange('read')}
         >
           Lectio
@@ -144,8 +133,8 @@ export function AppTopbar({
         {mode === 'system' && (
           <>
             <span className="topbar-sep" aria-hidden="true" />
-            <span className="topbar-crumb" title={MODE_LABELS[mode]}>
-              {MODE_LABELS[mode]}
+            <span className="topbar-crumb" title={stageCopy[mode]}>
+              {stageCopy[mode]}
             </span>
           </>
         )}
@@ -198,23 +187,25 @@ export function AppTopbar({
         )}
       </div>
 
-      <nav className="topbar-nav" aria-label="主工作区导航">
-        {PRIMARY_STAGES.map((stage) => {
-          const spec = MODULE_BY_ID[stage.id];
-          const active = mode === stage.id;
+      <nav className="topbar-nav" aria-label={topbarCopy.navAria}>
+        {PRIMARY_STAGE_IDS.map((stageId) => {
+          const spec = MODULE_BY_ID[stageId];
+          const active = mode === stageId;
+          const label = stageCopy[stageId];
           return (
             <button
-              key={stage.id}
+              key={stageId}
               type="button"
+              data-stage-id={stageId}
               className={`topbar-nav-item${active ? ' is-active' : ''}`}
               aria-current={active ? 'page' : undefined}
-              title={`${spec.label} (${spec.chordLabel})`}
-              onMouseEnter={() => onPrefetchMode(stage.id)}
-              onFocus={() => onPrefetchMode(stage.id)}
-              onClick={() => onModeChange(stage.id)}
+              title={`${label} (${spec.chordLabel})`}
+              onMouseEnter={() => onPrefetchMode(stageId)}
+              onFocus={() => onPrefetchMode(stageId)}
+              onClick={() => onModeChange(stageId)}
             >
-              <span>{stage.label}</span>
-              {stage.id === 'memory' && dueCount > 0 && (
+              <span>{label}</span>
+              {stageId === 'memory' && dueCount > 0 && (
                 <span className="topbar-nav-cnt num">{fmtCompactCount(dueCount)}</span>
               )}
             </button>
@@ -226,14 +217,14 @@ export function AppTopbar({
         <button
           type="button"
           className={`topbar-search-btn${mode === 'system' ? ' is-hide-mobile' : ''}`}
-          title="全局搜索、跳转文档与命令面板 (⌘K)"
-          aria-label="全局搜索与命令面板"
+          title={topbarCopy.searchTitle}
+          aria-label={topbarCopy.searchAria}
           onMouseEnter={onPrefetchPalette}
           onFocus={onPrefetchPalette}
           onClick={onOpenPalette}
         >
           <Search size={14} strokeWidth={1.75} />
-          <span className="topbar-search-label">搜索</span>
+          <span className="topbar-search-label">{topbarCopy.search}</span>
           <kbd className="topbar-kbd">⌘K</kbd>
         </button>
 
@@ -259,9 +250,21 @@ export function AppTopbar({
 
         <button
           type="button"
+          className="icon-btn topbar-quiet-btn topbar-locale-btn"
+          data-locale-toggle="true"
+          title={topbarCopy.localeToggleTitle}
+          aria-label={topbarCopy.localeToggleTitle}
+          onClick={() => toggleUiLocale()}
+        >
+          <span>{topbarCopy.localeToggleLabel}</span>
+        </button>
+
+        <button
+          type="button"
           className="icon-btn topbar-quiet-btn"
-          title={isDarkTheme ? '切换为石纸浅色主题' : '切换为深海暗色主题'}
-          aria-label="切换主题"
+          data-theme-toggle="true"
+          title={isDarkTheme ? topbarCopy.themeToLight : topbarCopy.themeToDark}
+          aria-label={topbarCopy.themeAria}
           onClick={onToggleTheme}
         >
           <AnimatedIconSwap iconKey={isDarkTheme ? 'sun' : 'moon'}>
@@ -272,8 +275,8 @@ export function AppTopbar({
         <button
           type="button"
           className={`icon-btn topbar-quiet-btn${mode === 'system' ? ' is-on' : ''}`}
-          title="设置中心 (G S)"
-          aria-label="设置中心"
+          title={topbarCopy.settingsTitle}
+          aria-label={topbarCopy.settingsAria}
           onMouseEnter={onPrefetchSystem}
           onFocus={onPrefetchSystem}
           onClick={() => onModeChange(mode === 'system' ? 'read' : 'system')}
@@ -286,25 +289,25 @@ export function AppTopbar({
             type="button"
             className="btn topbar-drawer-btn"
             data-guest-auth-trigger="true"
-            title="登录账号以开启跨设备同步与云端备份"
-            aria-label="登录或同步账号"
+            title={topbarCopy.signInTitle}
+            aria-label={topbarCopy.signInAria}
             onClick={onOpenAuth}
           >
             <LogIn size={14} strokeWidth={1.75} />
-            <span>登录 / 同步</span>
+            <span>{topbarCopy.signInSync}</span>
           </button>
         )}
 
         <button
           type="button"
           className="btn btn-capture"
-          title="快速入库、剪藏与智能分章导入"
+          title={topbarCopy.captureTitle}
           onMouseEnter={onPrefetchCapture}
           onFocus={onPrefetchCapture}
           onClick={onOpenCapture}
         >
           <Plus size={14} strokeWidth={1.75} />
-          <span>入库</span>
+          <span>{topbarCopy.capture}</span>
         </button>
       </div>
     </header>
