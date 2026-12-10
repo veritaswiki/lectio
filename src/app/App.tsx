@@ -1,25 +1,37 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
 import { requiresHostedSignIn } from '../../shared/runtimeMode.ts';
 import type { AtomicNote, Extract, RevisionEntityType, Topic } from '../../shared/types.ts';
+import { api } from '../api/client.ts';
 import { PinboardProvider } from '../features/pinboard/PinboardContext.tsx';
 import { PinnedCardLayer } from '../features/pinboard/PinnedCardLayer.tsx';
 import { usePinnedCards } from '../features/pinboard/usePinnedCards.ts';
-import { api } from '../api/client.ts';
 import { ReadingAtelier } from '../features/reading/ReadingAtelier.tsx';
-import { CLIENT_EVENTS, subscribeClientEvent } from '../lib/clientEvents.ts';
-import { flushOfflineReviewQueue, readOfflineReviewQueue } from '../lib/offlineReviewQueue.ts';
+import { flushOfflineReviewQueue } from '../lib/offlineReviewQueue.ts';
 import { ErrorBoundary } from '../ui/ErrorBoundary.tsx';
-import { AppSecondaryWorkspaces, canIdlePrefetch, prefetchWorkspace } from './AppSecondaryWorkspaces.tsx';
 import { DURATION_MS, usePresence } from '../ui/motion.ts';
 import { BootSkeleton } from '../ui/Skeleton.tsx';
-import type { ToastFn, ToastOptions } from '../ui/Toast.tsx';
 import {
   AppModals,
   prefetchCommandPalette,
   prefetchQuickCaptureModal,
   type RevisionHistoryTarget,
 } from './AppModals.tsx';
+import { AppSecondaryWorkspaces, prefetchWorkspace } from './AppSecondaryWorkspaces.tsx';
 import { AppTopbar } from './AppTopbar.tsx';
+import {
+  buildAppShellClassName,
+  buildTopicTitleMap,
+  computeDueCardsCount,
+  computeIsDarkTheme,
+  hasDueCardsInSnapshot,
+} from './appRuntimeUtils.ts';
+import {
+  LazyToastHost,
+  useAppToast,
+  useCardsLazyHydration,
+  useIdleWorkspacePrefetch,
+  useOfflineBarMonitor,
+} from './appToastHost.tsx';
 import type { PaletteTab } from './CommandPalette.tsx';
 import { FloatingLearningDock } from './FloatingLearningDock.tsx';
 import { KnowledgeDrawer, prefetchLibraryPanel } from './KnowledgeDrawer.tsx';
@@ -35,43 +47,6 @@ const EMPTY_NOTES: readonly AtomicNote[] = [];
 const EMPTY_EXTRACTS: readonly Extract[] = [];
 const EMPTY_TOPICS: readonly Topic[] = [];
 
-type ToastModule = typeof import('../ui/Toast.tsx');
-let cachedToastModule: ToastModule | null = null;
-let toastModulePromise: Promise<ToastModule> | null = null;
-
-function loadToastModule(): Promise<ToastModule> {
-  if (cachedToastModule) return Promise.resolve(cachedToastModule);
-  if (!toastModulePromise) {
-    toastModulePromise = import('../ui/Toast.tsx')
-      .then((mod) => {
-        cachedToastModule = mod;
-        return mod;
-      })
-      .catch((err) => {
-        toastModulePromise = null;
-        throw err;
-      });
-  }
-  return toastModulePromise;
-}
-
-const LazyToastHost = lazy(() =>
-  loadToastModule().then((mod) => ({
-    default: function LoadedToastHost({
-      theme,
-      onReady,
-    }: {
-      theme: 'light' | 'dark';
-      onReady: (emit: ToastFn) => void;
-    }) {
-      useEffect(() => {
-        onReady(mod.emitToast);
-      }, [onReady]);
-      return <mod.Toast theme={theme} />;
-    },
-  })),
-);
-
 const OfflineIndicator = lazy(() =>
   import('../ui/PWAControls.tsx').then((m) => ({ default: m.OfflineIndicator })),
 );
@@ -81,50 +56,8 @@ const loadAuthModal = () =>
 const AuthModal = lazy(loadAuthModal);
 
 export function App() {
-  const [toastMounted, setToastMounted] = useState(() => Boolean(cachedToastModule));
-  const emitToastRef = useRef<ToastFn | null>(null);
-  const pendingToastsRef = useRef<Array<[string, boolean | ToastOptions | undefined]>>([]);
-
-  const handleToastReady = useCallback((emit: ToastFn) => {
-    emitToastRef.current = emit;
-    if (pendingToastsRef.current.length > 0) {
-      const queued = pendingToastsRef.current.splice(0, pendingToastsRef.current.length);
-      for (const [text, opts] of queued) {
-        emit(text, opts);
-      }
-    }
-  }, []);
-
-  const toast = useCallback<ToastFn>((text, isErrorOrOpts) => {
-    if (emitToastRef.current) {
-      emitToastRef.current(text, isErrorOrOpts);
-      return;
-    }
-    pendingToastsRef.current.push([text, isErrorOrOpts]);
-    setToastMounted(true);
-    void loadToastModule().catch(() => {});
-  }, []);
-
-  const [offlineBarNeeded, setOfflineBarNeeded] = useState(() => {
-    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
-    return isOffline || readOfflineReviewQueue().length > 0;
-  });
-
-  useEffect(() => {
-    if (offlineBarNeeded) return;
-    const enable = () => setOfflineBarNeeded(true);
-    const checkQueue = () => {
-      if (readOfflineReviewQueue().length > 0) setOfflineBarNeeded(true);
-    };
-    window.addEventListener('offline', enable);
-    const unsubQueue = subscribeClientEvent(CLIENT_EVENTS.OFFLINE_QUEUE_CHANGED, checkQueue, {
-      includeStorage: true,
-    });
-    return () => {
-      window.removeEventListener('offline', enable);
-      unsubQueue();
-    };
-  }, [offlineBarNeeded]);
+  const { toast, toastMounted, handleToastReady, warmToast } = useAppToast();
+  const offlineBarNeeded = useOfflineBarMonitor();
 
   const store = useStore(toast);
   const { layout, updateLayout, reorderMarginTabs, applyPreset, resetLayout } = useLayoutConfig();
@@ -143,9 +76,21 @@ export function App() {
   const [historyTarget, setHistoryTarget] = useState<RevisionHistoryTarget | null>(null);
 
   const {
-    drawerOpen, supportsLibraryDrawer, effectiveDrawerOpen, effectiveDrawerPinned,
-    setDrawerOpen, toggleKnowledgeDrawer, toggleDrawerPin, isMobileViewport, readingScrolled,
-  } = useAppViewport({ mode: store.mode, activeTopicId: store.activeTopic?.id ?? null, layout, updateLayout });
+    drawerOpen,
+    supportsLibraryDrawer,
+    effectiveDrawerOpen,
+    effectiveDrawerPinned,
+    setDrawerOpen,
+    toggleKnowledgeDrawer,
+    toggleDrawerPin,
+    isMobileViewport,
+    readingScrolled,
+  } = useAppViewport({
+    mode: store.mode,
+    activeTopicId: store.activeTopic?.id ?? null,
+    layout,
+    updateLayout,
+  });
 
   const openHistory = useCallback(
     (entityType: RevisionEntityType, entityId: string, title: string) => {
@@ -206,11 +151,9 @@ export function App() {
     triggerRedo: store.triggerRedo,
   });
 
-  const isDarkTheme =
-    store.theme === 'dark' ||
-    (store.theme === 'auto' &&
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-color-scheme: dark)').matches);
+  const prefersDarkSystem =
+    typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const isDarkTheme = computeIsDarkTheme(store.theme, prefersDarkSystem);
 
   const handleFlushOfflineQueue = useCallback(async () => {
     const res = await flushOfflineReviewQueue(async (item) => {
@@ -273,54 +216,20 @@ export function App() {
   const drawerPresence = usePresence(showChrome && effectiveDrawerOpen, DURATION_MS.fast);
   const chordPresence = usePresence(chordPending, DURATION_MS.exit);
 
-  // Lazily hydrate full cards list once the user enters Memory/Daily workspace or opens the Library drawer
-  useEffect(() => {
-    if (
-      (store.mode === 'memory' || store.mode === 'daily' || effectiveDrawerOpen) &&
-      !store.cardsLoaded &&
-      !store.cardsLoading
-    ) {
-      void store.refreshCards();
-    }
-  }, [effectiveDrawerOpen, store.mode, store.cardsLoaded, store.cardsLoading, store.refreshCards]);
+  useCardsLazyHydration({
+    mode: store.mode,
+    effectiveDrawerOpen,
+    cardsLoaded: store.cardsLoaded,
+    cardsLoading: store.cardsLoading,
+    refreshCards: store.refreshCards,
+  });
 
-  // Idle-time prefetch of high-frequency lazy chunks after initial paint settles (0ms ⌘K & navigation)
-  const snapshotReady = Boolean(store.snapshot);
-  const idleHasDueCards = Boolean(
-    store.snapshot &&
-      ((store.snapshot.stream.urgent_count ?? store.snapshot.stream.urgent_cards.length) +
-        (store.snapshot.stream.unseen_count ?? store.snapshot.stream.unseen_cards.length) >
-        0),
-  );
-  useEffect(() => {
-    if (!snapshotReady || !canIdlePrefetch()) return;
-    let idleId: number | null = null;
-    const warm = () => {
-      setToastMounted(true);
-      void loadToastModule().catch(() => {});
-      prefetchCommandPalette();
-      if (supportsLibraryDrawer) prefetchLibraryPanel();
-      if (idleHasDueCards) prefetchWorkspace('memory');
-    };
-    const timer = window.setTimeout(() => {
-      const win = window as Window & {
-        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-        cancelIdleCallback?: (id: number) => void;
-      };
-      if (typeof win.requestIdleCallback === 'function') {
-        idleId = win.requestIdleCallback(warm, { timeout: 3500 });
-      } else {
-        warm();
-      }
-    }, 2400);
-    return () => {
-      window.clearTimeout(timer);
-      const win = window as Window & { cancelIdleCallback?: (id: number) => void };
-      if (idleId !== null && typeof win.cancelIdleCallback === 'function') {
-        win.cancelIdleCallback(idleId);
-      }
-    };
-  }, [idleHasDueCards, snapshotReady, supportsLibraryDrawer]);
+  useIdleWorkspacePrefetch({
+    snapshotReady: Boolean(store.snapshot),
+    idleHasDueCards: hasDueCardsInSnapshot(store.snapshot),
+    supportsLibraryDrawer,
+    warmToast,
+  });
 
   const pinboard = usePinnedCards({
     notes: store.snapshot?.notes ?? EMPTY_NOTES,
@@ -330,14 +239,10 @@ export function App() {
     toast,
   });
 
-  const topicTitleById = useMemo(() => {
-    const map = new Map<string, string>();
-    const list = store.snapshot?.topics;
-    if (list) {
-      for (const t of list) map.set(t.id, t.title);
-    }
-    return map;
-  }, [store.snapshot?.topics]);
+  const topicTitleById = useMemo(
+    () => buildTopicTitleMap(store.snapshot?.topics),
+    [store.snapshot?.topics],
+  );
 
   if (store.authChecking) return <BootSkeleton />;
 
@@ -364,9 +269,7 @@ export function App() {
   const snap = store.snapshot;
   if (!snap) return null;
 
-  const dueCardsCount =
-    (snap.stream.urgent_count ?? snap.stream.urgent_cards.length) +
-    (snap.stream.unseen_count ?? snap.stream.unseen_cards.length);
+  const dueCardsCount = computeDueCardsCount(snap.stream);
 
   const knowledgeDrawerNode = supportsLibraryDrawer && (
     <KnowledgeDrawer
@@ -406,233 +309,231 @@ export function App() {
     />
   );
 
+  const shellClassName = buildAppShellClassName({
+    mode: store.mode,
+    zenMode,
+    effectiveDrawerPinned,
+    readingScrolled,
+    paletteOpen,
+  });
+
   return (
     <PinboardProvider value={pinboard}>
-      <div
-        className={[
-        'app-shell',
-        'is-sidebarless',
-        zenMode && store.mode === 'read' ? 'is-zen' : '',
-        effectiveDrawerPinned ? 'is-drawer-pinned' : '',
-        store.mode === 'read' && readingScrolled && !paletteOpen ? 'is-reading-scrolled' : '',
-      ]
-        .filter(Boolean)
-        .join(' ')}
-    >
-      {effectiveDrawerPinned && knowledgeDrawerNode}
+      <div className={shellClassName}>
+        {effectiveDrawerPinned && knowledgeDrawerNode}
 
-      <div className="app-main">
-        {showChrome && (
-          <AppTopbar
-            mode={store.mode}
-            drawerOpen={effectiveDrawerOpen}
-            showDrawerToggle={supportsLibraryDrawer}
-            dueCount={dueCardsCount}
-            showDocTabs={layout.showDocTabs}
-            openDocs={store.openDocs}
-            activeTopicId={store.activeTopic?.id ?? null}
-            topicTitleById={topicTitleById}
-            isDarkTheme={isDarkTheme}
-            onModeChange={store.setMode}
-            onPrefetchMode={prefetchWorkspace}
-            onToggleDrawer={toggleKnowledgeDrawer}
-            onPrefetchLibrary={prefetchLibraryPanel}
-            onOpenTopic={store.openTopic}
-            onCloseDocTab={store.closeDocTab}
-            onReorderDocTabs={store.reorderDocTabs}
-            onPrefetchPalette={prefetchCommandPalette}
-            onOpenPalette={() => openPalette('commands')}
-            onToggleTheme={() => store.setTheme(isDarkTheme ? 'light' : 'dark')}
-            onPrefetchSystem={() => prefetchWorkspace('system')}
-            onPrefetchCapture={prefetchQuickCaptureModal}
-            onOpenCapture={openCaptureModal}
-            showGuestAuthAction={requiresHostedSignIn(store.authStatus)}
-            onOpenAuth={store.openAuthModal}
-          />
+        <div className="app-main">
+          {showChrome && (
+            <AppTopbar
+              mode={store.mode}
+              drawerOpen={effectiveDrawerOpen}
+              showDrawerToggle={supportsLibraryDrawer}
+              dueCount={dueCardsCount}
+              showDocTabs={layout.showDocTabs}
+              openDocs={store.openDocs}
+              activeTopicId={store.activeTopic?.id ?? null}
+              topicTitleById={topicTitleById}
+              isDarkTheme={isDarkTheme}
+              onModeChange={store.setMode}
+              onPrefetchMode={prefetchWorkspace}
+              onToggleDrawer={toggleKnowledgeDrawer}
+              onPrefetchLibrary={prefetchLibraryPanel}
+              onOpenTopic={store.openTopic}
+              onCloseDocTab={store.closeDocTab}
+              onReorderDocTabs={store.reorderDocTabs}
+              onPrefetchPalette={prefetchCommandPalette}
+              onOpenPalette={() => openPalette('commands')}
+              onToggleTheme={() => store.setTheme(isDarkTheme ? 'light' : 'dark')}
+              onPrefetchSystem={() => prefetchWorkspace('system')}
+              onPrefetchCapture={prefetchQuickCaptureModal}
+              onOpenCapture={openCaptureModal}
+              showGuestAuthAction={requiresHostedSignIn(store.authStatus)}
+              onOpenAuth={store.openAuthModal}
+            />
+          )}
+
+          {offlineBarNeeded && (
+            <Suspense fallback={null}>
+              <OfflineIndicator onFlushQueue={handleFlushOfflineQueue} />
+            </Suspense>
+          )}
+
+          <main key={store.mode} className="workspace-stage ui-view-enter">
+            {store.mode === 'read' && (
+              <ErrorBoundary label="精读工作台">
+                <ReadingAtelier
+                  topic={store.activeTopic}
+                  topics={snap.topics}
+                  activeCard={store.activeCard}
+                  activeCardMode={store.cardOpenMode}
+                  activeCardModeSeq={store.cardOpenSeq}
+                  topicEditRequest={store.topicEditRequest}
+                  cards={store.cards}
+                  dueCardsCount={dueCardsCount}
+                  extracts={snap.extracts}
+                  notes={snap.notes}
+                  vocab={store.vocab}
+                  marginOpen={layout.marginOpen}
+                  marginDock={layout.marginDock}
+                  marginWidth={layout.marginWidth}
+                  marginHeight={layout.marginHeight}
+                  marginFloatRect={layout.marginFloatRect}
+                  marginTabOrder={layout.marginTabOrder}
+                  proseMeasureCh={layout.proseMeasureCh}
+                  onProseMeasureCh={(proseMeasureCh) => updateLayout({ proseMeasureCh })}
+                  zenMode={zenMode}
+                  readingPrefs={readingPrefs}
+                  onUpdateReadingPrefs={updateReadingPrefs}
+                  onToggleMargin={() => updateLayout({ marginOpen: !layout.marginOpen })}
+                  onOpenMargin={() => updateLayout({ marginOpen: true })}
+                  onMarginDock={(marginDock) => updateLayout({ marginDock, marginOpen: true })}
+                  onMarginWidth={(marginWidth) => updateLayout({ marginWidth })}
+                  onMarginHeight={(marginHeight) => updateLayout({ marginHeight })}
+                  onMarginFloatRect={(marginFloatRect) => updateLayout({ marginFloatRect })}
+                  onReorderMarginTabs={reorderMarginTabs}
+                  onToggleZen={() => setZenMode((v) => !v)}
+                  onOpenTopic={openTopicById}
+                  onEditTopic={(id) => store.editTopic(id)}
+                  onOpenCard={(id, mode) => store.openCard(id, mode)}
+                  onOpenNote={openNoteWithMargin}
+                  focusedNoteId={store.focusedNoteId}
+                  onFocusedNoteHandled={() => store.setFocusedNoteId(null)}
+                  onPatchTopic={store.patchTopicOptimistic}
+                  activeHookTopicId={store.activeHookTopicId}
+                  onSetHookTopic={store.setActiveHookTopicId}
+                  onReviewBranch={(id, title) => {
+                    store.setReviewScope({ id, title });
+                    store.setMode('memory');
+                    toast(`已锁定复习范围：${title}`);
+                  }}
+                  onPracticeCard={store.practiceCard}
+                  onOpenHistory={openHistory}
+                  onOpenLibrary={() => setDrawerOpen(true)}
+                  onOpenQuickCapture={openCaptureModal}
+                  onOpenFontSettings={() => openSystemSection('appearance')}
+                  onUndo={store.triggerUndo}
+                  onGoMemory={() => store.setMode('memory')}
+                  onRefreshSnapshot={store.refreshSnapshot}
+                  onRefreshVocab={store.refreshVocab}
+                  toast={toast}
+                />
+              </ErrorBoundary>
+            )}
+
+            <AppSecondaryWorkspaces
+              store={store}
+              snap={snap}
+              layout={layout}
+              updateLayout={updateLayout}
+              reorderMarginTabs={reorderMarginTabs}
+              applyPreset={applyPreset}
+              resetLayout={resetLayout}
+              readingPrefs={readingPrefs}
+              updateReadingPrefs={updateReadingPrefs}
+              resetReadingPrefs={resetReadingPrefs}
+              activeWhiteboardId={activeWhiteboardId}
+              lexiconSubTab={lexiconSubTab}
+              onLexiconSubTabChange={setLexiconSubTab}
+              openTopicById={openTopicById}
+              openNoteWithMargin={openNoteWithMargin}
+              openWhiteboardById={openWhiteboardById}
+              openGraphModal={() => setGraphOpen(true)}
+              openSystemSection={openSystemSection}
+              openPalette={openPalette}
+              openCaptureModal={openCaptureModal}
+              openTrash={() => setTrashOpen(true)}
+              toast={toast}
+            />
+          </main>
+
+          {showChrome && isMobileViewport && store.mode !== 'system' && (
+            <FloatingLearningDock
+              mode={store.mode}
+              onMode={store.setMode}
+              onPrefetchMode={prefetchWorkspace}
+              dueCount={dueCardsCount}
+            />
+          )}
+        </div>
+
+        {!effectiveDrawerPinned && knowledgeDrawerNode}
+
+        {chordPresence.mounted && (
+          <div
+            className="chord-hud mono"
+            data-state={chordPresence.state}
+            role="status"
+            aria-live="polite"
+          >
+            <kbd>G</kbd>
+            <span>R 精读 · D 日记 · W 白板 · M 复习 · L 词库 · S 设置</span>
+          </div>
         )}
 
-        {offlineBarNeeded && (
+        <AppModals
+          customizerOpen={customizerOpen}
+          onCloseCustomizer={() => setCustomizerOpen(false)}
+          layout={layout}
+          onUpdateLayout={updateLayout}
+          onReorderMarginTabs={reorderMarginTabs}
+          onApplyPreset={applyPreset}
+          onResetLayout={resetLayout}
+          paletteOpen={paletteOpen}
+          paletteTab={paletteTab}
+          onClosePalette={() => setPaletteOpen(false)}
+          onNavigate={store.setMode}
+          commandOptions={commandOptions}
+          recentVisits={store.recentVisits}
+          onOpenTopic={openTopicById}
+          onOpenNote={openNoteWithMargin}
+          onOpenCard={(id) => store.openCard(id)}
+          captureOpen={captureOpen}
+          onCloseCapture={() => setCaptureOpen(false)}
+          topics={snap.topics}
+          activeHookTopicId={store.activeHookTopicId}
+          onRefreshSnapshot={store.refreshSnapshot}
+          trashOpen={trashOpen}
+          onCloseTrash={() => setTrashOpen(false)}
+          onApplySnapshot={store.applyAuthoritativeSnapshot}
+          onUndo={store.triggerUndo}
+          historyTarget={historyTarget}
+          onCloseHistory={() => setHistoryTarget(null)}
+          graphOpen={graphOpen}
+          onCloseGraph={() => setGraphOpen(false)}
+          notes={snap.notes}
+          cards={store.cards}
+          onOpenWhiteboard={openWhiteboardById}
+          toast={toast}
+        />
+
+        <PinnedCardLayer
+          pinboard={pinboard}
+          notes={snap.notes}
+          extracts={snap.extracts}
+          topics={snap.topics}
+          suppressMobileBar={effectiveDrawerOpen}
+          onOpenTopic={openTopicById}
+          onOpenNote={openNoteWithMargin}
+          onOpenWhiteboard={openWhiteboardById}
+          onRefreshSnapshot={store.refreshSnapshot}
+          toast={toast}
+        />
+
+        {store.authModalOpen && store.authStatus && requiresHostedSignIn(store.authStatus) && (
           <Suspense fallback={null}>
-            <OfflineIndicator onFlushQueue={handleFlushOfflineQueue} />
+            <AuthModal
+              authStatus={store.authStatus}
+              onAuthenticated={store.handleAuthSuccess}
+              onClose={store.closeAuthModal}
+            />
           </Suspense>
         )}
 
-        <main key={store.mode} className="workspace-stage ui-view-enter">
-          {store.mode === 'read' && (
-            <ErrorBoundary label="精读工作台">
-              <ReadingAtelier
-                topic={store.activeTopic}
-                topics={snap.topics}
-                activeCard={store.activeCard}
-                activeCardMode={store.cardOpenMode}
-                activeCardModeSeq={store.cardOpenSeq}
-                topicEditRequest={store.topicEditRequest}
-                cards={store.cards}
-                dueCardsCount={dueCardsCount}
-                extracts={snap.extracts}
-                notes={snap.notes}
-                vocab={store.vocab}
-                marginOpen={layout.marginOpen}
-                marginDock={layout.marginDock}
-                marginWidth={layout.marginWidth}
-                marginHeight={layout.marginHeight}
-                marginFloatRect={layout.marginFloatRect}
-                marginTabOrder={layout.marginTabOrder}
-                proseMeasureCh={layout.proseMeasureCh}
-                onProseMeasureCh={(proseMeasureCh) => updateLayout({ proseMeasureCh })}
-                zenMode={zenMode}
-                readingPrefs={readingPrefs}
-                onUpdateReadingPrefs={updateReadingPrefs}
-                onToggleMargin={() => updateLayout({ marginOpen: !layout.marginOpen })}
-                onOpenMargin={() => updateLayout({ marginOpen: true })}
-                onMarginDock={(marginDock) => updateLayout({ marginDock, marginOpen: true })}
-                onMarginWidth={(marginWidth) => updateLayout({ marginWidth })}
-                onMarginHeight={(marginHeight) => updateLayout({ marginHeight })}
-                onMarginFloatRect={(marginFloatRect) => updateLayout({ marginFloatRect })}
-                onReorderMarginTabs={reorderMarginTabs}
-                onToggleZen={() => setZenMode((v) => !v)}
-                onOpenTopic={openTopicById}
-                onEditTopic={(id) => store.editTopic(id)}
-                onOpenCard={(id, mode) => store.openCard(id, mode)}
-                onOpenNote={openNoteWithMargin}
-                focusedNoteId={store.focusedNoteId}
-                onFocusedNoteHandled={() => store.setFocusedNoteId(null)}
-                onPatchTopic={store.patchTopicOptimistic}
-                activeHookTopicId={store.activeHookTopicId}
-                onSetHookTopic={store.setActiveHookTopicId}
-                onReviewBranch={(id, title) => {
-                  store.setReviewScope({ id, title });
-                  store.setMode('memory');
-                  toast(`已锁定复习范围：${title}`);
-                }}
-                onPracticeCard={store.practiceCard}
-                onOpenHistory={openHistory}
-                onOpenLibrary={() => setDrawerOpen(true)}
-                onOpenQuickCapture={openCaptureModal}
-                onOpenFontSettings={() => openSystemSection('appearance')}
-                onUndo={store.triggerUndo}
-                onGoMemory={() => store.setMode('memory')}
-                onRefreshSnapshot={store.refreshSnapshot}
-                onRefreshVocab={store.refreshVocab}
-                toast={toast}
-              />
-            </ErrorBoundary>
-          )}
-
-          <AppSecondaryWorkspaces
-            store={store}
-            snap={snap}
-            layout={layout}
-            updateLayout={updateLayout}
-            reorderMarginTabs={reorderMarginTabs}
-            applyPreset={applyPreset}
-            resetLayout={resetLayout}
-            readingPrefs={readingPrefs}
-            updateReadingPrefs={updateReadingPrefs}
-            resetReadingPrefs={resetReadingPrefs}
-            activeWhiteboardId={activeWhiteboardId}
-            lexiconSubTab={lexiconSubTab}
-            onLexiconSubTabChange={setLexiconSubTab}
-            openTopicById={openTopicById}
-            openNoteWithMargin={openNoteWithMargin}
-            openWhiteboardById={openWhiteboardById}
-            openGraphModal={() => setGraphOpen(true)}
-            openSystemSection={openSystemSection}
-            openPalette={openPalette}
-            openCaptureModal={openCaptureModal}
-            openTrash={() => setTrashOpen(true)}
-            toast={toast}
-          />
-        </main>
-
-        {showChrome && isMobileViewport && store.mode !== 'system' && (
-          <FloatingLearningDock
-            mode={store.mode}
-            onMode={store.setMode}
-            onPrefetchMode={prefetchWorkspace}
-            dueCount={dueCardsCount}
-          />
+        {toastMounted && (
+          <Suspense fallback={null}>
+            <LazyToastHost theme={isDarkTheme ? 'dark' : 'light'} onReady={handleToastReady} />
+          </Suspense>
         )}
-      </div>
-
-      {!effectiveDrawerPinned && knowledgeDrawerNode}
-
-      {chordPresence.mounted && (
-        <div
-          className="chord-hud mono"
-          data-state={chordPresence.state}
-          role="status"
-          aria-live="polite"
-        >
-          <kbd>G</kbd>
-          <span>R 精读 · D 日记 · W 白板 · M 复习 · L 词库 · S 设置</span>
-        </div>
-      )}
-
-      <AppModals
-        customizerOpen={customizerOpen}
-        onCloseCustomizer={() => setCustomizerOpen(false)}
-        layout={layout}
-        onUpdateLayout={updateLayout}
-        onReorderMarginTabs={reorderMarginTabs}
-        onApplyPreset={applyPreset}
-        onResetLayout={resetLayout}
-        paletteOpen={paletteOpen}
-        paletteTab={paletteTab}
-        onClosePalette={() => setPaletteOpen(false)}
-        onNavigate={store.setMode}
-        commandOptions={commandOptions}
-        recentVisits={store.recentVisits}
-        onOpenTopic={openTopicById}
-        onOpenNote={openNoteWithMargin}
-        onOpenCard={(id) => store.openCard(id)}
-        captureOpen={captureOpen}
-        onCloseCapture={() => setCaptureOpen(false)}
-        topics={snap.topics}
-        activeHookTopicId={store.activeHookTopicId}
-        onRefreshSnapshot={store.refreshSnapshot}
-        trashOpen={trashOpen}
-        onCloseTrash={() => setTrashOpen(false)}
-        onApplySnapshot={store.applyAuthoritativeSnapshot}
-        onUndo={store.triggerUndo}
-        historyTarget={historyTarget}
-        onCloseHistory={() => setHistoryTarget(null)}
-        graphOpen={graphOpen}
-        onCloseGraph={() => setGraphOpen(false)}
-        notes={snap.notes}
-        cards={store.cards}
-        onOpenWhiteboard={openWhiteboardById}
-        toast={toast}
-      />
-
-      <PinnedCardLayer
-        pinboard={pinboard}
-        notes={snap.notes}
-        extracts={snap.extracts}
-        topics={snap.topics}
-        suppressMobileBar={effectiveDrawerOpen}
-        onOpenTopic={openTopicById}
-        onOpenNote={openNoteWithMargin}
-        onOpenWhiteboard={openWhiteboardById}
-        onRefreshSnapshot={store.refreshSnapshot}
-        toast={toast}
-      />
-
-      {store.authModalOpen && store.authStatus && requiresHostedSignIn(store.authStatus) && (
-        <Suspense fallback={null}>
-          <AuthModal
-            authStatus={store.authStatus}
-            onAuthenticated={store.handleAuthSuccess}
-            onClose={store.closeAuthModal}
-          />
-        </Suspense>
-      )}
-
-      {toastMounted && (
-        <Suspense fallback={null}>
-          <LazyToastHost theme={isDarkTheme ? 'dark' : 'light'} onReady={handleToastReady} />
-        </Suspense>
-      )}
       </div>
     </PinboardProvider>
   );
