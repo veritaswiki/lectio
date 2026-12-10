@@ -1,15 +1,9 @@
-/**
- * 极简 Chrome DevTools Protocol 客户端与启动器。
- *
- * 不依赖 Playwright/Puppeteer：浏览器验收与 JEV 实验台共用同一份真实 Chrome + CDP 实现，
- * 仅使用 Node 内置 fetch / WebSocket。
- */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { ensureLoopbackNoProxy } from './ephemeral-server.mjs';
 
-/** @param {number} ms */
 export const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const CANDIDATE_CHROME_PATHS = [
@@ -34,35 +28,21 @@ const KEY_CODES = {
   Delete: 46,
 };
 
-/** @returns {string | undefined} */
 export function findChrome() {
   return process.env.CHROME_BIN || CANDIDATE_CHROME_PATHS.find((candidate) => fs.existsSync(candidate));
 }
 
-/** @param {string} key */
 function virtualKeyCodeFor(key) {
   if (Object.hasOwn(KEY_CODES, key)) return KEY_CODES[key];
   return key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0;
 }
 
-/** @param {NodeJS.ProcessEnv} baseEnv */
-function withLoopbackNoProxy(baseEnv) {
-  const raw = baseEnv.NO_PROXY || baseEnv.no_proxy || '';
-  const entries = new Set(raw.split(',').map((item) => item.trim()).filter(Boolean));
-  entries.add('127.0.0.1');
-  entries.add('localhost');
-  const merged = [...entries].join(',');
-  return { ...baseEnv, NO_PROXY: merged, no_proxy: merged };
-}
-
 export class CdpClient {
-  /** @param {WebSocket} ws */
   constructor(ws) {
     this.ws = ws;
     this.nextId = 1;
     this.pending = new Map();
     this.listeners = new Map();
-    /** @type {string | null} */
     this.sessionId = null;
     ws.addEventListener('message', (event) => this.handleMessage(event.data));
     ws.addEventListener('close', () => {
@@ -71,7 +51,6 @@ export class CdpClient {
     });
   }
 
-  /** @param {string} url */
   static async connect(url) {
     const ws = new WebSocket(url);
     await new Promise((resolve, reject) => {
@@ -88,7 +67,6 @@ export class CdpClient {
     return new CdpClient(ws);
   }
 
-  /** @param {unknown} raw */
   handleMessage(raw) {
     let message;
     try {
@@ -145,12 +123,11 @@ export class CdpClient {
     try {
       this.ws.close();
     } catch {
-      /* ignore */
+      return;
     }
   }
 }
 
-/** @param {{ width?: number; height?: number; chromeBin?: string }} [options] */
 const activeChromes = new Set();
 let signalHooksInstalled = false;
 
@@ -160,10 +137,10 @@ function cleanupChromeSync(entry) {
     try {
       if (process.platform !== 'win32') process.kill(-child.pid, 'SIGKILL');
       else child.kill('SIGKILL');
-    } catch { /* ignore */ }
+    } catch {}
   }
   if (entry?.userDataDir) {
-    try { fs.rmSync(entry.userDataDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    try { fs.rmSync(entry.userDataDir, { recursive: true, force: true }); } catch {}
   }
 }
 
@@ -204,7 +181,7 @@ export async function launchChrome({ width = 1440, height = 1000, chromeBin } = 
       `--user-data-dir=${userDataDir}`,
       'about:blank',
     ],
-    { env: withLoopbackNoProxy(process.env), stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32' },
+    { env: ensureLoopbackNoProxy({ ...process.env }), stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32' },
   );
 
   let stderr = '';
@@ -233,26 +210,19 @@ export async function launchChrome({ width = 1440, height = 1000, chromeBin } = 
   return entry;
 }
 
-/**
- * 安全关闭 Chrome 进程、CDP 连接并清理临时配置目录。
- * @param {{ child?: import('node:child_process').ChildProcess; userDataDir?: string } | null | undefined} chrome
- * @param {CdpClient | null | undefined} [browser]
- */
 export async function closeChrome(chrome, browser) {
   try {
     await browser?.send('Browser.close');
-  } catch {
-    /* Chrome 可能已经退出 */
-  }
+  } catch {}
   browser?.close();
   const child = chrome?.child;
   if (child && child.exitCode === null && child.signalCode === null) {
     await new Promise((resolve) => {
       const killGroup = (sig) => {
         if (child.pid && process.platform !== 'win32') {
-          try { process.kill(-child.pid, sig); return; } catch { /* fallback */ }
+          try { process.kill(-child.pid, sig); return; } catch {}
         }
-        try { child.kill(sig); } catch { /* ignore */ }
+        try { child.kill(sig); } catch {}
       };
       const timer = setTimeout(() => {
         killGroup('SIGKILL');
@@ -274,14 +244,9 @@ export async function closeChrome(chrome, browser) {
   cleanupChromeSync(chrome);
 }
 
-/**
- * 打开新标签页并挂载常用 CDP 控制函数与 console 错误采集。
- * @param {string} browserWs
- * @param {{ width?: number; height?: number; mobile?: boolean; consoleErrors?: string[] }} [options]
- */
 export async function openPage(
   browserWs,
-  { width = 1440, height = 1000, mobile = false, consoleErrors = [] } = {},
+  { width = 1440, height = 1000, deviceScaleFactor = 1, mobile = false, consoleErrors = [] } = {},
 ) {
   const browser = await CdpClient.connect(browserWs);
   const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
@@ -317,7 +282,7 @@ export async function openPage(
   } = {}) => {
     await page.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor, mobile: isMobile });
   };
-  await setViewport({ width, height, mobile });
+  await setViewport({ width, height, deviceScaleFactor, mobile });
 
   const evaluate = async (expression) => {
     const response = await page.send('Runtime.evaluate', {
