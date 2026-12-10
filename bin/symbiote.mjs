@@ -1,9 +1,4 @@
 #!/usr/bin/env -S node --experimental-strip-types
-/**
- * Lectio CLI — Terminal & Local Workflow Interface
- * Works seamlessly against a running Lectio server OR directly against the local SQLite + RWKV sidecar.
- */
-
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,42 +7,12 @@ import { isRestrictedPath } from '../server/mirror.ts';
 import { SymbioteStore } from '../server/store.ts';
 import { parseMarkdownImport } from '../shared/parser.ts';
 
-/**
- * @typedef {{
- *   mode: 'http',
- *   baseUrl: string,
- *   call: (route: string, init?: RequestInit) => Promise<any>,
- *   store: null
- * }} HttpClientContext
- *
- * @typedef {{
- *   mode: 'direct',
- *   baseUrl: null,
- *   call: null,
- *   store: SymbioteStore
- * }} DirectStoreContext
- *
- * @typedef {HttpClientContext | DirectStoreContext} CliContext
- *
- * @typedef {{
- *   retention?: string | boolean,
- *   at?: string | boolean,
- *   priority?: string | boolean,
- *   label?: string | boolean,
- *   starter?: boolean | string,
- *   empty?: boolean | string,
- *   help?: boolean | string
- * }} CliOptionValues
- */
-
-const DEFAULT_API_URLS = /** @type {string[]} */ (
-  [
-    process.env.LECTIO_URL,
-    process.env.SYMBIOTE_URL,
-    'http://127.0.0.1:4318',
-    'http://127.0.0.1:5173',
-  ].filter(Boolean)
-);
+const DEFAULT_API_URLS = [
+  process.env.LECTIO_URL,
+  process.env.SYMBIOTE_URL,
+  'http://127.0.0.1:4318',
+  'http://127.0.0.1:5173',
+].filter(Boolean);
 
 async function probeLiveServer() {
   for (const base of DEFAULT_API_URLS) {
@@ -58,13 +23,11 @@ async function probeLiveServer() {
       clearTimeout(t);
       if (res.ok) return base;
     } catch {
-      // try next candidate
     }
   }
   return null;
 }
 
-/** @param {string | undefined} raw */
 function parseHorizonArg(raw) {
   if (!raw) return 0;
   const m = /^\+?(\d+(?:\.\d+)?)(m|h|d)?$/i.exec(String(raw).trim());
@@ -76,7 +39,6 @@ function parseHorizonArg(raw) {
   return Math.round(val * 3600);
 }
 
-/** @param {number | null | undefined} v */
 function pct(v) {
   if (v === null || v === undefined) return 'Unseen';
   return `${(v * 100).toFixed(1)}%`;
@@ -102,15 +64,9 @@ function printHelp() {
 `);
 }
 
-/**
- * @template T
- * @param {(ctx: CliContext) => Promise<T>} fn
- * @returns {Promise<T>}
- */
 async function runWithClient(fn) {
   const liveBase = await probeLiveServer();
   if (liveBase) {
-    /** @param {string} route @param {RequestInit} [init] */
     const httpCall = async (route, init) => {
       const res = await fetch(`${liveBase}${route}`, {
         headers: { 'Content-Type': 'application/json' },
@@ -133,9 +89,6 @@ async function runWithClient(fn) {
   }
 }
 
-/**
- * @type {Record<string, (ctx: CliContext, pos: string[], opts: CliOptionValues) => Promise<void>>}
- */
 const COMMAND_TABLE = {
   async status(ctx) {
     const snap = ctx.store ? await ctx.store.getSnapshot() : await ctx.call('/api/snapshot');

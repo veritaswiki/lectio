@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { READ_FONT_FAMILIES } from '../../shared/constants.ts';
 import { requiresHostedSignIn } from '../../shared/runtimeMode.ts';
-import type { Card, CustomFontItem, Extract, ReadFontFamily, ThemeMode, VocabPayload, WorkspaceSnapshot } from '../../shared/types.ts';
+import type { BootstrapPayload, Card, CustomFontItem, Extract, ReadFontFamily, ThemeMode, VocabPayload, WorkspaceSnapshot } from '../../shared/types.ts';
 import { api, type TopicPatch } from '../api/client.ts';
 import { isOfflineDegradedError } from '../api/http.ts';
 import { applyReadingFont, registerCustomFonts } from '../lib/fontLoader.ts';
@@ -117,6 +117,30 @@ export function useStore(toast: ToastFn) {
     } catch { return; }
   }, []);
 
+  const hydrateOfflineFallback = useCallback(
+    async (err: unknown, fallbackMessage: string): Promise<WorkspaceSnapshot | null> => {
+      if (isOfflineDegradedError(err) && !hasSnapshotRef.current) {
+        const fallback = buildFallbackWorkspaceSnapshot(await loadWorkspaceSnapshot().catch(() => null));
+        if (fallback) {
+          setSnapshot(fallback);
+          if (fallback.cards_loaded !== false) {
+            setCards(fallback.cards);
+            cardsLoadedRef.current = true;
+            setCardsLoaded(true);
+          }
+          setError(null);
+          setLoading(false);
+          toast('已加载本地离线快照（只读降级）');
+          return fallback;
+        }
+      }
+      setError(fallbackMessage);
+      setLoading(false);
+      return null;
+    },
+    [toast],
+  );
+
   const refreshSnapshot = useCallback(
     async (opts?: {
       horizon_sec?: number;
@@ -188,28 +212,13 @@ export function useStore(toast: ToastFn) {
         }
         return data;
       } catch (err: unknown) {
-        if (isOfflineDegradedError(err) && !hasSnapshotRef.current) {
-          const fallback = buildFallbackWorkspaceSnapshot(await loadWorkspaceSnapshot().catch(() => null));
-          if (fallback) {
-            setSnapshot(fallback);
-            if (fallback.cards_loaded !== false) {
-              setCards(fallback.cards);
-              cardsLoadedRef.current = true;
-              setCardsLoaded(true);
-            }
-            setError(null);
-            toast('已加载本地离线快照（只读降级）');
-            return fallback;
-          }
-        }
-        setError(errorMessage(err, '无法连接 Lectio 本地服务'));
-        return null;
+        return hydrateOfflineFallback(err, errorMessage(err, '无法连接 Lectio 本地服务'));
       } finally {
         if (shouldFlagCardsLoading) setCardsLoading(false);
         setLoading(false);
       }
     },
-    [horizonSec, hydrateTopicExtracts, mode, retention, reviewScope?.id, reviewScope?.kind, toast],
+    [horizonSec, hydrateOfflineFallback, hydrateTopicExtracts, mode, retention, reviewScope?.id, reviewScope?.kind],
   );
 
   useEffect(() => {
@@ -291,6 +300,7 @@ export function useStore(toast: ToastFn) {
     fullStreamLoadedRef.current = false;
     globalVocabRequestedRef.current = false;
     extractsByTopicRef.current.clear();
+    activeTopicIdRef.current = null;
     hasSnapshotRef.current = false;
     setSnapshot(null);
     setCards([]);
@@ -301,27 +311,84 @@ export function useStore(toast: ToastFn) {
     resetNavigation();
   }, [resetNavigation, resetUndoHistory]);
 
+  const applyBootstrapPayload = useCallback(
+    (payload: BootstrapPayload) => {
+      const isGuest = requiresHostedSignIn(payload.auth);
+      guestModeRef.current = isGuest;
+      const activeId = payload.active_topic_id;
+      let nextSnapshot = payload.snapshot;
+      if (!isGuest && activeId) {
+        extractsByTopicRef.current.set(activeId, payload.active_topic_extracts);
+        nextSnapshot = {
+          ...nextSnapshot,
+          extracts: mergeExtractsForTopic(nextSnapshot.extracts, activeId, payload.active_topic_extracts),
+        };
+      }
+      if (activeId) {
+        const hydratedActive = nextSnapshot.topics.find((t) => t.id === activeId);
+        if (hydratedActive?.body_loaded) cacheTopicBody(hydratedActive);
+      }
+      fullStreamLoadedRef.current = isGuest || mode === 'memory';
+      setSnapshot(nextSnapshot);
+      if (nextSnapshot.cards_loaded !== false) {
+        setCards(nextSnapshot.cards);
+        cardsLoadedRef.current = true;
+        setCardsLoaded(true);
+      }
+      registerCustomFonts(payload.custom_fonts);
+      setCustomFonts(payload.custom_fonts);
+      setError(null);
+      if (!isGuest) void persistWorkspaceSnapshotFromLive(nextSnapshot).catch(() => {});
+      if (!bootstrappedRef.current) {
+        bootstrappedRef.current = true;
+        setRetention(nextSnapshot.telemetry.target_retention ?? nextSnapshot.stream.target_retention);
+      }
+      setLoading(false);
+    },
+    [cacheTopicBody, mode],
+  );
+
+  const runBootstrap = useCallback(
+    async (opts?: { fromLogin?: boolean }) => {
+      const wantFull = mode === 'memory';
+      if (opts?.fromLogin) { setError(null); setLoading(true); }
+      try {
+        const payload = await api.getBootstrap({
+          horizon_sec: 0,
+          active_topic_id: activeTopicIdRef.current ?? readStorageString(STORAGE_KEYS.activeDocId),
+          include_bodies: false,
+          compact_stream: !wantFull,
+          include_cards: false,
+          include_extracts: false,
+          stream_limit: wantFull ? STREAM_WINDOW_LIMIT : undefined,
+          reading_queue_limit: READING_QUEUE_LIMIT,
+        });
+        applyBootstrapPayload(payload);
+        return payload;
+      } catch (err: unknown) {
+        await hydrateOfflineFallback(err, errorMessage(err, '无法连接 Lectio 本地服务'));
+        return null;
+      }
+    },
+    [applyBootstrapPayload, hydrateOfflineFallback, mode],
+  );
+
   const { capabilities: _authCapabilities, ...authPublic } = useAuthState({
     toast,
     onResetWorkspace: resetInMemoryWorkspace,
+    onBootstrapPayload: applyBootstrapPayload,
     onAuthenticatedBootstrap: ({ fromLogin } = {}) => {
       guestModeRef.current = false;
-      if (fromLogin) {
-        setError(null);
-        setLoading(true);
-      }
-      void refreshSnapshot({ horizon_sec: 0 });
-      void refreshCustomFonts();
+      void runBootstrap({ fromLogin });
     },
     onGuestPreviewBootstrap: () => {
       guestModeRef.current = true;
       setError(null);
       setLoading(true);
-      void refreshSnapshot({ horizon_sec: 0 });
+      void runBootstrap();
     },
-    onBootstrapError: (msg) => {
-      setError(msg);
-      setLoading(false);
+    onBootstrapError: (err, msg) => {
+      void hydrateOfflineFallback(err, msg);
     },
   });
   guestModeRef.current = requiresHostedSignIn(authPublic.authStatus);
@@ -339,11 +406,8 @@ export function useStore(toast: ToastFn) {
     return () => mq.removeEventListener('change', apply);
   }, [theme]);
 
-  // Apply typography CSS custom properties onto documentElement
-  const readFontFamily: ReadFontFamily =
-    readFontFamilyOverride ?? snapshot?.telemetry?.read_font_family ?? 'serif';
-  const readFontCustomFamily: string =
-    readFontCustomFamilyOverride ?? snapshot?.telemetry?.read_font_custom_family ?? '';
+  const readFontFamily: ReadFontFamily = readFontFamilyOverride ?? snapshot?.telemetry?.read_font_family ?? 'serif';
+  const readFontCustomFamily: string = readFontCustomFamilyOverride ?? snapshot?.telemetry?.read_font_custom_family ?? '';
 
   useEffect(() => {
     const tel = snapshot?.telemetry;
@@ -352,11 +416,7 @@ export function useStore(toast: ToastFn) {
     root.style.setProperty('--read-size', `${tel.read_font_size}px`);
     root.style.setProperty('--read-leading', String(tel.read_leading));
     root.style.setProperty('--ui-scale', String(tel.ui_font_scale));
-  }, [
-    snapshot?.telemetry?.read_font_size,
-    snapshot?.telemetry?.read_leading,
-    snapshot?.telemetry?.ui_font_scale,
-  ]);
+  }, [snapshot?.telemetry?.read_font_size, snapshot?.telemetry?.read_leading, snapshot?.telemetry?.ui_font_scale]);
 
   useEffect(() => {
     applyReadingFont(readFontFamily, readFontCustomFamily, customFonts);
@@ -369,15 +429,12 @@ export function useStore(toast: ToastFn) {
 
   const setReadFontFamily = useCallback(
     async (family: ReadFontFamily, customFamily?: string) => {
-      const resolvedCustom =
-        customFamily !== undefined ? customFamily : readFontCustomFamily;
+      const resolvedCustom = customFamily !== undefined ? customFamily : readFontCustomFamily;
       setReadFontFamilyOverride(family);
       if (customFamily !== undefined) setReadFontCustomFamilyOverride(customFamily);
       applyReadingFont(family, resolvedCustom, customFonts);
       writeStorageString(STORAGE_KEYS.readFont, family);
-      if (customFamily !== undefined) {
-        writeStorageString(STORAGE_KEYS.readFontCustom, customFamily);
-      }
+      if (customFamily !== undefined) writeStorageString(STORAGE_KEYS.readFontCustom, customFamily);
       setSnapshot((prev) =>
         prev
           ? {
@@ -385,9 +442,7 @@ export function useStore(toast: ToastFn) {
               telemetry: {
                 ...prev.telemetry,
                 read_font_family: family,
-                ...(customFamily !== undefined
-                  ? { read_font_custom_family: customFamily }
-                  : {}),
+                ...(customFamily !== undefined ? { read_font_custom_family: customFamily } : {}),
               },
             }
           : prev,
@@ -398,7 +453,6 @@ export function useStore(toast: ToastFn) {
           ...(customFamily !== undefined ? { read_font_custom_family: customFamily } : {}),
         });
       } catch {
-        /* ignore */
       }
     },
     [customFonts, readFontCustomFamily],
@@ -408,11 +462,7 @@ export function useStore(toast: ToastFn) {
 
   const setActiveHookTopicId = useCallback(
     async (topicId: string | null) => {
-      setSnapshot((prev) =>
-        prev
-          ? { ...prev, telemetry: { ...prev.telemetry, active_hook_topic_id: topicId } }
-          : prev,
-      );
+      setSnapshot((prev) => (prev ? { ...prev, telemetry: { ...prev.telemetry, active_hook_topic_id: topicId } } : prev));
       try {
         await api.updateSettings({ active_hook_topic_id: topicId });
         if (topicId) {
@@ -443,21 +493,14 @@ export function useStore(toast: ToastFn) {
       }
       const firstChapter =
         res.snapshot.topics.find((t) => !t.is_folder && t.parent_id === res.root_topic_id) ??
-        res.snapshot.topics.find(
-          (t) => !t.is_folder && (t.title.includes('第 1 课') || t.title.includes('第 1 章')),
-        );
-      if (firstChapter) {
-        focusTopicInReader(firstChapter.id, firstChapter.title);
-      }
-      const addedTotal =
-        res.added_topics + res.added_cards + res.added_notes + res.added_vocab;
-      if (addedTotal > 0) {
-        toast(
-          `已导入实战教科书与 NYU 分析哲学原著库：+${res.added_topics} 篇 · +${res.added_cards} 卡 · +${res.added_vocab} 词`,
-        );
-      } else {
-        toast('实战教科书与 NYU 分析哲学原著库已在库中，已为您定位第 1 课');
-      }
+        res.snapshot.topics.find((t) => !t.is_folder && (t.title.includes('第 1 课') || t.title.includes('第 1 章')));
+      if (firstChapter) focusTopicInReader(firstChapter.id, firstChapter.title);
+      const addedTotal = res.added_topics + res.added_cards + res.added_notes + res.added_vocab;
+      toast(
+        addedTotal > 0
+          ? `已导入实战教科书与 NYU 分析哲学原著库：+${res.added_topics} 篇 · +${res.added_cards} 卡 · +${res.added_vocab} 词`
+          : '实战教科书与 NYU 分析哲学原著库已在库中，已为您定位第 1 课',
+      );
       return res;
     } catch (err: unknown) {
       toast(errorMessage(err, '导入教科书失败'), true);
@@ -465,34 +508,28 @@ export function useStore(toast: ToastFn) {
     }
   }, [focusTopicInReader, refreshCards, toast]);
 
-  // Lazy load full card list when entering Spatial Whiteboard so FSRS/RWKV heat rings & scoped review hydrate immediately
   useEffect(() => {
     if (mode !== 'whiteboard' || cardsLoadedRef.current) return;
     void refreshCards();
   }, [mode, refreshCards]);
 
-  // Lazy load global vocabulary when entering Lexicon workspace
   useEffect(() => {
-    if (mode !== 'lexicon') return;
-    if (vocabByTopic.__global__ || globalVocabRequestedRef.current) return;
+    if (mode !== 'lexicon' || vocabByTopic.__global__ || globalVocabRequestedRef.current) return;
     globalVocabRequestedRef.current = true;
-    void refreshVocab(null).finally(() => {
-      globalVocabRequestedRef.current = false;
-    });
+    void refreshVocab(null).finally(() => { globalVocabRequestedRef.current = false; });
   }, [mode, refreshVocab, vocabByTopic.__global__]);
 
   const patchTopicOptimistic = useCallback(
     async (topicId: string, patch: TopicPatch, opts?: { keepalive?: boolean; reload?: boolean }) => {
-      setSnapshot((prev) => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          topics: prev.topics.map((t) => (t.id === topicId ? { ...t, ...patch } : t)),
-          reading_queue: prev.reading_queue.map((t) =>
-            t.id === topicId ? { ...t, ...patch } : t,
-          ),
-        };
-      });
+      setSnapshot((prev) =>
+        prev
+          ? {
+              ...prev,
+              topics: prev.topics.map((t) => (t.id === topicId ? { ...t, ...patch } : t)),
+              reading_queue: prev.reading_queue.map((t) => (t.id === topicId ? { ...t, ...patch } : t)),
+            }
+          : prev,
+      );
       if (patch.title !== undefined) syncOpenDocTitle(topicId, patch.title);
       const updated = await api.updateTopic(topicId, patch, opts);
       cacheTopicBody(updated);
@@ -511,17 +548,8 @@ export function useStore(toast: ToastFn) {
     [cacheTopicBody, refreshSnapshot, syncOpenDocTitle],
   );
 
-  // Tree mutations
   const createTopic = useCallback(
-    async (input: {
-      title: string;
-      body: string;
-      parent_id?: string | null;
-      priority?: number;
-      is_folder?: boolean;
-      is_concept?: boolean;
-      use_hook?: boolean;
-    }) => {
+    async (input: { title: string; body: string; parent_id?: string | null; priority?: number; is_folder?: boolean; is_concept?: boolean; use_hook?: boolean }) => {
       const created = await api.createTopic(input);
       if (!created.is_folder) cacheTopicBody(created);
       await refreshSnapshot();
@@ -535,35 +563,19 @@ export function useStore(toast: ToastFn) {
       const copy = await api.duplicateTopic(id, { as_child: asChild });
       if (!copy.is_folder) cacheTopicBody(copy);
       await refreshSnapshot();
-      toast(`已复制「${copy.title}」`, {
-        action: { label: '撤销', onClick: () => void triggerUndoRef.current?.() },
-      });
+      toast(`已复制「${copy.title}」`, { action: { label: '撤销', onClick: () => void triggerUndoRef.current?.() } });
       return copy;
     },
     [cacheTopicBody, refreshSnapshot, toast, triggerUndoRef],
   );
 
   const moveTopic = useCallback(
-    async (
-      id: string,
-      parentId: string | null,
-      placement?: { beforeId?: string | null; afterId?: string | null },
-    ) => {
-      await api.moveTopic(id, {
-        parent_id: parentId,
-        before_id: placement?.beforeId ?? null,
-        after_id: placement?.afterId ?? null,
-      });
+    async (id: string, parentId: string | null, placement?: { beforeId?: string | null; afterId?: string | null }) => {
+      await api.moveTopic(id, { parent_id: parentId, before_id: placement?.beforeId ?? null, after_id: placement?.afterId ?? null });
       await refreshSnapshot();
       toast(
-        placement?.beforeId || placement?.afterId
-          ? '已在同级重新排序'
-          : parentId
-            ? '已移动到文件夹'
-            : '已移回根目录',
-        {
-          action: { label: '撤销', onClick: () => void triggerUndoRef.current?.() },
-        },
+        placement?.beforeId || placement?.afterId ? '已在同级重新排序' : parentId ? '已移动到文件夹' : '已移回根目录',
+        { action: { label: '撤销', onClick: () => void triggerUndoRef.current?.() } },
       );
     },
     [refreshSnapshot, toast, triggerUndoRef],
@@ -578,15 +590,12 @@ export function useStore(toast: ToastFn) {
         opts?.cascade && (res.deleted_count ?? 1) > 1
           ? `已移入垃圾箱（共 ${res.deleted_count} 个节点）`
           : '已移入垃圾箱（子级已保留并上移）',
-        {
-          action: { label: '撤销', onClick: () => void triggerUndoRef.current?.() },
-        },
+        { action: { label: '撤销', onClick: () => void triggerUndoRef.current?.() } },
       );
     },
     [refreshSnapshot, removeOpenDoc, toast, triggerUndoRef],
   );
 
-  // Reload lightweight stream (not full snapshot) when retention/horizon/reviewScope changes
   const streamScopeKey =
     reviewScope?.kind === 'subset' || reviewScope?.kind === 'neural' ? '' : reviewScope?.id ?? '';
   const streamQueryRef = useRef(`${horizonSec}|${retention}|${streamScopeKey}`);
@@ -598,13 +607,7 @@ export function useStore(toast: ToastFn) {
     let alive = true;
     const t = window.setTimeout(() => {
       void api
-        .getStream({
-          horizon_sec: horizonSec,
-          target_retention: retention,
-          include_unseen: true,
-          topic_id: streamScopeKey || null,
-          stream_limit: STREAM_WINDOW_LIMIT,
-        })
+        .getStream({ horizon_sec: horizonSec, target_retention: retention, include_unseen: true, topic_id: streamScopeKey || null, stream_limit: STREAM_WINDOW_LIMIT })
         .then((nextStream) => {
           if (!alive) return;
           fullStreamLoadedRef.current = true;

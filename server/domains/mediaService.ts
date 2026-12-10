@@ -1,10 +1,4 @@
-import {
-  buildCasMediaDescriptor,
-  parseCasUri,
-  type CasMediaDescriptor,
-  type CasMediaDescriptorInput,
-  type CasMediaPointer,
-} from '../../shared/casMedia.ts';
+import { parseCasUri } from '../../shared/casMedia.ts';
 import { isSafeMediaUrl, parseTranscript } from '../../shared/mediaSync.ts';
 import type {
   Card,
@@ -359,23 +353,4 @@ export async function createAudioClipCard(
     front,
     back,
   });
-}
-
-export function resolveMediaCasPointer(
-  media: Pick<MediaItem, 'asset_url' | 'external_url'>,
-): { pointer: CasMediaPointer | null; sha256: string | null; external_url: string | null } {
-  const parsed = parseCasUri(media.asset_url);
-  return {
-    pointer: parsed?.uri ?? null,
-    sha256: parsed?.hash ?? null,
-    external_url: media.external_url ?? null,
-  };
-}
-
-export function buildMediaCasDescriptor(input: CasMediaDescriptorInput): CasMediaDescriptor {
-  try {
-    return buildCasMediaDescriptor(input);
-  } catch (err: unknown) {
-    throw new ValidationError(err instanceof Error ? err.message : '无效的 CAS 媒体描述符');
-  }
 }

@@ -8,6 +8,7 @@ import {
   ensureWenKaiLoaded,
   registerCustomFonts,
 } from '../../lib/fontLoader.ts';
+import { useBiText, useUiLocale } from '../../lib/i18n.ts';
 import { ConfirmDialog } from '../../ui/Dialog.tsx';
 import { errorMessage, fmtBytes } from '../../ui/Formatters.ts';
 import { UiSegmentedControl } from '../../ui/Primitives.tsx';
@@ -38,12 +39,12 @@ export interface CustomFontLibrarySectionProps {
   toast: ToastFn;
 }
 
-const FONT_PRESET_DESCRIPTIONS: Record<ReadFontFamily, string> = {
-  serif: '思源宋体与 Source Serif 4 搭配，适合长文精读',
-  sans: '苹方黑体与现代无衬线搭配，干净利落',
-  wenkai: '霞鹜文楷，温润舒适的开源楷书字体',
-  system: '使用电脑里已安装的任意中英文字体',
-  custom: '使用自己上传的字体文件（支持 .woff2 / .woff / .ttf / .otf）',
+const FONT_PRESET_DESCRIPTIONS: Record<ReadFontFamily, { zh: string; en: string }> = {
+  serif: { zh: '思源宋体与 Source Serif 4 搭配，适合长文精读', en: 'Source Serif 4 paired with Noto Serif SC for deep reading' },
+  sans: { zh: '苹方黑体与现代无衬线搭配，干净利落', en: 'Clean modern sans-serif for crisp scanning' },
+  wenkai: { zh: '霞鹜文楷，温润舒适的开源楷书字体', en: 'LXGW WenKai open-source calligraphic serif' },
+  system: { zh: '使用电脑里已安装的任意中英文字体', en: 'Use any local font installed on your computer' },
+  custom: { zh: '使用自己上传的字体文件（支持 .woff2 / .woff / .ttf / .otf）', en: 'Use your own uploaded font files (.woff2 / .woff / .ttf / .otf)' },
 };
 
 export function CustomFontLibrarySection({
@@ -54,6 +55,7 @@ export function CustomFontLibrarySection({
   onRefreshCustomFonts,
   toast,
 }: CustomFontLibrarySectionProps) {
+  const L = useBiText();
   const [uploading, setUploading] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<CustomFontItem | null>(null);
@@ -97,13 +99,13 @@ export function CustomFontLibrarySection({
   };
 
   return (
-    <div className="settings-subblock" aria-label="自定义字体">
+    <div className="settings-subblock" aria-label={L('自定义字体', 'Custom Fonts')}>
       <div className="settings-row is-compact">
         <div className="settings-row-info">
-          <strong>自定义字体</strong>
+          <strong>{L('自定义字体', 'Custom Fonts')}</strong>
           <small>
-            上传字体文件后保存在本地，支持 .woff2 / .woff / .ttf / .otf
-            {customFonts.length > 0 ? ` · 已上传 ${customFonts.length} 个` : ''}
+            {L('上传字体文件后保存在本地，支持 .woff2 / .woff / .ttf / .otf', 'Upload local font files (.woff2 / .woff / .ttf / .otf)')}
+            {customFonts.length > 0 ? L(` · 已上传 ${customFonts.length} 个`, ` · ${customFonts.length} uploaded`) : ''}
           </small>
         </div>
         <div className="settings-row-ctrl">
@@ -125,14 +127,14 @@ export function CustomFontLibrarySection({
             onClick={() => uploadInputRef.current?.click()}
           >
             <Upload size={13} strokeWidth={1.75} />
-            <span>{uploading ? '上传中…' : '上传字体文件'}</span>
+            <span>{uploading ? L('上传中…', 'Uploading…') : L('上传字体文件', 'Upload Font')}</span>
           </button>
         </div>
       </div>
 
       {customFonts.length === 0 ? (
         <p className="settings-muted-note">
-          还没有上传自定义字体。点击右侧「上传字体文件」导入后，即可设为阅读正文字体。
+          {L('还没有上传自定义字体。点击右侧「上传字体文件」导入后，即可设为阅读正文字体。', 'No custom fonts uploaded yet. Click "Upload Font" to import a font file.')}
         </p>
       ) : (
         <div className="settings-flat-list">
@@ -157,17 +159,17 @@ export function CustomFontLibrarySection({
                     disabled={isApplied || deletingId === font.id}
                     onClick={() => void onChangeFont('custom', font.family)}
                   >
-                    {isApplied ? '使用中' : '应用'}
+                    {isApplied ? L('使用中', 'Active') : L('应用', 'Apply')}
                   </button>
                   <button
                     type="button"
                     className="btn btn-sm btn-danger"
                     disabled={deletingId === font.id}
                     onClick={() => setDeleteTarget(font)}
-                    aria-label={`删除字体 ${font.name}`}
+                    aria-label={L(`删除字体 ${font.name}`, `Delete font ${font.name}`)}
                   >
                     <Trash2 size={12} strokeWidth={1.75} />
-                    <span>删除</span>
+                    <span>{L('删除', 'Delete')}</span>
                   </button>
                 </div>
               </div>
@@ -178,15 +180,15 @@ export function CustomFontLibrarySection({
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}
-        title="删除自定义字体"
+        title={L('删除自定义字体', 'Delete Custom Font')}
         message={
           deleteTarget ? (
             <>
-              确定永久删除自定义字体「<strong>{deleteTarget.name}</strong>」吗？删除后无法恢复，对应字体文件也会一并移除。
+              {L('确定永久删除自定义字体「', 'Permanently delete custom font "')}<strong>{deleteTarget.name}</strong>{L('」吗？删除后无法恢复，对应字体文件也会一并移除。', '"? This cannot be undone and removes the uploaded file.')}
             </>
           ) : null
         }
-        confirmLabel="永久删除"
+        confirmLabel={L('永久删除', 'Delete')}
         danger
         onConfirm={async () => {
           if (deleteTarget) await handleDeleteFont(deleteTarget);
@@ -210,6 +212,9 @@ export function FontSettingsSection({
   onRequestExpandUploads,
   toast,
 }: FontSettingsSectionProps) {
+  const locale = useUiLocale();
+  const isEn = locale === 'en';
+  const L = useBiText();
   const [systemDraft, setSystemDraft] = useState(readFontCustomFamily || 'PingFang SC');
   const [localFonts, setLocalFonts] = useState<string[]>([]);
   const [localFilter, setLocalFilter] = useState('');
@@ -223,14 +228,18 @@ export function FontSettingsSection({
   }, [localFilter, localFonts]);
 
   const activeFontSummary = useMemo(() => {
-    if (readFontFamily === 'serif') return '衬线体';
-    if (readFontFamily === 'sans') return '无衬线';
-    if (readFontFamily === 'wenkai') return '霞鹜文楷';
+    if (readFontFamily === 'serif') return isEn ? 'Serif' : '衬线体';
+    if (readFontFamily === 'sans') return isEn ? 'Sans' : '无衬线';
+    if (readFontFamily === 'wenkai') return isEn ? 'WenKai' : '霞鹜文楷';
     if (readFontFamily === 'system') {
-      return `系统字体 · ${readFontCustomFamily || '默认无衬线'}`;
+      return isEn
+        ? `System · ${readFontCustomFamily || 'Default Sans'}`
+        : `系统字体 · ${readFontCustomFamily || '默认无衬线'}`;
     }
-    return `自定义字体 · ${readFontCustomFamily || customFonts[0]?.name || '未上传'}`;
-  }, [customFonts, readFontCustomFamily, readFontFamily]);
+    return isEn
+      ? `Custom · ${readFontCustomFamily || customFonts[0]?.name || 'None'}`
+      : `自定义字体 · ${readFontCustomFamily || customFonts[0]?.name || '未上传'}`;
+  }, [customFonts, isEn, readFontCustomFamily, readFontFamily]);
 
   const handleSelectPreset = async (preset: ReadFontFamily) => {
     if (preset === 'wenkai') {
@@ -274,25 +283,25 @@ export function FontSettingsSection({
   };
 
   return (
-    <div className="settings-font-block" aria-label="阅读字体与实时预览">
+    <div className="settings-font-block" aria-label={L('阅读字体与实时预览', 'Reading Font & Live Preview')}>
       <div className="settings-row">
         <div className="settings-row-info">
-          <strong>阅读字体</strong>
-          <small>{FONT_PRESET_DESCRIPTIONS[readFontFamily]}</small>
+          <strong>{L('阅读字体', 'Reading Font')}</strong>
+          <small>{isEn ? FONT_PRESET_DESCRIPTIONS[readFontFamily].en : FONT_PRESET_DESCRIPTIONS[readFontFamily].zh}</small>
         </div>
         <div className="settings-row-ctrl">
           <UiSegmentedControl<ReadFontFamily>
             value={readFontFamily}
             onValueChange={(next) => void handleSelectPreset(next)}
-            aria-label="选择阅读正文字体"
+            aria-label={L('选择阅读正文字体', 'Select reading font')}
             options={[
-              { value: 'serif', label: '衬线' },
-              { value: 'sans', label: '无衬线' },
-              { value: 'wenkai', label: '霞鹜文楷' },
-              { value: 'system', label: '系统' },
+              { value: 'serif', label: L('衬线', 'Serif') },
+              { value: 'sans', label: L('无衬线', 'Sans') },
+              { value: 'wenkai', label: L('霞鹜文楷', 'WenKai') },
+              { value: 'system', label: L('系统', 'System') },
               {
                 value: 'custom',
-                label: customFonts.length > 0 ? `自定义 (${customFonts.length})` : '自定义',
+                label: customFonts.length > 0 ? `${L('自定义', 'Custom')} (${customFonts.length})` : L('自定义', 'Custom'),
               },
             ]}
           />
@@ -303,8 +312,8 @@ export function FontSettingsSection({
         <div className="settings-subblock">
           <div className="settings-subblock-head">
             <div>
-              <strong>电脑已安装字体</strong>
-              <small>点击下方推荐字体立即预览，或扫描电脑里已安装的字体</small>
+              <strong>{L('电脑已安装字体', 'Installed System Fonts')}</strong>
+              <small>{L('点击下方推荐字体立即预览，或扫描电脑里已安装的字体', 'Pick a curated font below or scan local fonts on your device')}</small>
             </div>
             <button
               type="button"
@@ -313,7 +322,7 @@ export function FontSettingsSection({
               onClick={() => void handleScanLocalFonts()}
             >
               <RefreshCw size={12} strokeWidth={1.75} className={scanningLocal ? 'spin' : ''} />
-              <span>{scanningLocal ? '扫描中…' : '扫描本机字体'}</span>
+              <span>{scanningLocal ? L('扫描中…', 'Scanning…') : L('扫描本机字体', 'Scan Local Fonts')}</span>
             </button>
           </div>
 
@@ -321,9 +330,9 @@ export function FontSettingsSection({
             <input
               type="text"
               className="text-in"
-              placeholder="输入系统字体名称，例如 PingFang SC、Georgia、宋体…"
+              placeholder={L('输入系统字体名称，例如 PingFang SC、Georgia、宋体…', 'Enter font family name, e.g. Georgia, Charter, Inter…')}
               value={systemDraft}
-              aria-label="输入系统字体名称"
+              aria-label={L('输入系统字体名称', 'System font family name')}
               onChange={(event) => setSystemDraft(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && systemDraft.trim()) {
@@ -338,11 +347,11 @@ export function FontSettingsSection({
               disabled={!systemDraft.trim()}
               onClick={() => void onChangeFont('system', systemDraft.trim())}
             >
-              应用字体
+              {L('应用字体', 'Apply Font')}
             </button>
           </div>
 
-          <div className="font-chip-grid" aria-label="精选系统阅读字体">
+          <div className="font-chip-grid" aria-label={L('精选系统阅读字体', 'Curated system fonts')}>
             {CURATED_SYSTEM_FONTS.map((item) => {
               const selected =
                 readFontFamily === 'system' &&
@@ -372,7 +381,7 @@ export function FontSettingsSection({
                 <input
                   type="search"
                   className="text-in"
-                  placeholder={`在 ${localFonts.length} 个已扫描本机字体中筛选…`}
+                  placeholder={L(`在 ${localFonts.length} 个已扫描本机字体中筛选…`, `Filter ${localFonts.length} scanned local fonts…`)}
                   value={localFilter}
                   onChange={(event) => setLocalFilter(event.target.value)}
                 />
@@ -405,8 +414,11 @@ export function FontSettingsSection({
       {readFontFamily === 'custom' && !showUploads && (
         <p className="settings-muted-note">
           {customFonts.length === 0
-            ? '还没有上传自定义字体，已在下方「高级选项」展开上传区域。'
-            : `当前使用自定义字体「${readFontCustomFamily || customFonts[0]?.name}」，可在下方「高级选项」中切换或继续上传。`}
+            ? L('还没有上传自定义字体，已在下方「高级选项」展开上传区域。', 'No custom fonts yet. Upload controls are expanded in Advanced Options below.')
+            : L(
+                `当前使用自定义字体「${readFontCustomFamily || customFonts[0]?.name}」，可在下方「高级选项」中切换或继续上传。`,
+                `Using custom font "${readFontCustomFamily || customFonts[0]?.name}". Manage uploads in Advanced Options below.`,
+              )}
         </p>
       )}
 
@@ -430,23 +442,33 @@ export function FontSettingsSection({
           } as CSSProperties
         }
       >
-        <div className="font-live-preview-bar">
-          <span>中英文实时预览</span>
+        <div
+          className="font-live-preview-bar"
+          style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, marginBottom: 8, fontSize: 12, color: 'var(--ink-3)' }}
+        >
+          <span>{L('中英文实时预览', 'Live Reading Preview')}</span>
           <span className="mono">
-            {activeFontSummary} · {fontSize}px · 行距 {leading.toFixed(2)} · 宽 {measureCh} ch
+            {activeFontSummary} · {fontSize}px · {L(`行距 ${leading.toFixed(2)}`, `leading ${leading.toFixed(2)}`)} · {L(`宽 ${measureCh} ch`, `${measureCh} ch`)}
           </span>
         </div>
         <div
           className="sys-preview-prose"
           style={{ fontFamily: 'var(--font-reading, var(--font-serif))' }}
         >
-          <p>
-            安静柔和的石纸底色，让阅读、查词与做笔记自然衔接；每一次停留、标记与摘录，都会沉淀为经久不忘的记忆线索。
-          </p>
+          {!isEn && (
+            <p>
+              安静柔和的石纸底色，让阅读、查词与做笔记自然衔接；每一次停留、标记与摘录，都会沉淀为经久不忘的记忆线索。
+            </p>
+          )}
           <p>
             Lectio pairs comfortable book typography with smart memory scheduling, keeping{' '}
             <span className="extract-hl">comprehension</span> calm and recall effortless.
           </p>
+          {isEn && (
+            <p>
+              Highlight passages, distill atomic notes, and review cloze cards in one quiet, local-first workspace.
+            </p>
+          )}
         </div>
       </div>
     </div>

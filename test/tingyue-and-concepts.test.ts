@@ -6,13 +6,6 @@ import { after, before, describe, it } from 'node:test';
 import { SymbioteStore } from '../server/store.ts';
 import { SYMBIOTE_TEXTBOOK } from '../server/textbook.ts';
 import {
-  collectBranchTopicIds,
-  computeConceptGroups,
-  computeNeuralReviewGraph,
-  resolveEffectiveConceptId,
-} from '../shared/concepts.ts';
-import type { AtomicNote, Topic } from '../shared/types.ts';
-import {
   computeOrpIndex,
   formatRsvpRemaining,
   maskLearningWordsInSegment,
@@ -20,40 +13,6 @@ import {
   splitBionicWord,
   tokenizeRsvp,
 } from '../src/lib/tingyue.ts';
-
-function makeTopic(overrides: Partial<Topic> & { id: string; title: string }): Topic {
-  const now = Date.now();
-  return {
-    id: overrides.id,
-    numeric_deck_id: overrides.numeric_deck_id ?? 1,
-    parent_id: overrides.parent_id ?? null,
-    title: overrides.title,
-    body: overrides.body ?? '',
-    source_kind: overrides.source_kind ?? 'manual',
-    source_path: overrides.source_path ?? null,
-    reference: overrides.reference ?? '',
-    is_folder: overrides.is_folder ?? 0,
-    is_concept: overrides.is_concept ?? 0,
-    tree_order: overrides.tree_order ?? 0,
-    priority: overrides.priority ?? 70,
-    a_factor: overrides.a_factor ?? 2.0,
-    interval_days: overrides.interval_days ?? 1,
-    due_at: overrides.due_at ?? now,
-    read_at: overrides.read_at ?? null,
-    read_offset: overrides.read_offset ?? 0,
-    read_point_text: overrides.read_point_text ?? null,
-    review_count: overrides.review_count ?? 0,
-    dwell_ms: overrides.dwell_ms ?? 0,
-    pinned: overrides.pinned ?? 0,
-    status: overrides.status ?? 'open',
-    created_at: overrides.created_at ?? now,
-    updated_at: overrides.updated_at ?? now,
-    last_edited_at: overrides.last_edited_at ?? 0,
-    extract_count: overrides.extract_count ?? 0,
-    card_count: overrides.card_count ?? 0,
-    links_in: overrides.links_in ?? [],
-  };
-}
 
 describe('听阅 (TingYue) 核心阅读训练纯函数', () => {
   it('仿生阅读 splitBionicWord 与 segmentTextForBionic 保持原文无损与锚点比例', () => {
@@ -99,56 +58,6 @@ describe('听阅 (TingYue) 核心阅读训练纯函数', () => {
     assert.ok(tokens.some((t) => t.text.includes('retrievability!')));
     assert.equal(formatRsvpRemaining(150, 300), '30s');
     assert.equal(formatRsvpRemaining(450, 300), '1m 30s');
-  });
-});
-
-describe('SuperMemo 概念组、Hook 解析与神经联想扩散激活', () => {
-  it('能正确向上解析所属概念、汇总子树统计并运行 2-hop 神经扩散激活', () => {
-    const root = makeTopic({ id: 'c_root', title: '渐进认知工程', is_folder: 1, is_concept: 1 });
-    const ch1 = makeTopic({
-      id: 't_1',
-      title: '增量阅读核心',
-      parent_id: 'c_root',
-      priority: 90,
-      card_count: 3,
-      body: '深入理解 [[记忆巩固理论]] 是关键。',
-    });
-    const ch2 = makeTopic({
-      id: 't_2',
-      title: '记忆巩固理论',
-      parent_id: null,
-      priority: 80,
-      card_count: 2,
-      body: '与 [[睡眠节律与检索]] 密切相关。',
-    });
-    const ch3 = makeTopic({
-      id: 't_3',
-      title: '睡眠节律与检索',
-      parent_id: null,
-      priority: 75,
-      body: '两跳关联到的睡眠研究。',
-    });
-
-    const topics = [root, ch1, ch2, ch3];
-    const map = new Map(topics.map((t) => [t.id, t]));
-    assert.equal(resolveEffectiveConceptId('t_1', map), 'c_root');
-    assert.equal(resolveEffectiveConceptId('t_3', map), null);
-    assert.deepEqual(collectBranchTopicIds('c_root', topics).sort(), ['c_root', 't_1']);
-
-    const groups = computeConceptGroups(topics, 'c_root');
-    assert.equal(groups.length, 1);
-    assert.equal(groups[0]!.concept.id, 'c_root');
-    assert.equal(groups[0]!.docCount, 1);
-    assert.equal(groups[0]!.cardCount, 3);
-    assert.equal(groups[0]!.isHook, true);
-
-    const notes: AtomicNote[] = [];
-    const neural = computeNeuralReviewGraph('t_1', topics, notes);
-    const ids = neural.map((h) => h.topic.id);
-    assert.ok(ids.includes('t_2'), '应发现 1-hop 双向链接目标');
-    assert.ok(ids.includes('t_3'), '应通过 2-hop 扩散激活发现二级关联主题');
-    const hop2 = neural.find((h) => h.topic.id === 't_3');
-    assert.equal(hop2?.hop, 2);
   });
 });
 

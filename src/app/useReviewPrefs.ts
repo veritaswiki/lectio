@@ -9,8 +9,6 @@ import { readStorageString, STORAGE_KEYS, writeStorageString } from '../lib/stor
 
 export type CardsPerTopicOption = 1 | 3 | 5 | 10;
 
-export const REVIEW_PREFS_EVENT = CLIENT_EVENTS.reviewPrefsChanged;
-
 export interface ReviewPrefs {
   gradeMode: MiniGradeMode;
   streamMixMode: UnifiedStreamMode;

@@ -45,10 +45,6 @@ export const emitToast: ToastFn = (text, isErrorOrOpts = false) => {
   }
 };
 
-export function useToast() {
-  return { toast: emitToast, dismiss: sonnerToast.dismiss };
-}
-
 export function Toast({
   theme = 'dark',
 }: {

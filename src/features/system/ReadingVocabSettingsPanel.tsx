@@ -19,6 +19,7 @@ import {
 } from '../../app/useLayoutConfig.ts';
 import type { ReadingInteractionMode, ReadingPrefs } from '../../app/useReadingPrefs.ts';
 import type { MarginTab } from '../../app/workspaceTypes.ts';
+import { useBiText } from '../../lib/i18n.ts';
 import { errorMessage } from '../../ui/Formatters.ts';
 import { UiSegmentedControl, UiSwitch } from '../../ui/Primitives.tsx';
 import { Stepper } from '../../ui/Stepper.tsx';
@@ -89,6 +90,7 @@ export function ReadingVocabSettingsPanel({
   toast,
 }: ReadingVocabSettingsPanelProps) {
   const { isSearching, matchedIds, showItem, hitClass } = search;
+  const L = useBiText();
   const tel = snapshot.telemetry;
 
   const [readingAdvOpen, setReadingAdvOpen] = useState(expandAdvancedInitially);
@@ -185,22 +187,20 @@ export function ReadingVocabSettingsPanel({
       {groupBanner}
 
       {showBasic && (
-        <section className="settings-group" aria-label="基础阅读与习词设置">
+        <section className="settings-group" aria-label={L('基础阅读与习词设置', 'Reading & Lexicon')}>
           {showItem('reading.interaction') && (
             <div className={`settings-row${hitClass('reading.interaction')}`}>
               <div className="settings-row-info">
-                <strong>阅读页点击方式</strong>
-                <small>
-                  智能点选：点高亮词直接查词，点正文进入编辑；编辑优先：单击直接编辑，按住 ⌥/⌘ 点击查词
-                </small>
+                <strong>{L('阅读页点击方式', 'Reading Click Behavior')}</strong>
+                <small>{L('智能点选：点高亮词直接查词，点正文进入编辑；编辑优先：单击直接编辑，按住 ⌥/⌘ 点击查词', 'Smart Click: click highlighted words to look up, body to edit; Edit-First: click to edit, hold ⌥/⌘ for lookup')}</small>
               </div>
               <UiSegmentedControl<ReadingInteractionMode>
                 value={readingPrefs.interactionMode}
                 onValueChange={(mode) => onUpdateReadingPrefs({ interactionMode: mode })}
-                aria-label="阅读页点击方式"
+                aria-label={L('阅读页点击方式', 'Reading click behavior')}
                 options={[
-                  { value: 'unified', label: '智能点选' },
-                  { value: 'edit-first', label: '编辑优先' },
+                  { value: 'unified', label: L('智能点选', 'Smart Click') },
+                  { value: 'edit-first', label: L('编辑优先', 'Edit First') },
                 ]}
               />
             </div>
@@ -209,15 +209,13 @@ export function ReadingVocabSettingsPanel({
           {showItem('reading.unseenVocab') && (
             <div className={`settings-row${hitClass('reading.unseenVocab')}`}>
               <div className="settings-row-info">
-                <strong>自动标出生词</strong>
-                <small>打开文章时轻柔标出尚未加入词库的生词（阅读时按 L 随时开关）</small>
+                <strong>{L('自动标出生词', 'Highlight Unseen Words')}</strong>
+                <small>{L('打开文章时轻柔标出尚未加入词库的生词（阅读时按 L 随时开关）', 'Softly underline words not yet in your lexicon (press L while reading to toggle)')}</small>
               </div>
               <UiSwitch
                 checked={readingPrefs.showUnseenVocab}
-                onCheckedChange={(checked) =>
-                  onUpdateReadingPrefs({ showUnseenVocab: checked })
-                }
-                aria-label="自动标出生词"
+                onCheckedChange={(checked) => onUpdateReadingPrefs({ showUnseenVocab: checked })}
+                aria-label={L('自动标出生词', 'Highlight unseen words')}
               />
             </div>
           )}
@@ -225,22 +223,14 @@ export function ReadingVocabSettingsPanel({
           {showItem('reading.ttsRate') && (
             <div className={`settings-row${hitClass('reading.ttsRate')}`}>
               <div className="settings-row-info">
-                <strong>默认朗读语速</strong>
-                <small>朗读文章段落与单词发音时使用的倍速</small>
+                <strong>{L('默认朗读语速', 'Default Speech Rate')}</strong>
+                <small>{L('朗读文章段落与单词发音时使用的倍速', 'Playback speed for paragraph and word pronunciation')}</small>
               </div>
               <UiSegmentedControl<'1' | '1.25' | '1.5'>
                 value={String(readingPrefs.defaultTtsRate) as '1' | '1.25' | '1.5'}
-                onValueChange={(val) =>
-                  onUpdateReadingPrefs({
-                    defaultTtsRate: Number(val) as 1 | 1.25 | 1.5,
-                  })
-                }
-                aria-label="默认朗读语速"
-                options={[
-                  { value: '1', label: '1.0×' },
-                  { value: '1.25', label: '1.25×' },
-                  { value: '1.5', label: '1.5×' },
-                ]}
+                onValueChange={(val) => onUpdateReadingPrefs({ defaultTtsRate: Number(val) as 1 | 1.25 | 1.5 })}
+                aria-label={L('默认朗读语速', 'Default speech rate')}
+                options={[{ value: '1', label: '1.0×' }, { value: '1.25', label: '1.25×' }, { value: '1.5', label: '1.5×' }]}
               />
             </div>
           )}
@@ -248,16 +238,16 @@ export function ReadingVocabSettingsPanel({
           {showItem('reading.budget') && (
             <div className={`settings-row${hitClass('reading.budget')}`}>
               <div className="settings-row-info">
-                <strong>每日阅读目标</strong>
-                <small>每天计划阅读的文章篇数，帮你控制待读数量</small>
+                <strong>{L('每日阅读目标', 'Daily Reading Goal')}</strong>
+                <small>{L('每天计划阅读的文章篇数，帮你控制待读数量', 'Target number of documents to advance each day')}</small>
               </div>
               <Stepper
-                label="每日阅读目标"
+                label={L('每日阅读目标', 'Daily reading goal')}
                 value={readingBudget}
                 min={1}
                 max={50}
                 step={1}
-                format={(v) => `${v} 篇`}
+                format={(v) => L(`${v} 篇`, `${v} docs`)}
                 onChange={(v) => {
                   setReadingBudget(v);
                   onQueueSettingsPatch({ daily_reading_budget: v });
@@ -278,9 +268,9 @@ export function ReadingVocabSettingsPanel({
         >
           <summary className="settings-advanced-summary">
             <ChevronRight size={15} strokeWidth={1.75} className="settings-advanced-chevron" />
-            <span className="settings-advanced-title">高级选项</span>
+            <span className="settings-advanced-title">{L('高级选项', 'Advanced Options')}</span>
             <span className="settings-advanced-caption">
-              英文词性标注、阅读进度、默认存放位置、顺延积压与边栏布局
+              {L('英文词性标注、阅读进度、默认存放位置、顺延积压与边栏布局', 'Part-of-speech underlines, reading progress, default hook, mercy postpone & layout')}
             </span>
           </summary>
 

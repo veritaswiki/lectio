@@ -301,3 +301,27 @@ export function computeMemoryHeatForItem(
     cardIds: matched.map((c) => c.id),
   };
 }
+
+export function formatWhiteboardPreview(raw: string): string {
+  if (!raw) return '';
+  return raw
+    .replace(/\r\n?/g, '\n')
+    .replace(/^```[^\n]*$/gm, '')
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/^\s*>\s?/gm, '')
+    .replace(/^\s*[-*+]\s+\[(?:x|X| )\]\s+/gm, '• ')
+    .replace(/^\s*[-*+]\s+/gm, '• ')
+    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
+    .replace(/\[\[([^\]]+)\]\]/g, '$1')
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\{\{c\d+::([^:}]+)(?:::[^}]*)?\}\}/g, '$1')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+    .replace(/__([^_\n]+)__/g, '$1')
+    .replace(/~~([^~\n]+)~~/g, '$1')
+    .replace(/(^|[\s(（【"'「])\*([^*\n]+)\*(?=[\s).,，。！？；：】"'」]|$)/g, '$1$2')
+    .replace(/(^|[\s(（【"'「])_([^_\n]+)_(?=[\s).,，。！？；：】"'」]|$)/g, '$1$2')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}

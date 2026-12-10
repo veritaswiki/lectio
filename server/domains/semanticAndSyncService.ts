@@ -4,11 +4,9 @@ import {
   hlcCreate,
   hlcTick,
   isSyncEntityType,
-  materializeCausalEntities,
   mergeCausalEvents,
   verifyBundleChecksum,
   type CausalSyncEvent,
-  type MaterializedCausalState,
   type SyncDeltaBundle,
   type SyncEntityType,
   type SyncOp,
@@ -566,9 +564,4 @@ export async function mergeCausalDelta(
     replayed_engine: replayed,
     latest_hlc: merged.latest_hlc,
   };
-}
-
-export function materializeSyncState(ctx: StoreContext, sinceHlc = 0): MaterializedCausalState {
-  const bundle = exportCausalDelta(ctx, sinceHlc);
-  return materializeCausalEntities(bundle.events);
 }

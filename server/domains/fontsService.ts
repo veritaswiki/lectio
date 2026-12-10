@@ -147,10 +147,11 @@ export function uploadFont(
     try {
       fs.unlinkSync(fullPath);
     } catch {
-      // ignore cleanup failure
     }
     throw err;
   }
+
+  ctx.invalidateCache();
 
   return {
     id,
@@ -194,18 +195,14 @@ export function deleteFont(
     return { deleted: false, id };
   }
 
-  let resetActiveSetting = false;
   ctx.inTransaction(() => {
     ctx.execRun('DELETE FROM custom_fonts WHERE id = ?', id);
     if (ctx.readFontCustomFamily === String(row.family)) {
       ctx.setSetting('read_font_family', 'serif');
       ctx.setSetting('read_font_custom_family', '');
-      resetActiveSetting = true;
     }
   });
-  if (resetActiveSetting) {
-    ctx.invalidateCache();
-  }
+  ctx.invalidateCache();
 
   const safeName = path.basename(String(row.file_name));
   const fullPath = path.resolve(ctx.fontsDir, safeName);
@@ -214,7 +211,6 @@ export function deleteFont(
       fs.unlinkSync(fullPath);
     }
   } catch {
-    // ignore unlink errors
   }
 
   return { deleted: true, id };

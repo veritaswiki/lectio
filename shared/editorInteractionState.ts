@@ -9,8 +9,6 @@
  *    only focuses leaf nodes; zooming into a leaf node is refused.
  */
 
-export type BlockInteractionMode = 'browse' | 'focus' | 'edit';
-
 export type BlockInteractionState =
   | { mode: 'browse'; focusedBlockId: null }
   | { mode: 'focus'; focusedBlockId: string }

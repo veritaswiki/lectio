@@ -1,5 +1,4 @@
 import type {
-  AssetUpload,
   AtomicNote,
   BranchActionPayload,
   BranchActionResult,
@@ -14,7 +13,6 @@ import type {
   BlockRefsSummary,
   DocReferencesResult,
   OutlinerNode,
-  PdfAnnotation,
   ReadingActivityPayload,
   SourceKind,
   TagSchema,
@@ -30,7 +28,6 @@ import {
   postJson,
   putJson,
   request,
-  uploadBinary,
   withQuery,
 } from './http.ts';
 
@@ -183,13 +180,6 @@ export const contentApi = {
   getDailyBundle: (date: string) =>
     request<DailyBundlePayload>(`/api/daily/${encodeURIComponent(date)}/bundle`),
 
-  // ── Media (PDF / Audio + SRT / Incremental Video) ───────────────
-  uploadMediaFile: (file: File) =>
-    uploadBinary<AssetUpload & { url: string }>('/api/media/upload', file),
-
-  listMediaItems: (kind?: MediaKind) =>
-    request<MediaItem[]>(withQuery('/api/media', { kind: kind || undefined })),
-
   createMediaItem: (input: {
     kind: MediaKind;
     title: string;
@@ -200,18 +190,6 @@ export const contentApi = {
     total_pages?: number;
     transcript_raw?: string;
   }) => postJson<MediaItem>('/api/media', input),
-
-  updateMediaItem: (
-    id: string,
-    patch: Partial<{
-      title: string;
-      last_position_sec: number;
-      current_page: number;
-      total_pages: number;
-      duration_sec: number;
-      transcript_raw: string;
-    }>,
-  ) => patchJson<MediaItem>(`/api/media/${encodeURIComponent(id)}`, patch),
 
   addMediaClip: (
     mediaId: string,
@@ -230,30 +208,6 @@ export const contentApi = {
 
   deleteMediaItem: (id: string) =>
     deleteRequest<{ deleted: string }>(`/api/media/${encodeURIComponent(id)}`),
-
-  addPdfAnnotation: (
-    mediaId: string,
-    input: { page: number; quote: string; note?: string; create_extract?: boolean },
-  ) =>
-    postJson<{ media: MediaItem; annotation: PdfAnnotation; extract: Extract | null }>(
-      `/api/media/${encodeURIComponent(mediaId)}/annotations`,
-      input,
-    ),
-
-  createAudioClipCard: (
-    mediaId: string,
-    input: {
-      start_sec: number;
-      end_sec: number;
-      transcript: string;
-      translation?: string;
-      deck_name?: string;
-    },
-  ) =>
-    postJson<{ card: Card; clip: MediaClip }>(
-      `/api/media/${encodeURIComponent(mediaId)}/audio-card`,
-      input,
-    ),
 
   // ── Infinite Nested Outliner & Portals ──────────────────────────
   getOutlinerDoc: (docId: string) =>

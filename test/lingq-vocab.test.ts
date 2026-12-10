@@ -5,24 +5,20 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, it } from 'node:test';
 import { createApiHandler } from '../server/router.ts';
 import { SymbioteStore } from '../server/store.ts';
+import type { VocabLookup, VocabPayload, VocabWord } from '../shared/types.ts';
 import {
   VOCAB_LEVEL_LABEL,
-  analyzeMorphology,
   buildClozeFront,
   computeCoverage,
   detectLanguage,
   findSentence,
-  lookupOfflineDict,
   segmentWords,
   selectionWord,
   speechLangTag,
-  stemEnglish,
   stripMarkdownForVocab,
   tokenizeLearnableWords,
-  type VocabLookup,
-  type VocabPayload,
-  type VocabWord,
-} from '../shared/index.ts';
+} from '../shared/vocab.ts';
+import { analyzeMorphology, lookupOfflineDict, stemEnglish } from '../shared/vocabDict.ts';
 import {
   queryRow,
   withTempDir,

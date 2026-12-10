@@ -12,7 +12,7 @@ import {
   resolveAssetPath,
   saveAsset,
 } from './assets.ts';
-import { buildAuthStatus, type AuthStore } from './auth/authStore.ts';
+import { buildAuthStatus, toPublicAuthUser, type AuthStore } from './auth/authStore.ts';
 import {
   enforceUserQuota,
   invalidateUserStorageCache,
@@ -31,6 +31,7 @@ import {
 } from './errors.ts';
 import { handleAdminRoutes } from './http/adminRoutes.ts';
 import { handleAdvancedRoutes } from './http/advancedRoutes.ts';
+import { handleBootstrapGuest, handleBootstrapStore, sendCachedStoreJson } from './http/bootstrapRoute.ts';
 import {
   AuthRateLimiter,
   handleAuthRoutes,
@@ -44,9 +45,7 @@ import {
 } from './http/contentRoutes.ts';
 import {
   assertJsonObject,
-  buildWeakEtag,
   decodePathParam,
-  matchesIfNoneMatch,
   optionalEnum,
   optionalNullableString,
   optionalNumber,
@@ -59,8 +58,6 @@ import {
   requireString,
   sendApiError,
   sendJson,
-  sendNotModified,
-  sendPreEncodedJson,
 } from './http/httpUtils.ts';
 import { ROUTE_PATHS } from './http/routePaths.ts';
 import { handleSafetyAndFontRoutes } from './http/safetyAndFontRoutes.ts';
@@ -133,104 +130,30 @@ async function handleSystemAndAssetRoutes(
     const compactStream = optionalQueryBool(url, 'compact_stream', false) ?? false;
     const includeCards = optionalQueryBool(url, 'include_cards', true) ?? true;
     const includeExtracts = optionalQueryBool(url, 'include_extracts', true) ?? true;
-    const readingQueueLimit = optionalQueryNumber(url, 'reading_queue_limit', {
-      min: 1,
-      max: 50_000,
-    });
+    const readingQueueLimit = optionalQueryNumber(url, 'reading_queue_limit', { min: 1, max: 50_000 });
     const snapshotScope = [
-      cacheScope,
-      pathname,
-      base.horizonSec ?? 0,
-      base.targetRetention ?? '',
-      base.includeUnseen ?? '',
-      base.scopeTopicId ?? '',
-      includeBodies ? 1 : 0,
-      compactStream ? 1 : 0,
-      includeCards ? 1 : 0,
-      includeExtracts ? 1 : 0,
-      base.streamLimit ?? '',
-      readingQueueLimit ?? '',
+      cacheScope, pathname, base.horizonSec ?? 0, base.targetRetention ?? '', base.includeUnseen ?? '',
+      base.scopeTopicId ?? '', includeBodies ? 1 : 0, compactStream ? 1 : 0, includeCards ? 1 : 0,
+      includeExtracts ? 1 : 0, base.streamLimit ?? '', readingQueueLimit ?? '',
     ].join(':');
-    const etag = buildWeakEtag(store.httpCacheTag(snapshotScope));
-    if (matchesIfNoneMatch(req, etag)) {
-      sendNotModified(res, etag);
-      return true;
-    }
-    const cachedBuf = store.getCachedHttpResponse(snapshotScope, etag);
-    if (cachedBuf) {
-      sendPreEncodedJson(res, 200, cachedBuf);
-      return true;
-    }
-    const data = await store.getSnapshot({
-      ...base,
-      includeBodies,
-      compactStream,
-      includeCards,
-      includeExtracts,
-      readingQueueLimit,
-    });
-    const responseEtag = buildWeakEtag(store.httpCacheTag(snapshotScope));
-    const entry = {
-      etag: responseEtag,
-      raw: Buffer.from(JSON.stringify({ ok: true, data }), 'utf8'),
-    };
-    store.setCachedHttpResponse(snapshotScope, entry);
-    sendPreEncodedJson(res, 200, entry);
+    await sendCachedStoreJson(store, req, res, snapshotScope, () =>
+      store.getSnapshot({ ...base, includeBodies, compactStream, includeCards, includeExtracts, readingQueueLimit }),
+    );
     return true;
   }
 
   if (method === 'GET' && pathname === ROUTE_PATHS.cards) {
-    const cardsScope = `${cacheScope}:${pathname}`;
-    const etag = buildWeakEtag(store.httpCacheTag(cardsScope));
-    if (matchesIfNoneMatch(req, etag)) {
-      sendNotModified(res, etag);
-      return true;
-    }
-    const cachedBuf = store.getCachedHttpResponse(cardsScope, etag);
-    if (cachedBuf) {
-      sendPreEncodedJson(res, 200, cachedBuf);
-      return true;
-    }
-    const data = await store.listCardsWithLiveRecall();
-    const responseEtag = buildWeakEtag(store.httpCacheTag(cardsScope));
-    const entry = {
-      etag: responseEtag,
-      raw: Buffer.from(JSON.stringify({ ok: true, data }), 'utf8'),
-    };
-    store.setCachedHttpResponse(cardsScope, entry);
-    sendPreEncodedJson(res, 200, entry);
+    await sendCachedStoreJson(store, req, res, `${cacheScope}:${pathname}`, () => store.listCardsWithLiveRecall());
     return true;
   }
 
   if (method === 'GET' && pathname === '/api/stream') {
     const streamParams = parseStreamParams(url);
     const streamScope = [
-      cacheScope,
-      pathname,
-      streamParams.horizonSec ?? 0,
-      streamParams.targetRetention ?? '',
-      streamParams.includeUnseen ?? '',
-      streamParams.scopeTopicId ?? '',
-      streamParams.streamLimit ?? '',
+      cacheScope, pathname, streamParams.horizonSec ?? 0, streamParams.targetRetention ?? '',
+      streamParams.includeUnseen ?? '', streamParams.scopeTopicId ?? '', streamParams.streamLimit ?? '',
     ].join(':');
-    const etag = buildWeakEtag(store.httpCacheTag(streamScope));
-    if (matchesIfNoneMatch(req, etag)) {
-      sendNotModified(res, etag);
-      return true;
-    }
-    const cachedBuf = store.getCachedHttpResponse(streamScope, etag);
-    if (cachedBuf) {
-      sendPreEncodedJson(res, 200, cachedBuf);
-      return true;
-    }
-    const data = await store.getStreamPayload(streamParams);
-    const responseEtag = buildWeakEtag(store.httpCacheTag(streamScope));
-    const entry = {
-      etag: responseEtag,
-      raw: Buffer.from(JSON.stringify({ ok: true, data }), 'utf8'),
-    };
-    store.setCachedHttpResponse(streamScope, entry);
-    sendPreEncodedJson(res, 200, entry);
+    await sendCachedStoreJson(store, req, res, streamScope, () => store.getStreamPayload(streamParams));
     return true;
   }
 
@@ -242,28 +165,9 @@ async function handleSystemAndAssetRoutes(
     const days = optionalQueryNumber(url, 'days', { min: 14, max: 365 });
     const forecastDays = optionalQueryNumber(url, 'forecast_days', { min: 7, max: 90 });
     const analyticsScope = `${cacheScope}:${pathname}:${targetRetention ?? ''}:${days ?? ''}:${forecastDays ?? ''}`;
-    const etag = buildWeakEtag(store.httpCacheTag(analyticsScope));
-    if (matchesIfNoneMatch(req, etag)) {
-      sendNotModified(res, etag);
-      return true;
-    }
-    const cachedBuf = store.getCachedHttpResponse(analyticsScope, etag);
-    if (cachedBuf) {
-      sendPreEncodedJson(res, 200, cachedBuf);
-      return true;
-    }
-    const data = await store.getMemoryAnalytics({
-      targetRetention,
-      days,
-      forecastDays,
-    });
-    const responseEtag = buildWeakEtag(store.httpCacheTag(analyticsScope));
-    const entry = {
-      etag: responseEtag,
-      raw: Buffer.from(JSON.stringify({ ok: true, data }), 'utf8'),
-    };
-    store.setCachedHttpResponse(analyticsScope, entry);
-    sendPreEncodedJson(res, 200, entry);
+    await sendCachedStoreJson(store, req, res, analyticsScope, () =>
+      store.getMemoryAnalytics({ targetRetention, days, forecastDays }),
+    );
     return true;
   }
 
@@ -474,6 +378,18 @@ export function createApiHandler(store: SymbioteStore) {
     await store.init();
 
     try {
+      if (method === 'GET' && pathname === '/api/bootstrap') {
+        await handleBootstrapStore(
+          store,
+          req,
+          res,
+          url,
+          buildAuthStatus('off', 'all', null),
+          'local',
+        );
+        return true;
+      }
+
       if (await dispatchStoreRoutes(store, req, res, method, pathname, url)) {
         return true;
       }
@@ -561,6 +477,23 @@ export function createMultiUserApiHandler(options: MultiUserApiOptions) {
           ok: true,
           data: getGuestPreviewSnapshot(),
         });
+        return true;
+      }
+
+      if (method === 'GET' && pathname === '/api/bootstrap') {
+        if (!auth.user) {
+          handleBootstrapGuest(res, authMode, rwkvPolicy);
+          return true;
+        }
+        const store = await storePool.getForUser(auth.user);
+        await handleBootstrapStore(
+          store,
+          req,
+          res,
+          url,
+          buildAuthStatus(authMode, rwkvPolicy, toPublicAuthUser(auth.user)),
+          auth.user.id,
+        );
         return true;
       }
 

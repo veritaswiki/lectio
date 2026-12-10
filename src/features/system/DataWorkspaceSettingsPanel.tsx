@@ -30,6 +30,7 @@ import type {
 import { api } from '../../api/client.ts';
 import type { WorkspaceMode } from '../../app/workspaceTypes.ts';
 import { downloadBlob } from '../../lib/dom.ts';
+import { useBiText } from '../../lib/i18n.ts';
 import { ConfirmDialog } from '../../ui/Dialog.tsx';
 import { errorMessage } from '../../ui/Formatters.ts';
 import { PWAInstallButton } from '../../ui/PWAControls.tsx';
@@ -92,6 +93,7 @@ export function DataWorkspaceSettingsPanel({
   toast,
 }: DataWorkspaceSettingsPanelProps) {
   const { isSearching, matchedIds, showItem, hitClass } = search;
+  const L = useBiText();
   const tel = snapshot.telemetry;
   const engine = snapshot.engine;
 
@@ -242,33 +244,22 @@ export function DataWorkspaceSettingsPanel({
       {groupBanner}
 
       {showBasic && (
-        <section className="settings-group" aria-label="基础数据与同步">
+        <section className="settings-group" aria-label={L('基础数据与同步', 'Data & Sync')}>
           {showItem('data.vaultSync') && (
             <div className={`settings-row is-stack-sm${hitClass('data.vaultSync')}`}>
               <div className="settings-row-info">
-                <strong>本地 Markdown 文件夹同步与桌面安装</strong>
+                <strong>{L('本地 Markdown 文件夹同步与桌面安装', 'Local Markdown Vault Sync & Desktop Install')}</strong>
                 <small className="mono">
-                  已同步 {health?.vault_file_count ?? engine.mirror_file_count} 个文件 ·{' '}
-                  {engine.mirror_dir}
+                  {L(`已同步 ${health?.vault_file_count ?? engine.mirror_file_count} 个文件`, `${health?.vault_file_count ?? engine.mirror_file_count} files synced`)} · {engine.mirror_dir}
                 </small>
               </div>
               <div className="settings-row-ctrl">
-                <button
-                  type="button"
-                  className="btn btn-solid"
-                  disabled={busyAction !== null}
-                  onClick={() => void handleSyncVault()}
-                >
+                <button type="button" className="btn btn-solid" disabled={busyAction !== null} onClick={() => void handleSyncVault()}>
                   <FolderSync size={14} strokeWidth={1.75} />
-                  <span>{busyAction === 'vault' ? '同步中…' : '立即双向同步'}</span>
+                  <span>{busyAction === 'vault' ? L('同步中…', 'Syncing…') : L('立即双向同步', 'Sync Vault Now')}</span>
                 </button>
-                <button
-                  type="button"
-                  className="btn"
-                  title="复制本地文件夹路径"
-                  onClick={() => void handleCopyVaultPath()}
-                >
-                  <Copy size={13} strokeWidth={1.75} /> 复制路径
+                <button type="button" className="btn" title={L('复制本地文件夹路径', 'Copy vault path')} onClick={() => void handleCopyVaultPath()}>
+                  <Copy size={13} strokeWidth={1.75} /> {L('复制路径', 'Copy Path')}
                 </button>
                 <PWAInstallButton />
               </div>
@@ -279,73 +270,49 @@ export function DataWorkspaceSettingsPanel({
             <div className={`settings-subblock${hitClass('data.export')}`}>
               <div className="settings-subblock-head">
                 <div>
-                  <strong>导出数据与本地备份</strong>
-                  <small>随时导出全部文章、生词、卡片与复习记录，数据完全属于你</small>
+                  <strong>{L('导出数据与本地备份', 'Export Data & Local Backups')}</strong>
+                  <small>{L('随时导出全部文章、生词、卡片与复习记录，数据完全属于你', 'Export all topics, lexicon, cards, and review logs anytime')}</small>
                 </div>
               </div>
 
               <div className="settings-export-list">
-                <a
-                  className="settings-export-row"
-                  href={api.getExportVaultZipUrl()}
-                  download="lectio-vault.zip"
-                >
+                <a className="settings-export-row" href={api.getExportVaultZipUrl()} download="lectio-vault.zip">
                   <Archive size={15} strokeWidth={1.75} />
                   <span className="settings-export-copy">
-                    <strong>Markdown 文件夹包 (.zip)</strong>
-                    <small>全部文章、笔记与词库，可直接用 Obsidian 等软件打开</small>
+                    <strong>{L('Markdown 文件夹包 (.zip)', 'Markdown Vault Archive (.zip)')}</strong>
+                    <small>{L('全部文章、笔记与词库，可直接用 Obsidian 等软件打开', 'All topics, notes, and lexicon ready for Obsidian or plain-text editors')}</small>
                   </span>
                   <Download size={14} strokeWidth={1.75} className="export-arrow" />
                 </a>
-
-                <a
-                  className="settings-export-row"
-                  href={api.getExportAnkiTsvUrl()}
-                  download="lectio-anki.tsv"
-                >
+                <a className="settings-export-row" href={api.getExportAnkiTsvUrl()} download="lectio-anki.tsv">
                   <FileSpreadsheet size={15} strokeWidth={1.75} />
                   <span className="settings-export-copy">
-                    <strong>Anki 卡片包 (.tsv)</strong>
-                    <small>通用制表符表格格式，可直接导入 Anki</small>
+                    <strong>{L('Anki 卡片包 (.tsv)', 'Anki Flashcards (.tsv)')}</strong>
+                    <small>{L('通用制表符表格格式，可直接导入 Anki', 'Tab-separated export ready to import into Anki')}</small>
                   </span>
                   <Download size={14} strokeWidth={1.75} className="export-arrow" />
                 </a>
-
-                <a
-                  className="settings-export-row"
-                  href={api.getExportRevlogUrl()}
-                  download="lectio-revlog.csv"
-                >
+                <a className="settings-export-row" href={api.getExportRevlogUrl()} download="lectio-revlog.csv">
                   <FileSpreadsheet size={15} strokeWidth={1.75} />
                   <span className="settings-export-copy">
-                    <strong>复习记录 (.csv)</strong>
-                    <small>完整的每次复习时间与评分记录，方便离线分析</small>
+                    <strong>{L('复习记录 (.csv)', 'Review History (.csv)')}</strong>
+                    <small>{L('完整的每次复习时间与评分记录，方便离线分析', 'Complete timestamped review log for offline analysis')}</small>
                   </span>
                   <Download size={14} strokeWidth={1.75} className="export-arrow" />
                 </a>
-
-                <a
-                  className="settings-export-row"
-                  href={api.getExportProjectZipUrl()}
-                  download="lectio-project.zip"
-                >
+                <a className="settings-export-row" href={api.getExportProjectZipUrl()} download="lectio-project.zip">
                   <Database size={15} strokeWidth={1.75} />
                   <span className="settings-export-copy">
-                    <strong>完整本地备份 (.zip)</strong>
-                    <small>包含数据库、Markdown 文件与图片附件的整库备份</small>
+                    <strong>{L('完整本地备份 (.zip)', 'Full Local Backup (.zip)')}</strong>
+                    <small>{L('包含数据库、Markdown 文件与图片附件的整库备份', 'SQLite database, Markdown vault, and media attachments')}</small>
                   </span>
                   <Download size={14} strokeWidth={1.75} className="export-arrow" />
                 </a>
-
-                <a
-                  className="settings-export-row"
-                  href={api.exportBundleUrl}
-                  download="lectio-bundle.json"
-                >
+                <a className="settings-export-row" href={api.exportBundleUrl} download="lectio-bundle.json">
                   <Database size={15} strokeWidth={1.75} />
                   <span className="settings-export-copy">
-                    <strong>全量数据文件 (.json)</strong>
-                    <small>结构化全量备份，便于脚本处理与跨版本迁移</small>
+                    <strong>{L('全量数据文件 (.json)', 'Structured JSON Bundle (.json)')}</strong>
+                    <small>{L('结构化全量备份，便于脚本处理与跨版本迁移', 'Full structured JSON export for scripting and migration')}</small>
                   </span>
                   <Download size={14} strokeWidth={1.75} className="export-arrow" />
                 </a>
@@ -356,32 +323,21 @@ export function DataWorkspaceSettingsPanel({
           {showItem('data.textbook') && (
             <div className={`settings-row${hitClass('data.textbook')}`}>
               <div className="settings-row-info">
-                <strong>内置入门教程与经典原著</strong>
+                <strong>{L('内置入门教程与经典原著', 'Built-in Handbook & Classic Texts')}</strong>
                 <small>
-                  包含 6 节使用教程与 4 篇 NYU 英文哲学原著（重复点击不会覆盖已有内容） ·{' '}
+                  {L('包含 6 节使用教程与 4 篇 NYU 英文哲学原著（重复点击不会覆盖已有内容）', '6 guided lessons + 4 NYU philosophy readings (non-destructive import)')} ·{' '}
                   <span className="mono">
                     {textbookInstalled
-                      ? '已完整导入'
+                      ? L('已完整导入', 'Installed')
                       : textbookLessonCount > 0 || textbookNyuCount > 0
-                        ? `已导入 ${textbookLessonCount}/6 课 · ${textbookNyuCount}/4 篇 NYU`
-                        : '尚未导入'}
+                        ? L(`已导入 ${textbookLessonCount}/6 课 · ${textbookNyuCount}/4 篇 NYU`, `${textbookLessonCount}/6 lessons · ${textbookNyuCount}/4 NYU`)
+                        : L('尚未导入', 'Not imported')}
                   </span>
                 </small>
               </div>
-              <button
-                type="button"
-                className="btn"
-                disabled={busyAction !== null}
-                onClick={() => void handleImportTextbookAction()}
-              >
+              <button type="button" className="btn" disabled={busyAction !== null} onClick={() => void handleImportTextbookAction()}>
                 <BookOpen size={14} strokeWidth={1.75} />
-                <span>
-                  {busyAction === 'textbook'
-                    ? '导入中…'
-                    : textbookInstalled
-                      ? '打开第 1 课'
-                      : '导入教程与原著'}
-                </span>
+                <span>{busyAction === 'textbook' ? L('导入中…', 'Importing…') : textbookInstalled ? L('打开第 1 课', 'Open Lesson 1') : L('导入教程与原著', 'Import Handbook')}</span>
               </button>
             </div>
           )}
@@ -389,21 +345,17 @@ export function DataWorkspaceSettingsPanel({
           {showItem('data.recovery') && (
             <div className={`settings-row${hitClass('data.recovery')}`}>
               <div className="settings-row-info">
-                <strong>垃圾箱与撤销恢复</strong>
+                <strong>{L('垃圾箱与撤销恢复', 'Trash & Undo Recovery')}</strong>
                 <small>
-                  <span className="mono">
-                    垃圾箱 {trashCount} 项 · 可撤销 {undoCount} 步
-                  </span>
-                  {effectiveUndoLabel
-                    ? ` · 最近可撤销：${effectiveUndoLabel}`
-                    : ' · 删除的内容会先移入垃圾箱'}
+                  <span className="mono">{L(`垃圾箱 ${trashCount} 项 · 可撤销 ${undoCount} 步`, `Trash ${trashCount} · Undo ${undoCount}`)}</span>
+                  {effectiveUndoLabel ? ` · ${L('最近可撤销：', 'Latest: ')}${effectiveUndoLabel}` : L(' · 删除的内容会先移入垃圾箱', ' · Deleted items move to trash first')}
                 </small>
               </div>
               <div className="settings-row-ctrl">
                 {onOpenTrash && (
                   <button type="button" className="btn" onClick={onOpenTrash}>
                     <Trash2 size={13} strokeWidth={1.75} />
-                    <span>打开垃圾箱{trashCount > 0 ? ` (${trashCount})` : ''}</span>
+                    <span>{L('打开垃圾箱', 'Open Trash')}{trashCount > 0 ? ` (${trashCount})` : ''}</span>
                   </button>
                 )}
                 {onUndo && (
@@ -411,15 +363,11 @@ export function DataWorkspaceSettingsPanel({
                     type="button"
                     className="btn"
                     disabled={!effectiveCanUndo}
-                    title={
-                      effectiveUndoLabel
-                        ? `撤销：${effectiveUndoLabel} (⌘Z)`
-                        : '当前无可撤销操作 (⌘Z)'
-                    }
+                    title={effectiveUndoLabel ? `${L('撤销：', 'Undo: ')}${effectiveUndoLabel} (⌘Z)` : L('当前无可撤销操作 (⌘Z)', 'Nothing to undo (⌘Z)')}
                     onClick={() => void onUndo()}
                   >
                     <Undo2 size={13} strokeWidth={1.75} />
-                    <span>撤销上一步</span>
+                    <span>{L('撤销上一步', 'Undo Last')}</span>
                   </button>
                 )}
               </div>
@@ -438,9 +386,9 @@ export function DataWorkspaceSettingsPanel({
         >
           <summary className="settings-advanced-summary">
             <ChevronRight size={15} strokeWidth={1.75} className="settings-advanced-chevron" />
-            <span className="settings-advanced-title">高级选项</span>
+            <span className="settings-advanced-title">{L('高级选项', 'Advanced Options')}</span>
             <span className="settings-advanced-caption">
-              导入外部笔记、浏览本地文件、关联外部文件夹与多设备同步
+              {L('导入外部笔记、浏览本地文件、关联外部文件夹与多设备同步', 'External import, vault file browser, linked folders & multi-device delta sync')}
             </span>
           </summary>
 
@@ -583,30 +531,20 @@ export function DataWorkspaceSettingsPanel({
         >
           <summary className="settings-advanced-summary">
             <ChevronRight size={15} strokeWidth={1.75} className="settings-advanced-chevron" />
-            <span className="settings-advanced-title is-danger">危险操作</span>
-            <span className="settings-advanced-caption">恢复初始示例数据或清空全部内容</span>
+            <span className="settings-advanced-title is-danger">{L('危险操作', 'Danger Zone')}</span>
+            <span className="settings-advanced-caption">{L('恢复初始示例数据或清空全部内容', 'Reset to starter workspace or wipe all data')}</span>
           </summary>
 
           <div className="settings-advanced-body">
             <p className="settings-muted-note">
-              以下操作无法撤销，执行前建议先在上方「导出数据与本地备份」中保存一份备份。
+              {L('以下操作无法撤销，执行前建议先在上方「导出数据与本地备份」中保存一份备份。', 'These actions cannot be undone. Export a local backup above before proceeding.')}
             </p>
             <div className="sys-danger-actions">
-              <button
-                type="button"
-                className="btn"
-                disabled={busyAction !== null}
-                onClick={() => setResetKind('starter')}
-              >
-                恢复为示例工作区
+              <button type="button" className="btn" disabled={busyAction !== null} onClick={() => setResetKind('starter')}>
+                {L('恢复为示例工作区', 'Reset to Starter')}
               </button>
-              <button
-                type="button"
-                className="btn btn-danger-solid"
-                disabled={busyAction !== null}
-                onClick={() => setResetKind('blank')}
-              >
-                <Trash2 size={14} strokeWidth={1.75} /> 清空为空白工作区
+              <button type="button" className="btn btn-danger-solid" disabled={busyAction !== null} onClick={() => setResetKind('blank')}>
+                <Trash2 size={14} strokeWidth={1.75} /> {L('清空为空白工作区', 'Wipe to Blank')}
               </button>
             </div>
           </div>

@@ -42,6 +42,11 @@ export function DocReferencesSection({
 
   const loadRefs = useCallback(async () => {
     if (!docId) return;
+    if (docId.startsWith('guest_top_')) {
+      setData({ doc_id: docId, doc_title: docTitle, linked: [], unlinked: [] });
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const res = await api.getDocReferences(docId);

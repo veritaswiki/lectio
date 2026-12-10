@@ -46,15 +46,12 @@ export interface SeqRow { val: number }
 export interface UserVersionRow { user_version: number }
 export interface TableColumnRow { name: string }
 export interface CountRow { c: number }
-export interface SumRow { s: number }
 export interface MaxOrdRow { m: number }
 export interface IdRow { id: string }
 export interface TopicDeckRow { numeric_deck_id: number }
 export interface TopicBodyRow { id?: string; body: string }
 export interface TopicSourcePathRow { id: string; source_path: string }
 export interface TitleIdRow { id: string; title: string }
-export interface TopicParentRow { id?: string; parent_id: string | null }
-export interface TopicTitleParentRow { id?: string; title: string; parent_id: string | null }
 export interface TopicPriorityRow { id: string; priority: number }
 export interface ExtractBlockIndexRow { id?: string; block_index: number }
 export interface TopicLinkSourceRow { id: string; title: string; body: string; is_folder?: number }
@@ -62,7 +59,6 @@ export interface TopicTreeRow { id: string; parent_id: string | null; is_folder:
 export interface TopicMercyRow { id: string; priority: number; interval_days: number }
 export interface BlockRow { uid: string; topic_id?: string; ord: number; text: string; created_at?: number }
 export interface CardSearchRow { id: string; topic_id: string | null; front: string; back: string }
-export interface InlineCardExistingRow { id: string; sync_key: string | null; reps: number }
 export interface VocabOccurrenceRow { topic_id?: string | null; block_uid: string | null; sentence: string }
 export interface ExternalFolderRow { id: string; label: string; folder_path: string; indexed_at: number }
 

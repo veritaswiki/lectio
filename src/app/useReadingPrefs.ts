@@ -11,8 +11,6 @@ import { readStorageJson, STORAGE_KEYS, writeStorageJson } from '../lib/storage.
 export type ReadingInteractionMode = 'unified' | 'edit-first';
 export type TtsRateOption = 1 | 1.25 | 1.5;
 
-export const READING_PREFS_EVENT = CLIENT_EVENTS.readingPrefsChanged;
-
 export interface ReadingPrefs {
   interactionMode: ReadingInteractionMode;
   showUnseenVocab: boolean;

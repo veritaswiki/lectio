@@ -13,6 +13,7 @@ import {
   type LayoutConfig,
   type LayoutDensity,
 } from '../../app/useLayoutConfig.ts';
+import { useBiText } from '../../lib/i18n.ts';
 import { UiSegmentedControl, UiSwitch } from '../../ui/Primitives.tsx';
 import { Stepper } from '../../ui/Stepper.tsx';
 import type { ToastFn } from '../../ui/Toast.tsx';
@@ -38,36 +39,17 @@ export interface AppearanceSettingsPanelProps {
 
 const TYPOGRAPHY_PRESETS: ReadonlyArray<{
   id: 'standard' | 'compact' | 'wide';
-  label: string;
-  meta: string;
+  labelZh: string;
+  labelEn: string;
+  metaZh: string;
+  metaEn: string;
   measureCh: number;
   fontSize: number;
   leading: number;
 }> = [
-  {
-    id: 'standard',
-    label: '标准精读',
-    meta: '18px · 行距 1.72 · 宽 68',
-    measureCh: 68,
-    fontSize: 18,
-    leading: 1.72,
-  },
-  {
-    id: 'compact',
-    label: '紧凑阅读',
-    meta: '17px · 行距 1.65 · 宽 62',
-    measureCh: 62,
-    fontSize: 17,
-    leading: 1.65,
-  },
-  {
-    id: 'wide',
-    label: '宽幅舒展',
-    meta: '19px · 行距 1.78 · 宽 78',
-    measureCh: 78,
-    fontSize: 19,
-    leading: 1.78,
-  },
+  { id: 'standard', labelZh: '标准精读', labelEn: 'Standard', metaZh: '18px · 行距 1.72 · 宽 68', metaEn: '18px · 1.72 · 68 ch', measureCh: 68, fontSize: 18, leading: 1.72 },
+  { id: 'compact', labelZh: '紧凑阅读', labelEn: 'Compact', metaZh: '17px · 行距 1.65 · 宽 62', metaEn: '17px · 1.65 · 62 ch', measureCh: 62, fontSize: 17, leading: 1.65 },
+  { id: 'wide', labelZh: '宽幅舒展', labelEn: 'Wide', metaZh: '19px · 行距 1.78 · 宽 78', metaEn: '19px · 1.78 · 78 ch', measureCh: 78, fontSize: 19, leading: 1.78 },
 ];
 
 export function AppearanceSettingsPanel({
@@ -87,6 +69,7 @@ export function AppearanceSettingsPanel({
   toast,
 }: AppearanceSettingsPanelProps) {
   const { isSearching, matchedIds, showItem, hitClass } = search;
+  const L = useBiText();
 
   const [appearanceAdvOpen, setAppearanceAdvOpen] = useState(() => readFontFamily === 'custom');
   const [fontSize, setFontSize] = useState(() => Math.round(telemetry.read_font_size));
@@ -129,22 +112,22 @@ export function AppearanceSettingsPanel({
       {groupBanner}
 
       {showBasic && (
-        <section className="settings-group" aria-label="基础外观与排版">
+        <section className="settings-group" aria-label={L('基础外观与排版', 'Appearance & Typography')}>
           {showItem('appearance.theme') && (
             <div className={`settings-row${hitClass('appearance.theme')}`}>
               <div className="settings-row-info">
-                <strong>色彩主题</strong>
-                <small>石纸浅色与深海暗色，长时间阅读更舒适</small>
+                <strong>{L('色彩主题', 'Color Theme')}</strong>
+                <small>{L('石纸浅色与深海暗色，长时间阅读更舒适', 'Warm stone light and deep sea dark for calm long-form reading')}</small>
               </div>
               <div className="settings-row-ctrl">
                 <UiSegmentedControl<ThemeMode>
                   value={theme}
                   onValueChange={onThemeChange}
-                  aria-label="色彩主题"
+                  aria-label={L('色彩主题', 'Color Theme')}
                   options={[
-                    { value: 'auto', label: '跟随系统' },
-                    { value: 'light', label: '石纸浅色' },
-                    { value: 'dark', label: '深海暗色' },
+                    { value: 'auto', label: L('跟随系统', 'System') },
+                    { value: 'light', label: L('石纸浅色', 'Stone Light') },
+                    { value: 'dark', label: L('深海暗色', 'Deep Dark') },
                   ]}
                 />
               </div>
@@ -154,15 +137,17 @@ export function AppearanceSettingsPanel({
           {showItem('appearance.presets') && (
             <div className={`settings-row is-stack-sm${hitClass('appearance.presets')}`}>
               <div className="settings-row-info">
-                <strong>常用排版预设</strong>
-                <small>一键套用字号、行距与每行宽度，省去逐项微调</small>
+                <strong>{L('常用排版预设', 'Typography Presets')}</strong>
+                <small>{L('一键套用字号、行距与每行宽度，省去逐项微调', 'Apply balanced font size, line height, and line measure in one click')}</small>
               </div>
-              <div className="settings-preset-strip" role="group" aria-label="常用排版预设">
+              <div className="settings-preset-strip" role="group" aria-label={L('常用排版预设', 'Typography Presets')}>
                 {TYPOGRAPHY_PRESETS.map((preset) => {
                   const isActive =
                     layout.proseMeasureCh === preset.measureCh &&
                     fontSize === preset.fontSize &&
                     Math.abs(leading - preset.leading) < 0.02;
+                  const presetLabel = L(preset.labelZh, preset.labelEn);
+                  const presetMeta = L(preset.metaZh, preset.metaEn);
                   return (
                     <button
                       key={preset.id}
@@ -177,11 +162,11 @@ export function AppearanceSettingsPanel({
                           read_font_size: preset.fontSize,
                           read_leading: preset.leading,
                         });
-                        toast(`已应用「${preset.label}」排版预设`);
+                        toast(L(`已应用「${presetLabel}」排版预设`, `Applied "${presetLabel}" typography preset`));
                       }}
                     >
-                      <strong>{preset.label}</strong>
-                      <span className="mono">{preset.meta}</span>
+                      <strong>{presetLabel}</strong>
+                      <span className="mono">{presetMeta}</span>
                     </button>
                   );
                 })}
@@ -192,14 +177,14 @@ export function AppearanceSettingsPanel({
           {showItem('appearance.typography') && (
             <div className={`settings-row is-stack-sm${hitClass('appearance.typography')}`}>
               <div className="settings-row-info">
-                <strong>字号、行距与每行宽度</strong>
-                <small>按习惯微调字号、行距与每行宽度</small>
+                <strong>{L('字号、行距与每行宽度', 'Font Size, Leading & Measure')}</strong>
+                <small>{L('按习惯微调字号、行距与每行宽度', 'Fine-tune prose font size, line height, and reading width')}</small>
               </div>
               <div className="settings-stepper-trio">
                 <div className="settings-stepper-cell">
-                  <span className="settings-stepper-lbl">字号</span>
+                  <span className="settings-stepper-lbl">{L('字号', 'Size')}</span>
                   <Stepper
-                    label="正文字号"
+                    label={L('正文字号', 'Body font size')}
                     value={fontSize}
                     min={15}
                     max={24}
@@ -212,9 +197,9 @@ export function AppearanceSettingsPanel({
                   />
                 </div>
                 <div className="settings-stepper-cell">
-                  <span className="settings-stepper-lbl">行距</span>
+                  <span className="settings-stepper-lbl">{L('行距', 'Leading')}</span>
                   <Stepper
-                    label="正文行距"
+                    label={L('正文行距', 'Line height')}
                     value={leading}
                     min={1.5}
                     max={2.2}
@@ -228,9 +213,9 @@ export function AppearanceSettingsPanel({
                   />
                 </div>
                 <div className="settings-stepper-cell">
-                  <span className="settings-stepper-lbl">行宽</span>
+                  <span className="settings-stepper-lbl">{L('行宽', 'Measure')}</span>
                   <Stepper
-                    label="每行宽度"
+                    label={L('每行宽度', 'Line width')}
                     value={layout.proseMeasureCh}
                     min={PROSE_MEASURE_MIN}
                     max={PROSE_MEASURE_MAX}
@@ -246,18 +231,18 @@ export function AppearanceSettingsPanel({
           {showItem('appearance.density') && (
             <div className={`settings-row${hitClass('appearance.density')}`}>
               <div className="settings-row-info">
-                <strong>界面密度</strong>
-                <small>调节列表与工具栏的疏密程度</small>
+                <strong>{L('界面密度', 'Interface Density')}</strong>
+                <small>{L('调节列表与工具栏的疏密程度', 'Adjust spacing across lists and toolbars')}</small>
               </div>
               <div className="settings-row-ctrl">
                 <UiSegmentedControl<LayoutDensity>
                   value={layout.density}
                   onValueChange={(d) => onUpdateLayout({ density: d })}
-                  aria-label="界面密度"
+                  aria-label={L('界面密度', 'Interface Density')}
                   options={[
-                    { value: 'compact', label: '紧凑' },
-                    { value: 'comfortable', label: '舒适' },
-                    { value: 'relaxed', label: '宽松' },
+                    { value: 'compact', label: L('紧凑', 'Compact') },
+                    { value: 'comfortable', label: L('舒适', 'Comfortable') },
+                    { value: 'relaxed', label: L('宽松', 'Relaxed') },
                   ]}
                 />
               </div>
@@ -294,9 +279,9 @@ export function AppearanceSettingsPanel({
         >
           <summary className="settings-advanced-summary">
             <ChevronRight size={15} strokeWidth={1.75} className="settings-advanced-chevron" />
-            <span className="settings-advanced-title">高级选项</span>
+            <span className="settings-advanced-title">{L('高级选项', 'Advanced Options')}</span>
             <span className="settings-advanced-caption">
-              自定义字体、界面整体缩放与顶部文档标签栏
+              {L('自定义字体、界面整体缩放与顶部文档标签栏', 'Custom fonts, UI zoom scale, and top document tabs')}
             </span>
           </summary>
 
@@ -317,11 +302,11 @@ export function AppearanceSettingsPanel({
             {showItem('appearance.uiScale') && (
               <div className={`settings-row${hitClass('appearance.uiScale')}`}>
                 <div className="settings-row-info">
-                  <strong>界面整体缩放</strong>
-                  <small>按比例放大或缩小按钮、侧栏与面板尺寸</small>
+                  <strong>{L('界面整体缩放', 'UI Zoom Scale')}</strong>
+                  <small>{L('按比例放大或缩小按钮、侧栏与面板尺寸', 'Scale buttons, sidebars, and panels proportionally')}</small>
                 </div>
                 <Stepper
-                  label="界面缩放"
+                  label={L('界面缩放', 'UI scale')}
                   value={uiScalePct}
                   min={85}
                   max={140}
@@ -338,13 +323,13 @@ export function AppearanceSettingsPanel({
             {showItem('appearance.docTabs') && (
               <div className={`settings-row${hitClass('appearance.docTabs')}`}>
                 <div className="settings-row-info">
-                  <strong>顶部多文档标签栏</strong>
-                  <small>默认关闭，需要同时在多篇文章间来回切换时可开启</small>
+                  <strong>{L('顶部多文档标签栏', 'Top Document Tab Bar')}</strong>
+                  <small>{L('默认关闭，需要同时在多篇文章间来回切换时可开启', 'Off by default; enable when switching rapidly between multiple documents')}</small>
                 </div>
                 <UiSwitch
                   checked={layout.showDocTabs}
                   onCheckedChange={(checked) => onUpdateLayout({ showDocTabs: checked })}
-                  aria-label="显示顶部多文档标签栏"
+                  aria-label={L('显示顶部多文档标签栏', 'Show top document tab bar')}
                 />
               </div>
             )}

@@ -100,10 +100,6 @@ export function getDictLookupLruSize(ctx: StoreContext): number {
   return dictMemLruByCtx.get(ctx)?.size ?? 0;
 }
 
-export function clearDictLookupLru(ctx: StoreContext): void {
-  dictMemLruByCtx.get(ctx)?.clear();
-}
-
 const SINGLE_ENGLISH_WORD_RE = /^[a-z][a-z'-]*$/i;
 
 export interface OnlineDictLookupOptions {

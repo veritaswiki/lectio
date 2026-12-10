@@ -6,22 +6,26 @@ import {
   isLocalSingleUserMode,
   requiresHostedSignIn,
 } from '../../shared/runtimeMode.ts';
-import type { AuthStatusPayload } from '../../shared/types.ts';
+import type { AuthStatusPayload, BootstrapPayload } from '../../shared/types.ts';
 import { api, setUnauthorizedHandler } from '../api/client.ts';
+import { readStorageString, STORAGE_KEYS } from '../lib/storage.ts';
 import { errorMessage } from '../ui/Formatters.ts';
 import type { ToastFn } from '../ui/Toast.tsx';
+import { resolveWorkspaceHash } from './moduleRegistry.ts';
 
 export interface UseAuthStateOptions {
   toast: ToastFn;
   onResetWorkspace: () => void;
+  onBootstrapPayload: (payload: BootstrapPayload) => void;
   onAuthenticatedBootstrap: (opts?: { fromLogin?: boolean }) => void;
   onGuestPreviewBootstrap: () => void;
-  onBootstrapError: (message: string) => void;
+  onBootstrapError: (err: unknown, message: string) => void;
 }
 
 export function useAuthState({
   toast,
   onResetWorkspace,
+  onBootstrapPayload,
   onAuthenticatedBootstrap,
   onGuestPreviewBootstrap,
   onBootstrapError,
@@ -35,12 +39,14 @@ export function useAuthState({
 
   const callbacksRef = useRef({
     onResetWorkspace,
+    onBootstrapPayload,
     onAuthenticatedBootstrap,
     onGuestPreviewBootstrap,
     onBootstrapError,
   });
   callbacksRef.current = {
     onResetWorkspace,
+    onBootstrapPayload,
     onAuthenticatedBootstrap,
     onGuestPreviewBootstrap,
     onBootstrapError,
@@ -94,22 +100,30 @@ export function useAuthState({
     let alive = true;
     void (async () => {
       try {
-        const status = await api.getAuthMe();
+        const initialMode = resolveWorkspaceHash(window.location.hash);
+        const wantFullStream = initialMode === 'memory';
+        const payload = await api.getBootstrap({
+          horizon_sec: 0,
+          active_topic_id: readStorageString(STORAGE_KEYS.activeDocId),
+          include_bodies: false,
+          compact_stream: !wantFullStream,
+          include_cards: false,
+          include_extracts: false,
+          stream_limit: wantFullStream ? 240 : undefined,
+          reading_queue_limit: 200,
+        });
         if (!alive) return;
+        const status = payload.auth;
         setAuthStatus(status);
         setAuthChecking(false);
-        if (!requiresHostedSignIn(status)) {
-          callbacksRef.current.onAuthenticatedBootstrap({ fromLogin: false });
-        } else {
-          callbacksRef.current.onGuestPreviewBootstrap();
-          if (!isGuestPreviewMode(status)) {
-            setAuthModalOpen(true);
-          }
+        callbacksRef.current.onBootstrapPayload(payload);
+        if (requiresHostedSignIn(status) && !isGuestPreviewMode(status)) {
+          setAuthModalOpen(true);
         }
       } catch (err: unknown) {
         if (!alive) return;
         setAuthChecking(false);
-        callbacksRef.current.onBootstrapError(errorMessage(err, '无法连接 Lectio 服务'));
+        callbacksRef.current.onBootstrapError(err, errorMessage(err, '无法连接 Lectio 服务'));
       }
     })();
     return () => {

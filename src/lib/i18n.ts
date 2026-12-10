@@ -255,6 +255,11 @@ export function useUiLocale(): UiLocale {
   return useSyncExternalStore(subscribeUiLocale, getUiLocale, () => 'zh-CN');
 }
 
+export function useBiText(): (zh: string, en: string) => string {
+  const locale = useUiLocale();
+  return locale === 'en' ? (_zh, en) => en : (zh) => zh;
+}
+
 export function useWorkspaceCopy() {
   const locale = useUiLocale();
   return WORKSPACE_COPY[locale];
