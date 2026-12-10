@@ -18,6 +18,7 @@ import { extractWikiLinks } from '../../../shared/parser.ts';
 import type { AtomicNote, Card, OutlinerNode, Topic } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
 import type { ReviewScope } from '../../app/workspaceTypes.ts';
+import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import { errorMessage, truncate } from '../../ui/Formatters.ts';
 import type { ToastFn } from '../../ui/Toast.tsx';
 import { usePinboard } from '../pinboard/PinboardContext.tsx';
@@ -37,6 +38,11 @@ export interface OutlinerWorkspaceProps {
   docTitle: string;
   docKind: 'note' | 'topic';
   initialMarkdown?: string;
+  initialNodes?: OutlinerNode[];
+  initialRefCounts?: Record<string, number>;
+  skipInitialFetch?: boolean;
+  isVirtualDoc?: boolean;
+  onMaterializeDoc?: () => Promise<string | null>;
   topics: readonly Topic[];
   notes: readonly AtomicNote[];
   cards: readonly Card[];
@@ -52,6 +58,11 @@ export function OutlinerWorkspace({
   docTitle,
   docKind,
   initialMarkdown = '',
+  initialNodes,
+  initialRefCounts,
+  skipInitialFetch = false,
+  isVirtualDoc = false,
+  onMaterializeDoc,
   topics,
   notes,
   cards,
@@ -61,17 +72,27 @@ export function OutlinerWorkspace({
   onRefreshSnapshot,
   toast,
 }: OutlinerWorkspaceProps) {
+  const olCopy = useWorkspaceCopy().outliner;
   const pinboard = usePinboard();
   const [state, dispatch] = useReducer(outlinerReducer, undefined, () =>
-    createInitialOutlinerState(docId, parseMarkdownToOutliner(docId, initialMarkdown)),
+    createInitialOutlinerState(
+      docId,
+      initialNodes && initialNodes.length > 0 ? initialNodes : parseMarkdownToOutliner(docId, initialMarkdown),
+    ),
   );
-  const [refCounts, setRefCounts] = useState<Record<string, number>>({});
+  const [refCounts, setRefCounts] = useState<Record<string, number>>(() => initialRefCounts ?? {});
   const [blockRefHits, setBlockRefHits] = useState<OutlinerNode[]>([]);
   const saveTimerRef = useRef<number | null>(null);
   const hydratingRef = useRef(true);
   const ctrlCChordAtRef = useRef<number>(0);
   const initialMarkdownRef = useRef(initialMarkdown);
   initialMarkdownRef.current = initialMarkdown;
+  const initialNodesRef = useRef(initialNodes);
+  initialNodesRef.current = initialNodes;
+  const initialRefCountsRef = useRef(initialRefCounts);
+  initialRefCountsRef.current = initialRefCounts;
+  const skipInitialFetchRef = useRef(skipInitialFetch);
+  skipInitialFetchRef.current = skipInitialFetch;
   const activeDocIdRef = useRef(docId);
   activeDocIdRef.current = docId;
 
@@ -85,6 +106,17 @@ export function OutlinerWorkspace({
   }, []);
 
   useEffect(() => {
+    if (skipInitialFetchRef.current) {
+      const preset = initialNodesRef.current;
+      const nodes =
+        preset && preset.length > 0
+          ? preset
+          : parseMarkdownToOutliner(docId, initialMarkdownRef.current);
+      dispatch({ type: 'LOAD_NODES', docId, nodes });
+      setRefCounts(initialRefCountsRef.current ?? {});
+      hydratingRef.current = false;
+      return;
+    }
     let active = true;
     hydratingRef.current = true;
     void api
@@ -113,16 +145,28 @@ export function OutlinerWorkspace({
 
   const persistNodes = useCallback(
     async (nodesToSave: OutlinerNode[]) => {
-      const targetDocId = docId;
+      let targetDocId = docId;
       dispatch({ type: 'SET_SAVE_STATE', saveState: 'saving' });
       try {
-        const res = await api.saveOutlinerDoc(targetDocId, nodesToSave);
+        if (isVirtualDoc && onMaterializeDoc) {
+          const realId = await onMaterializeDoc();
+          if (!realId) {
+            dispatch({ type: 'SET_SAVE_STATE', saveState: 'error' });
+            return;
+          }
+          targetDocId = realId;
+          activeDocIdRef.current = realId;
+        }
+        const normalizedNodes = nodesToSave.map((n) =>
+          n.doc_id === targetDocId ? n : { ...n, doc_id: targetDocId },
+        );
+        const res = await api.saveOutlinerDoc(targetDocId, normalizedNodes);
         if (activeDocIdRef.current === targetDocId) {
           onMarkdownSaved?.(serializeOutlinerToMarkdown(res.nodes));
           dispatch({ type: 'SET_SAVE_STATE', saveState: 'saved' });
           void refreshRefCounts(targetDocId);
         }
-        if (res.synced_cards_count > 0) void onRefreshSnapshot();
+        if (res.synced_cards_count > 0 || isVirtualDoc) void onRefreshSnapshot();
       } catch (err: unknown) {
         if (activeDocIdRef.current === targetDocId) {
           dispatch({ type: 'SET_SAVE_STATE', saveState: 'error' });
@@ -130,7 +174,7 @@ export function OutlinerWorkspace({
         }
       }
     },
-    [docId, onMarkdownSaved, onRefreshSnapshot, refreshRefCounts, toast],
+    [docId, isVirtualDoc, onMarkdownSaved, onMaterializeDoc, onRefreshSnapshot, refreshRefCounts, toast],
   );
 
   useEffect(() => {
@@ -437,6 +481,7 @@ export function OutlinerWorkspace({
         hideViewModeToggle={docKind === 'topic'}
         focusMode={state.focusMode}
         saveState={state.saveState}
+        isVirtualDoc={isVirtualDoc}
         attrCount={detectedAttrs.length}
         canUndo={state.undoStack.length > 0}
         canReviewBranch={Boolean(onStartScopedReview)}
@@ -574,8 +619,8 @@ export function OutlinerWorkspace({
       )}
 
       <footer className="ol-footer mono">
-        <span>按 E 编辑当前块 · Tab 缩进</span>
-        <span className="ol-footer-count tabular-nums">{state.nodes.length} 块</span>
+        <span>{olCopy.footerHint}</span>
+        <span className="ol-footer-count tabular-nums">{olCopy.footerBlocks(state.nodes.length)}</span>
       </footer>
     </section>
   );

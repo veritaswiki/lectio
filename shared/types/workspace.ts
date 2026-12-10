@@ -11,6 +11,7 @@ import type {
   SchedulerMode,
   Topic,
 } from './core.ts';
+import type { DocReferencesResult, OutlinerNode } from './media.ts';
 import type { StreamQueuePayload } from './memory.ts';
 
 /** ⌘K 内容搜索：三类命中各自带 id / 标题 / 上下文片段 */
@@ -193,5 +194,22 @@ export interface VaultUrlClipResult {
   extracted_chars: number;
   site_name: string;
   author: string;
+}
+
+export interface DailyBundlePayload {
+  iso_date: string;
+  note: AtomicNote | null;
+  is_virtual: boolean;
+  virtual_title: string;
+  virtual_markdown: string;
+  outliner_nodes: OutlinerNode[];
+  references: DocReferencesResult;
+  ref_counts: Record<string, number>;
+  daily_stream: {
+    extracts: Extract[];
+    notes: AtomicNote[];
+    cards: Card[];
+  };
+  recent_daily_notes: AtomicNote[];
 }
 

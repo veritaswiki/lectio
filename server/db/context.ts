@@ -162,6 +162,7 @@ export class StoreContext {
   readonly httpResponseCache = new Map<string, HttpResponseCacheEntry>();
   mutationVersion = 0;
   predictionEpoch = 0;
+  dictCacheEpoch = 0;
   predictionCache: PredictionCache | null = null;
   analyticsCache: AnalyticsCacheEntry | null = null;
   ftsReady: boolean | null = null;
@@ -289,6 +290,9 @@ export class StoreContext {
 
   execRun(sql: string, ...params: SqlParam[]): void {
     this.stmt(sql).run(...params);
+    if (sql.includes('dict_cache')) {
+      this.dictCacheEpoch += 1;
+    }
   }
 
   inTransaction<T>(fn: () => T): T {
@@ -461,6 +465,7 @@ export class StoreContext {
 
   invalidateCache(): void {
     this.mutationVersion += 1;
+    this.dictCacheEpoch += 1;
     this.staticCache = null;
     this.summaryStaticCache = null;
     this.topicsCache = null;

@@ -27,6 +27,7 @@ import type {
 } from '../../../shared/types.ts';
 import type { ElementParametersTarget } from '../../app/ElementParametersDialog.tsx';
 import type { MoveElementTarget } from '../../app/MoveElementDialog.tsx';
+import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import { fmtCompactInterval } from '../../ui/Formatters.ts';
 import { UiPopover, UiPopoverContent, UiPopoverTrigger } from '../../ui/Primitives.tsx';
 import type { InsightTab } from './ReviewInsightDrawer.tsx';
@@ -268,16 +269,23 @@ export function ReviewCardActions({
   onRunUndo,
   onSelectInsightTab,
 }: ReviewCardActionsProps) {
+  const memCopy = useWorkspaceCopy().memory;
+  const ratingLabels: Record<ReviewRating, string> = {
+    1: memCopy.again,
+    2: memCopy.hard,
+    3: memCopy.good,
+    4: memCopy.easy,
+  };
   const undoGhostBtn = effectiveCanUndo ? (
     <button
       type="button"
       className="mem-ghost-btn"
       disabled={submitting}
-      title="撤销上一步操作 (⌘Z)"
+      title={`${memCopy.undoBtn} (⌘Z)`}
       onClick={() => void onRunUndo()}
     >
       <RotateCcw size={12} strokeWidth={1.75} />
-      <span>撤销</span>
+      <span>{memCopy.undoBtn}</span>
       <kbd className="mono mem-kbd-hint">⌘Z</kbd>
     </button>
   ) : null;
@@ -292,7 +300,7 @@ export function ReviewCardActions({
               className="btn btn-accent-solid mem-reveal-btn"
               onClick={onReveal}
             >
-              <span>揭示答案</span>
+              <span>{memCopy.revealAnswer}</span>
               <kbd className="mono mem-kbd-hint">Space</kbd>
             </button>
           </div>
@@ -306,30 +314,24 @@ export function ReviewCardActions({
                 <button
                   type="button"
                   className={`mem-ghost-btn${hintLevel > 0 ? ' is-on' : ''}`}
-                  title={
-                    hintLevel === 0
-                      ? '渐进提示：首字骨架 (H)'
-                      : hintLevel === 1
-                        ? '再按一次显示语境线索 (H)'
-                        : '已显示完整渐进提示'
-                  }
+                  title={`${memCopy.hintBtn} (H)`}
                   aria-pressed={hintLevel > 0}
                   disabled={hintLevel >= 2}
                   onClick={onAdvanceHint}
                 >
                   <Lightbulb size={12} strokeWidth={1.75} />
-                  <span>{hintLevel === 0 ? '提示' : hintLevel === 1 ? '更多提示' : '已提示'}</span>
+                  <span>{memCopy.hintBtn}</span>
                   <kbd className="mono mem-kbd-hint">H</kbd>
                 </button>
                 <button
                   type="button"
                   className={`mem-ghost-btn${typeCheckEnabled ? ' is-on' : ''}`}
-                  title="开启默写核对模式 (T)"
+                  title={`${memCopy.typeCheckBtn} (T)`}
                   aria-pressed={typeCheckEnabled}
                   onClick={onToggleTypeCheck}
                 >
                   <Keyboard size={12} strokeWidth={1.75} />
-                  <span>默写核对</span>
+                  <span>{memCopy.typeCheckBtn}</span>
                   <kbd className="mono mem-kbd-hint">T</kbd>
                 </button>
               </>
@@ -337,21 +339,21 @@ export function ReviewCardActions({
             <button
               type="button"
               className="mem-ghost-btn"
-              title="本轮跳过：移至队尾稍后再答，不影响 FSRS/RWKV 调度 (S)"
+              title={`${memCopy.skipBtn} (S)`}
               onClick={onSkipCard}
             >
               <SkipForward size={12} strokeWidth={1.75} />
-              <span>跳过</span>
+              <span>{memCopy.skipBtn}</span>
               <kbd className="mono mem-kbd-hint">S</kbd>
             </button>
             <button
               type="button"
               className={`mem-ghost-btn${intervalPickerOpen ? ' is-on' : ''}`}
-              title="选间隔重排（Ctrl+J / J）：在不破坏记忆稳定度的前提下选择下次复习间隔"
+              title={`${memCopy.scheduleBtn} (J)`}
               onClick={onToggleIntervalPicker}
             >
               <CalendarClock size={12} strokeWidth={1.75} />
-              <span>选间隔</span>
+              <span>{memCopy.scheduleBtn}</span>
               <kbd className="mono mem-kbd-hint">J</kbd>
             </button>
             {undoGhostBtn}
@@ -361,17 +363,16 @@ export function ReviewCardActions({
         <div className="mem-rate-stack">
           <div className="mem-rate-row">
             {gradeMode === 'binary' ? (
-              <div className="mem-rate-grid is-binary" role="group" aria-label="极简二档评分">
+              <div className="mem-rate-grid is-binary" role="group" aria-label={memCopy.heading}>
                 <button
                   type="button"
                   className={`mem-rate-btn tone-again is-binary-btn${pressedRating === 1 || pressedRating === 2 ? ' is-kbd-press' : ''}`}
                   disabled={submitting}
-                  title="不知道 / 没想起：重学并自动加入错题巩固队列 (1 / 2)"
                   onClick={() => void onSubmitRating(mapBinaryGradeToRating('bad'))}
                 >
                   <span className="mem-rate-main">
                     <X size={14} strokeWidth={2} />
-                    <span>不知道</span>
+                    <span>{memCopy.forgot}</span>
                     <kbd className="mono mem-kbd-hint">1</kbd>
                   </span>
                   <span className="mem-rate-interval mono">
@@ -382,12 +383,11 @@ export function ReviewCardActions({
                   type="button"
                   className={`mem-rate-btn tone-good is-binary-btn${pressedRating === 3 || pressedRating === 4 ? ' is-kbd-press' : ''}`}
                   disabled={submitting}
-                  title="知道 / 记得：按算法推进间隔并移出错题巩固队列 (Enter / 3 / 4)"
                   onClick={() => void onSubmitRating(mapBinaryGradeToRating('good'))}
                 >
                   <span className="mem-rate-main">
                     <Check size={14} strokeWidth={2} />
-                    <span>知道</span>
+                    <span>{memCopy.remembered}</span>
                     <kbd className="mono mem-kbd-hint">Enter</kbd>
                   </span>
                   <span className="mem-rate-interval mono">
@@ -396,7 +396,7 @@ export function ReviewCardActions({
                 </button>
               </div>
             ) : (
-              <div className="mem-rate-grid" role="group" aria-label="记忆评分">
+              <div className="mem-rate-grid" role="group" aria-label={memCopy.heading}>
                 {RATINGS.map((r) => {
                   const previewOpt = ratingPreview?.options[r.rating] ?? null;
                   return (
@@ -409,11 +409,11 @@ export function ReviewCardActions({
                     >
                       <span className="mem-rate-main">
                         <kbd className="mono mem-kbd-hint">{r.keyHint}</kbd>
-                        <span>{r.label}</span>
+                        <span>{ratingLabels[r.rating]}</span>
                       </span>
                       {drillMode === 'final_drill' ? (
                         <span className="mem-rate-interval mono">
-                          {r.rating >= 3 ? '出列' : '队尾重练'}
+                          {r.rating >= 3 ? '✓' : '↻'}
                         </span>
                       ) : (
                         previewOpt && (
@@ -432,22 +432,21 @@ export function ReviewCardActions({
             <button
               type="button"
               className={`mem-ghost-btn${intervalPickerOpen ? ' is-on' : ''}`}
-              title="选间隔重排（Ctrl+J / J）"
+              title={`${memCopy.scheduleBtn} (J)`}
               onClick={onToggleIntervalPicker}
             >
               <CalendarClock size={12} strokeWidth={1.75} />
-              <span>选间隔</span>
+              <span>{memCopy.scheduleBtn}</span>
               <kbd className="mono mem-kbd-hint">J</kbd>
             </button>
             {!focusScreen && (
               <button
                 type="button"
                 className="mem-ghost-btn"
-                title="查看遗忘曲线与跨卡涟漪"
                 onClick={() => onSelectInsightTab('curve')}
               >
                 <TrendingUp size={12} strokeWidth={1.75} />
-                <span>遗忘曲线</span>
+                <span>{memCopy.insightBtn}</span>
               </button>
             )}
             {undoGhostBtn}

@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type { Card, MemoryAnalyticsPayload, WorkspaceSnapshot } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
 import type { PushLocalUndoInput, ReviewScope, WorkspaceMode } from '../../app/useStore.ts';
+import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import { errorMessage } from '../../ui/Formatters.ts';
 import { UiSegmentedControl } from '../../ui/Primitives.tsx';
 import { CardLibrarySkeleton, FlashcardSkeleton } from '../../ui/Skeleton.tsx';
@@ -81,6 +82,7 @@ export function MemoryView({
   onPushLocalUndo,
   toast,
 }: MemoryViewProps) {
+  const memCopy = useWorkspaceCopy().memory;
   const [internalSubMode, setInternalSubMode] = useState<MemorySubMode>('stream');
   const subMode = controlledSubMode ?? internalSubMode;
   const setSubMode = useCallback(
@@ -227,18 +229,18 @@ export function MemoryView({
 
   return (
     <div className={`mem-workspace${visibleSubMode === 'stream' ? ' is-stream' : ''}`}>
-      <h1 className="sr-only">记忆工作台</h1>
+      <h1 className="sr-only">{memCopy.heading}</h1>
       <header className={`mem-head is-stream${visibleSubMode !== 'stream' ? ' has-divider' : ''}`}>
         <UiSegmentedControl<VisibleMemorySubMode>
           value={visibleSubMode}
           onValueChange={handleSwitchMode}
-          aria-label="记忆工作台子模式"
+          aria-label={memCopy.heading}
           size="sm"
           className="mem-mode-seg"
           options={[
-            { value: 'stream', label: '记忆流' },
-            { value: 'planner', label: '规划与节律' },
-            { value: 'library', label: '卡片总库' },
+            { value: 'stream', label: memCopy.subStream },
+            { value: 'planner', label: memCopy.subPlanner },
+            { value: 'library', label: memCopy.subLibrary },
           ]}
         />
       </header>

@@ -28,6 +28,81 @@ export {
 
 export const DEFAULT_DICT_TIMEOUT_MS = 2800;
 export const DEFAULT_DICT_CACHE_TTL_MS = 30 * DAY_MS;
+export const DICT_LOOKUP_LRU_MAX = 512;
+const DICT_MISS_LRU_TTL_MS = 5 * 60 * 1000;
+
+interface DictMemLruEntry {
+  hint: VocabDictHint | null;
+  storedAt: number;
+  ttlMs: number;
+  epoch: number;
+}
+
+const dictMemLruByCtx = new WeakMap<StoreContext, Map<string, DictMemLruEntry>>();
+
+function getDictMemLru(ctx: StoreContext): Map<string, DictMemLruEntry> {
+  let map = dictMemLruByCtx.get(ctx);
+  if (!map) {
+    map = new Map<string, DictMemLruEntry>();
+    dictMemLruByCtx.set(ctx, map);
+  }
+  return map;
+}
+
+function readDictMemLru(
+  ctx: StoreContext,
+  key: string,
+  ttlMs: number,
+): { hit: true; hint: VocabDictHint | null } | { hit: false } {
+  const map = dictMemLruByCtx.get(ctx);
+  if (!map) return { hit: false };
+  const entry = map.get(key);
+  if (!entry) return { hit: false };
+  if (entry.epoch !== ctx.dictCacheEpoch) {
+    map.delete(key);
+    return { hit: false };
+  }
+  const effectiveTtl = entry.hint ? Math.min(entry.ttlMs, ttlMs > 0 ? ttlMs : entry.ttlMs) : entry.ttlMs;
+  if (effectiveTtl > 0 && Date.now() - entry.storedAt > effectiveTtl) {
+    map.delete(key);
+    return { hit: false };
+  }
+  map.delete(key);
+  map.set(key, entry);
+  return { hit: true, hint: entry.hint ? { ...entry.hint, cached: true } : null };
+}
+
+function writeDictMemLru(
+  ctx: StoreContext,
+  key: string,
+  hint: VocabDictHint | null,
+  ttlMs: number,
+): void {
+  const map = getDictMemLru(ctx);
+  if (map.has(key)) {
+    map.delete(key);
+  } else {
+    while (map.size >= DICT_LOOKUP_LRU_MAX) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
+  map.set(key, {
+    hint: hint ? { ...hint, cached: true } : null,
+    storedAt: Date.now(),
+    ttlMs: hint ? ttlMs : DICT_MISS_LRU_TTL_MS,
+    epoch: ctx.dictCacheEpoch,
+  });
+}
+
+export function getDictLookupLruSize(ctx: StoreContext): number {
+  return dictMemLruByCtx.get(ctx)?.size ?? 0;
+}
+
+export function clearDictLookupLru(ctx: StoreContext): void {
+  dictMemLruByCtx.get(ctx)?.clear();
+}
 
 const SINGLE_ENGLISH_WORD_RE = /^[a-z][a-z'-]*$/i;
 
@@ -280,10 +355,16 @@ export async function lookupDictHintOnline(
   const ttlMs = opts.ttlMs ?? DEFAULT_DICT_CACHE_TTL_MS;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_DICT_TIMEOUT_MS;
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch;
+  const memKey = `${lang}:${normalized}`;
 
   if (!opts.skipCache) {
+    const memHit = readDictMemLru(ctx, memKey, ttlMs);
+    if (memHit.hit) return memHit.hint;
     const freshCached = readCachedDictHint(ctx, normalized, lang, { ttlMs });
-    if (freshCached) return freshCached;
+    if (freshCached) {
+      writeDictMemLru(ctx, memKey, freshCached, ttlMs);
+      return freshCached;
+    }
   }
 
   const runLookup = async (): Promise<VocabDictHint | null> => {
@@ -346,16 +427,27 @@ export async function lookupDictHintOnline(
       const merged = mergeDictResults(onlineResults, { query: normalized, lang, offline });
       if (merged && ((merged.senses && merged.senses.length > 0) || merged.glosses.length > 0)) {
         writeCachedDictHint(ctx, normalized, lang, merged);
+        writeDictMemLru(ctx, memKey, merged, ttlMs);
         return { ...merged, cached: false };
       }
 
-      if (staleCached) return { ...staleCached, cached: true };
+      if (staleCached) {
+        writeDictMemLru(ctx, memKey, staleCached, DICT_MISS_LRU_TTL_MS);
+        return { ...staleCached, cached: true };
+      }
       const offlineMerged = mergeDictResults([], { query: normalized, lang, offline });
-      return offlineMerged ? { ...offlineMerged, cached: false } : null;
+      const offlineRes = offlineMerged ? { ...offlineMerged, cached: false } : null;
+      writeDictMemLru(ctx, memKey, offlineRes, DICT_MISS_LRU_TTL_MS);
+      return offlineRes;
     } catch {
-      if (staleCached) return { ...staleCached, cached: true };
+      if (staleCached) {
+        writeDictMemLru(ctx, memKey, staleCached, DICT_MISS_LRU_TTL_MS);
+        return { ...staleCached, cached: true };
+      }
       const offlineMerged = mergeDictResults([], { query: normalized, lang, offline });
-      return offlineMerged ? { ...offlineMerged, cached: false } : null;
+      const offlineRes = offlineMerged ? { ...offlineMerged, cached: false } : null;
+      writeDictMemLru(ctx, memKey, offlineRes, DICT_MISS_LRU_TTL_MS);
+      return offlineRes;
     }
   };
 

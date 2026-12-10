@@ -1,11 +1,4 @@
-import {
-  ArrowUpRight,
-  BookOpen,
-  Loader2,
-  Save,
-  Sparkles,
-  Volume2,
-} from 'lucide-react';
+import { Save, Sparkles, Volume2 } from 'lucide-react';
 import {
   type Ref,
   useCallback,
@@ -15,12 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import {
-  ALL_POS_STYLE_GROUPS,
-  normalizePosShort,
-  POS_STYLE_META,
-  posShortToStyleGroup,
-} from '../../../shared/posTagger.ts';
+import { normalizePosShort, posShortToStyleGroup } from '../../../shared/posTagger.ts';
 import type {
   Topic,
   VocabDictHint,
@@ -38,9 +26,9 @@ import {
 } from '../../../shared/vocab.ts';
 import { lookupOfflineDict } from '../../../shared/vocabDict.ts';
 import { api } from '../../api/client.ts';
+import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import { playDictAudioOrSpeak, speakText } from '../../lib/speech.ts';
 import { errorMessage, fmtAgo } from '../../ui/Formatters.ts';
-import { UiSegmentedControl } from '../../ui/Primitives.tsx';
 import type { ToastFn } from '../../ui/Toast.tsx';
 import { LexiconDictHintsBlock, LexiconOccurrencesBlock, LexiconPosAndMastery } from './LexiconWordContextBlocks.tsx';
 
@@ -71,6 +59,7 @@ export function LexiconWordDetail({
   onOpenTopic,
   toast,
 }: LexiconWordDetailProps) {
+  const copy = useWorkspaceCopy().lexicon;
   const [draftMeaning, setDraftMeaning] = useState('');
   const [draftNote, setDraftNote] = useState('');
   const [draftPos, setDraftPos] = useState('');
@@ -93,7 +82,6 @@ export function LexiconWordDetail({
     isDirty: boolean;
   }>({ word: null, meaning: '', note: '', pos: '', isDirty: false });
 
-  // Sync inspector draft fields on selection/update without clobbering concurrent typing
   useEffect(() => {
     if (!selectedWord) {
       syncedWordKeyRef.current = null;
@@ -172,7 +160,6 @@ export function LexiconWordDetail({
     return [];
   }, [offlineHint]);
 
-  // Source document occurrences across workspace topics
   const sourceOccurrences = useMemo(() => {
     if (!selectedWord) return [];
     const needle = selectedWord.normalized;
@@ -296,7 +283,6 @@ export function LexiconWordDetail({
     [clearAutoSaveTimer, onRefreshVocab, toast],
   );
 
-  // Debounced autosave (900ms) for draftMeaning / draftNote / draftPos when dirty
   useEffect(() => {
     if (!selectedWord || !isInspectorDirty) {
       clearAutoSaveTimer();
@@ -319,7 +305,6 @@ export function LexiconWordDetail({
     selectedWord,
   ]);
 
-  // Flush dirty draft on unmount
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -448,28 +433,26 @@ export function LexiconWordDetail({
     : '1';
 
   return (
-    <section className="studio-stage" aria-label="词条详情检查器">
+    <section className="studio-stage" aria-label={copy.inspectorTitle}>
       {!selectedWord ? (
         <div className="studio-empty">
-          <h2>多语种词库检查器</h2>
-          <p>
-            从左侧选择一个词条查看离线词典音标与词性、朗读发音、调整分级词库 1–5
-            熟悉度或一键生成语境复习卡。
-          </p>
+          <h2>{copy.inspectorTitle}</h2>
+          <p>{copy.inspectorHint}</p>
         </div>
       ) : (
         <div className="lex-inspector-scroll">
           <div className="lex-inspector">
-            {/* Word Header & Pronunciation */}
             <header className="lex-insp-head">
               <div className="lex-insp-title-row">
                 <h2>{selectedWord.lemma}</h2>
                 <span className="lex-insp-meta mono tabular-nums">
                   {draftPos ? `${draftPos} · ` : ''}
                   {(selectedWord.lang || 'en').toLowerCase()} ·{' '}
-                  {selectedWord.status === 'learning'
-                    ? VOCAB_LEVEL_LABEL[selectedWord.level]
-                    : VOCAB_STATUS_LABEL[selectedWord.status]}
+                  {selectedWord.status === 'known'
+                    ? copy.filterKnown
+                    : selectedWord.status === 'ignored'
+                      ? copy.filterIgnored
+                      : `L${selectedWord.level}`}
                 </span>
               </div>
 
@@ -486,14 +469,14 @@ export function LexiconWordDetail({
                     )
                   }
                 >
-                  <Volume2 size={14} strokeWidth={1.75} /> 朗读 <span className="mono">1.0×</span>
+                  <Volume2 size={14} strokeWidth={1.75} /> {copy.speakNormal} <span className="mono">1.0×</span>
                 </button>
                 <button
                   type="button"
                   className="btn btn-ghost"
                   onClick={() => speakText(selectedWord.lemma, selectedWord.lang, 0.72)}
                 >
-                  <Volume2 size={14} strokeWidth={1.75} /> 慢速 <span className="mono">0.72×</span>
+                  <Volume2 size={14} strokeWidth={1.75} /> {copy.speakSlow} <span className="mono">0.72×</span>
                 </button>
                 <button
                   type="button"
@@ -503,10 +486,10 @@ export function LexiconWordDetail({
                 >
                   <Sparkles size={14} strokeWidth={1.75} />
                   {cardBusy
-                    ? '制卡中…'
+                    ? copy.creatingCard
                     : selectedWord.card_count > 0
-                      ? `再制复习卡 (已有 ${selectedWord.card_count})`
-                      : '加入复习卡'}
+                      ? copy.addAnotherCard(selectedWord.card_count)
+                      : copy.addCard}
                 </button>
               </div>
             </header>
@@ -529,36 +512,35 @@ export function LexiconWordDetail({
               onSelectStatusLevel={(status, level) => void handleStatusLevel(status, level)}
             />
 
-            {/* Editable Meaning & Context Note */}
             <div className="lex-block">
               <div className="field-stack">
-                <label htmlFor="lex-meaning-in">释义（制卡时写入卡片背面）</label>
+                <label htmlFor="lex-meaning-in">{copy.meaningLabel}</label>
                 <textarea
                   id="lex-meaning-in"
                   className="textarea-in lex-textarea"
                   value={draftMeaning}
-                  placeholder="输入该词在语境中的核心释义…"
+                  placeholder={copy.meaningInputPlaceholder}
                   onChange={(e) => setDraftMeaning(e.target.value)}
                 />
               </div>
               <div className="field-stack">
-                <label htmlFor="lex-note-in">语境笔记 / 词根联想</label>
+                <label htmlFor="lex-note-in">{copy.noteLabel}</label>
                 <textarea
                   id="lex-note-in"
                   className="textarea-in lex-textarea-sm"
                   value={draftNote}
-                  placeholder="记录固定搭配、辨析或记忆线索…"
+                  placeholder={copy.noteInputPlaceholder}
                   onChange={(e) => setDraftNote(e.target.value)}
                 />
               </div>
               <div className="lex-save-row">
-                <span className="lex-meta-stamp mono">
-                  收录于 {fmtAgo(selectedWord.created_at)} · 更新于{' '}
-                  {fmtAgo(selectedWord.updated_at)} · 全库出现 {selectedWord.occurrence_count} 次
+                <span className="lex-meta-stamp mono tabular-nums">
+                  {fmtAgo(selectedWord.created_at)} · {fmtAgo(selectedWord.updated_at)} ·{' '}
+                  {selectedWord.occurrence_count}×
                   {autoSaveStatus === 'saving'
-                    ? ' · 保存中…'
+                    ? ` · ${copy.savingBtn}`
                     : !isInspectorDirty && autoSaveStatus === 'saved'
-                      ? ' · 已自动保存'
+                      ? ` · ${copy.savedAuto}`
                       : ''}
                 </span>
                 <button
@@ -568,7 +550,7 @@ export function LexiconWordDetail({
                   onClick={() => void handleSaveDetails()}
                 >
                   <Save size={14} strokeWidth={1.75} />
-                  {saving || autoSaveStatus === 'saving' ? '保存中…' : '保存释义与笔记'}
+                  {saving || autoSaveStatus === 'saving' ? copy.savingBtn : copy.saveBtn}
                 </button>
               </div>
             </div>

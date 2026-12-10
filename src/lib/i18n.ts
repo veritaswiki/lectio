@@ -1,5 +1,8 @@
 import { useSyncExternalStore } from 'react';
+import { WORKSPACE_COPY } from './i18nCopy.ts';
 import { readStorageString, STORAGE_KEYS, writeStorageString } from './storage.ts';
+
+export { WORKSPACE_COPY };
 
 export type UiLocale = 'zh-CN' | 'en';
 
@@ -215,6 +218,9 @@ export function detectInitialLocale(navLang?: string): UiLocale {
 export function getUiLocale(): UiLocale {
   if (cachedLocale === null) {
     cachedLocale = detectInitialLocale();
+    if (typeof document !== 'undefined' && document.documentElement.lang !== cachedLocale) {
+      document.documentElement.lang = cachedLocale;
+    }
   }
   return cachedLocale;
 }
@@ -247,6 +253,11 @@ function subscribeUiLocale(listener: () => void): () => void {
 
 export function useUiLocale(): UiLocale {
   return useSyncExternalStore(subscribeUiLocale, getUiLocale, () => 'zh-CN');
+}
+
+export function useWorkspaceCopy() {
+  const locale = useUiLocale();
+  return WORKSPACE_COPY[locale];
 }
 
 export function t<S extends CopySection, K extends keyof CopyCatalog[S]>(

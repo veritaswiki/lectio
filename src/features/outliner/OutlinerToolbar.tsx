@@ -1,13 +1,9 @@
 import { ChevronRight, Database, Eye, EyeOff, Play, RotateCcw } from 'lucide-react';
 import type { OutlinerNode } from '../../../shared/types.ts';
+import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import { truncate } from '../../ui/Formatters.ts';
 import { UiSegmentedControl } from '../../ui/Primitives.tsx';
 import type { OutlinerSaveState, OutlinerViewMode } from './outlinerTypes.ts';
-
-const VIEW_MODE_OPTIONS: ReadonlyArray<{ value: OutlinerViewMode; label: string }> = [
-  { value: 'outliner', label: '大纲' },
-  { value: 'prose', label: '长文' },
-];
 
 export interface OutlinerToolbarProps {
   docTitle: string;
@@ -17,6 +13,7 @@ export interface OutlinerToolbarProps {
   hideViewModeToggle?: boolean;
   focusMode: boolean;
   saveState: OutlinerSaveState;
+  isVirtualDoc?: boolean;
   attrCount: number;
   canUndo: boolean;
   canReviewBranch: boolean;
@@ -36,6 +33,7 @@ export function OutlinerToolbar({
   hideViewModeToggle = false,
   focusMode,
   saveState,
+  isVirtualDoc = false,
   attrCount,
   canUndo,
   canReviewBranch,
@@ -46,9 +44,14 @@ export function OutlinerToolbar({
   onToggleFocusMode,
   onUndo,
 }: OutlinerToolbarProps) {
+  const olCopy = useWorkspaceCopy().outliner;
+  const viewModeOptions: ReadonlyArray<{ value: OutlinerViewMode; label: string }> = [
+    { value: 'outliner', label: olCopy.modeOutliner },
+    { value: 'prose', label: olCopy.modeProse },
+  ];
   return (
     <div className="ol-toolbar">
-      <nav className="ol-breadcrumb" aria-label="大纲缩放路径">
+      <nav className="ol-breadcrumb" aria-label={olCopy.title}>
         <button
           type="button"
           className={`ol-crumb-btn${zoomRootId === null ? ' is-current' : ''}`}
@@ -64,7 +67,7 @@ export function OutlinerToolbar({
               className={`ol-crumb-btn${crumb.id === zoomRootId ? ' is-current' : ''}`}
               onClick={() => onZoomTo(crumb.id)}
             >
-              {truncate(crumb.text || '未命名节点', 22)}
+              {truncate(crumb.text || '…', 22)}
             </button>
           </span>
         ))}
@@ -78,7 +81,7 @@ export function OutlinerToolbar({
             onClick={onReviewBranch}
           >
             <Play size={12} strokeWidth={1.9} />
-            <span>复习此分支</span>
+            <span>{olCopy.reviewBranch}</span>
           </button>
         )}
 
@@ -86,11 +89,10 @@ export function OutlinerToolbar({
           <button
             type="button"
             className="btn btn-sm"
-            title="将检测到的 Key:: Val 属性同步到标签库"
             onClick={onSyncAttrs}
           >
             <Database size={12} strokeWidth={1.75} />
-            <span className="num">同步 {attrCount} 属性</span>
+            <span className="num">{olCopy.syncAttrs(attrCount)}</span>
           </button>
         )}
 
@@ -98,17 +100,17 @@ export function OutlinerToolbar({
           <UiSegmentedControl<OutlinerViewMode>
             value={viewMode}
             onValueChange={onViewModeChange}
-            aria-label="切换大纲或长文模式"
+            aria-label={olCopy.modeOutliner}
             size="sm"
-            options={VIEW_MODE_OPTIONS}
+            options={viewModeOptions}
           />
         )}
 
         <button
           type="button"
           className={`icon-btn${focusMode ? ' is-on' : ''}`}
-          title={focusMode ? '关闭专注聚焦 (Focus Mode)' : '开启专注聚焦 (Focus Mode)'}
-          aria-label="切换专注模式"
+          title="Focus Mode"
+          aria-label="Focus Mode"
           aria-pressed={focusMode}
           onClick={onToggleFocusMode}
         >
@@ -119,8 +121,8 @@ export function OutlinerToolbar({
           <button
             type="button"
             className="icon-btn"
-            title="撤销大纲修改"
-            aria-label="撤销大纲修改"
+            title="Undo"
+            aria-label="Undo"
             onClick={onUndo}
           >
             <RotateCcw size={14} strokeWidth={1.75} />
@@ -129,12 +131,14 @@ export function OutlinerToolbar({
 
         <span className={`ol-save-state mono state-${saveState}`}>
           {saveState === 'saving'
-            ? '保存中…'
+            ? olCopy.stateSaving
             : saveState === 'dirty'
-              ? '未保存'
+              ? olCopy.stateDirty
               : saveState === 'error'
-                ? '保存失败'
-                : '已同步'}
+                ? olCopy.stateError
+                : isVirtualDoc
+                  ? olCopy.stateDraft
+                  : olCopy.stateSynced}
         </span>
       </div>
     </div>

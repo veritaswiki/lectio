@@ -105,16 +105,12 @@ export function useCardsLazyHydration(opts: {
   cardsLoading: boolean;
   refreshCards: () => Promise<unknown>;
 }): void {
-  const { mode, effectiveDrawerOpen, cardsLoaded, cardsLoading, refreshCards } = opts;
+  const { effectiveDrawerOpen, cardsLoaded, cardsLoading, refreshCards } = opts;
   useEffect(() => {
-    if (
-      (mode === 'memory' || mode === 'daily' || effectiveDrawerOpen) &&
-      !cardsLoaded &&
-      !cardsLoading
-    ) {
+    if (effectiveDrawerOpen && !cardsLoaded && !cardsLoading) {
       void refreshCards();
     }
-  }, [effectiveDrawerOpen, mode, cardsLoaded, cardsLoading, refreshCards]);
+  }, [effectiveDrawerOpen, cardsLoaded, cardsLoading, refreshCards]);
 }
 
 export function useIdleWorkspacePrefetch(opts: {

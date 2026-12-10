@@ -225,7 +225,7 @@ async function main() {
 
     // Reading Outliner mode: real document preserved (I5) & leaf bullet click keeps >= 1 row (I2)
     const clickedOutliner = await evalJs(page, `(() => {
-      const btn = document.querySelector('button[aria-label="切换为嵌套大纲模式"]');
+      const btn = document.querySelector('button[data-outliner-toggle="true"], button[aria-label="切换为嵌套大纲模式"]');
       if (!btn) return false;
       btn.click();
       return true;
@@ -249,7 +249,7 @@ async function main() {
         rawLeaks,
         richMdCount,
         rawMdLeaksCount: rawMdLeaks.length,
-        hasNestedModeToggle: Boolean(document.querySelector('.ol-toolbar [aria-label="切换大纲或长文模式"]')),
+        hasNestedModeToggle: Boolean(document.querySelector('.ol-toolbar [role="radiogroup"], .ol-toolbar [aria-label="切换大纲或长文模式"]')),
         leafPos: leafRect ? { x: Math.round(leafRect.left + leafRect.width / 2), y: Math.round(leafRect.top + leafRect.height / 2) } : null,
       };
     })()`);

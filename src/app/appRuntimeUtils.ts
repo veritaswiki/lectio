@@ -33,6 +33,25 @@ export function computeDueCardsCount(stream: DueCardsStreamLike | null | undefin
   return urgent + unseen;
 }
 
+export function computeAuthoritativeReviewCount(opts: {
+  stream: DueCardsStreamLike | null | undefined;
+  effectiveMixMode: 'cards' | 'topics' | 'mixed';
+  isSubsetScope?: boolean;
+  subsetCount?: number;
+  readingQueueCount?: number;
+}): { cardRemaining: number; topicRemaining: number; totalRemaining: number } {
+  const cardRemaining = opts.isSubsetScope
+    ? Math.max(0, opts.subsetCount ?? 0)
+    : computeDueCardsCount(opts.stream);
+  const topicRemaining =
+    opts.effectiveMixMode === 'cards' || opts.isSubsetScope
+      ? 0
+      : Math.max(0, opts.readingQueueCount ?? 0);
+  const totalRemaining =
+    opts.effectiveMixMode === 'topics' ? topicRemaining : cardRemaining + topicRemaining;
+  return { cardRemaining, topicRemaining, totalRemaining };
+}
+
 export function hasDueCardsInSnapshot(
   snapshot: { readonly stream?: DueCardsStreamLike | null } | null | undefined,
 ): boolean {

@@ -15,6 +15,7 @@ import type {
 } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
 import { isOfflineDegradedError } from '../../api/http.ts';
+import { computeAuthoritativeReviewCount } from '../../app/appRuntimeUtils.ts';
 import { useReviewPrefs } from '../../app/useReviewPrefs.ts';
 import { getUiLocale, GOLDEN_PATH_COPY } from '../../lib/i18n.ts';
 import { diffRecallAnswer } from '../../lib/moduleEnhancements.ts';
@@ -213,6 +214,12 @@ export function useReviewSession({
         : (baseQueue[0] ?? null));
   const viewingHistory = historyCard !== null;
 
+  const nextQueueCard = useMemo(() => {
+    if (!activeCard) return baseQueue[0] ?? null;
+    const idx = baseQueue.findIndex((c) => c.id === activeCard.id);
+    return idx >= 0 ? (baseQueue[idx + 1] ?? null) : (baseQueue[0] ?? null);
+  }, [activeCard, baseQueue]);
+
   const {
     activeCurve,
     ratingPreview,
@@ -229,6 +236,7 @@ export function useReviewSession({
     topicBodyCache,
   } = useReviewAuxEffects({
     activeCard,
+    nextCard: nextQueueCard,
     activeTopicItem,
     revealed,
     lastOutcome,
@@ -545,15 +553,27 @@ export function useReviewSession({
     [activeCard, allCards, stream.stream_queue],
   );
 
+  const authoritativeCounts = useMemo(
+    () =>
+      computeAuthoritativeReviewCount({
+        stream,
+        effectiveMixMode,
+        isSubsetScope: reviewScope?.kind === 'subset',
+        subsetCount: subsetQueue.length,
+        readingQueueCount,
+      }),
+    [effectiveMixMode, readingQueueCount, reviewScope?.kind, stream, subsetQueue.length],
+  );
+
   const dualTrack = useMemo(
     () =>
       computeDualTrackProgress({
         sessionReviewed,
-        itemRemaining: reviewScope?.kind === 'subset' ? subsetQueue.length : totalDue,
-        topicRemaining: readingQueueCount,
+        itemRemaining: authoritativeCounts.cardRemaining,
+        topicRemaining: authoritativeCounts.topicRemaining,
         drillRemaining: sessionDrillEntries.length,
       }),
-    [readingQueueCount, reviewScope?.kind, sessionDrillEntries.length, sessionReviewed, subsetQueue.length, totalDue],
+    [authoritativeCounts.cardRemaining, authoritativeCounts.topicRemaining, sessionDrillEntries.length, sessionReviewed],
   );
 
   const sessionTelemetry = useMemo(

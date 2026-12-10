@@ -11,6 +11,7 @@ import type {
   WorkspaceSnapshot,
 } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
+import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import type { LayoutConfig, LayoutPresetId } from '../../app/useLayoutConfig.ts';
 import type { ReadingPrefs } from '../../app/useReadingPrefs.ts';
 import { useReviewPrefs } from '../../app/useReviewPrefs.ts';
@@ -115,6 +116,7 @@ export function SystemView({
   onLogout,
   toast,
 }: SystemViewProps) {
+  const copy = useWorkspaceCopy().settings;
   const authMultiUser = shouldShowHostedAccountUi(authStatus);
   const isOwnerAdmin = shouldShowHostedAdminUi(authStatus);
   const rwkvEnabled = authStatus ? authStatus.capabilities.rwkv_enabled : true;
@@ -132,11 +134,9 @@ export function SystemView({
     [onTabChange],
   );
 
-  // Instant cross-group search
   const [searchQuery, setSearchQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Shared Engine / Sync remote state (consumed by both Engine & Data panels)
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [healthLoading, setHealthLoading] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatusPayload | null>(null);
@@ -158,7 +158,6 @@ export function SystemView({
     void fetchHealth();
   }, [fetchHealth]);
 
-  // Local review prefs synced via canonical hook (STORAGE_KEYS + clientEvents)
   const {
     gradeMode,
     streamMixMode,
@@ -168,7 +167,6 @@ export function SystemView({
     setCardsPerTopic,
   } = useReviewPrefs();
 
-  // Shared debounced numeric settings patcher across Appearance / Reading / Engine panels
   const saveTimerRef = useRef<number | null>(null);
   const pendingPatchRef = useRef<SettingsNumericPatch>({});
 
@@ -217,7 +215,6 @@ export function SystemView({
     [visibleSections],
   );
 
-  // Instant search matching (strict 1:1 row granularity)
   const search = useMemo(
     () => matchSettingsSearch(searchQuery, visibleSectionIds, streamMixMode),
     [searchQuery, streamMixMode, visibleSectionIds],
@@ -228,6 +225,9 @@ export function SystemView({
     isSearching ? (matchCountByGroup.get(group) ?? 0) > 0 : activeTab === group;
 
   const activeMeta = visibleSections.find((s) => s.id === activeTab) ?? visibleSections[0]!;
+  const getSectionCopy = (id: CoreSystemTab, fallbackLabel: string, fallbackCaption: string) =>
+    copy.sections[id] ?? { label: fallbackLabel, caption: fallbackCaption };
+  const activeCopy = getSectionCopy(activeMeta.id, activeMeta.label, activeMeta.caption);
 
   const visibleAccountSections = useMemo(
     () => getVisibleAccountSections(isSearching, matchedIds),
@@ -257,10 +257,10 @@ export function SystemView({
 
   return (
     <div className="settings-shell">
-      <nav className="settings-nav" aria-label="设置分类导航">
+      <nav className="settings-nav" aria-label={copy.title}>
         <div className="settings-nav-head">
-          <h1 className="serif">设置中心</h1>
-          <p>修改即时生效</p>
+          <h1 className="serif">{copy.title}</h1>
+          <p>{copy.subtitle}</p>
         </div>
 
         <div className="settings-search-wrap">
@@ -270,8 +270,8 @@ export function SystemView({
             type="search"
             className="settings-search-input"
             value={searchQuery}
-            placeholder="搜索设置（字体/FP16）"
-            aria-label="搜索全部设置"
+            placeholder={copy.searchPlaceholder}
+            aria-label={copy.searchPlaceholder}
             onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Escape' && searchQuery) {
@@ -284,7 +284,7 @@ export function SystemView({
             <button
               type="button"
               className="settings-search-clear"
-              aria-label="清除搜索"
+              aria-label={copy.clearSearch}
               onClick={() => {
                 setSearchQuery('');
                 searchInputRef.current?.focus();
@@ -300,6 +300,7 @@ export function SystemView({
             const active = !isSearching && activeTab === id;
             const matchCount = matchCountByGroup.get(id) ?? 0;
             const dimmed = isSearching && matchCount === 0;
+            const secCopy = getSectionCopy(id, label, caption);
             return (
               <button
                 key={id}
@@ -315,12 +316,12 @@ export function SystemView({
                 <Icon size={16} strokeWidth={active ? 1.85 : 1.65} />
                 <span className="settings-nav-copy">
                   <span className="settings-nav-title-line">
-                    <strong>{label}</strong>
+                    <strong>{secCopy.label}</strong>
                     {isSearching && matchCount > 0 && (
                       <span className="settings-nav-match mono">{matchCount}</span>
                     )}
                   </span>
-                  <small>{caption}</small>
+                  <small>{secCopy.caption}</small>
                 </span>
               </button>
             );
@@ -334,7 +335,7 @@ export function SystemView({
             onClick={onOpenShortcutsPalette}
           >
             <Keyboard size={14} strokeWidth={1.75} />
-            <span>快捷键清单</span>
+            <span>{copy.shortcutsBtn}</span>
             <kbd className="mono">⌘/</kbd>
           </button>
         </div>
@@ -344,11 +345,11 @@ export function SystemView({
         <div key={isSearching ? 'search-results' : activeTab} className="settings-inner ui-view-enter">
           <header className="settings-section-head">
             <div>
-              <h2 className="serif">{isSearching ? '搜索结果' : activeMeta.label}</h2>
+              <h2 className="serif">{isSearching ? copy.searchResults : activeCopy.label}</h2>
               <p>
                 {isSearching
-                  ? `与「${searchQuery.trim()}」相关的设置项 · 共匹配 ${totalSearchMatches} 处`
-                  : activeMeta.caption}
+                  ? copy.searchSummary(searchQuery.trim(), totalSearchMatches)
+                  : activeCopy.caption}
               </p>
             </div>
             {isSearching ? (
@@ -360,12 +361,12 @@ export function SystemView({
                   searchInputRef.current?.focus();
                 }}
               >
-                <X size={13} strokeWidth={1.75} /> 清除搜索
+                <X size={13} strokeWidth={1.75} /> {copy.clearSearch}
               </button>
             ) : (
               <>
                 {activeTab === 'appearance' && (
-                  <span className="num sys-autosave-hint">所有修改即时生效并自动保存</span>
+                  <span className="num sys-autosave-hint">{copy.autosaveHint}</span>
                 )}
                 {activeTab === 'reading' && (
                   <button
@@ -388,7 +389,7 @@ export function SystemView({
                       });
                     }}
                   >
-                    <RotateCcw size={13} strokeWidth={1.75} /> 恢复默认配置
+                    <RotateCcw size={13} strokeWidth={1.75} /> {copy.resetReading}
                   </button>
                 )}
               </>
@@ -397,8 +398,8 @@ export function SystemView({
 
           {isSearching && totalSearchMatches === 0 ? (
             <div className="settings-empty" role="status">
-              <p>未找到与「{searchQuery.trim()}」匹配的设置项</p>
-              <small>可尝试搜索：主题、字体、字号、行距、词性、评分、FSRS、RWKV、FP16、导出、重置</small>
+              <p>{copy.noMatches(searchQuery.trim())}</p>
+              <small>theme · font · size · leading · FSRS · RWKV · FP16 · export</small>
               <button
                 type="button"
                 className="btn btn-sm"
@@ -407,7 +408,7 @@ export function SystemView({
                   searchInputRef.current?.focus();
                 }}
               >
-                清除搜索
+                {copy.clearSearch}
               </button>
             </div>
           ) : (

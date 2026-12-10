@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import type { AtomicNote, Card, Extract, Topic } from '../../../shared/types.ts';
 import type { ReviewScope } from '../../app/workspaceTypes.ts';
+import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import { errorMessage } from '../../ui/Formatters.ts';
 import type { ToastFn } from '../../ui/Toast.tsx';
 import { appendWhiteboardCardToDailyNote } from '../outliner/outlinerWhiteboardSync.ts';
@@ -41,6 +42,7 @@ export function WhiteboardView({
   onRefreshSnapshot,
   toast,
 }: WhiteboardViewProps) {
+  const wbCopy = useWorkspaceCopy().whiteboard;
   const ctrl = useWhiteboardController({
     initialBoardId,
     guestPreview,
@@ -124,6 +126,7 @@ export function WhiteboardView({
         boards={ctrl.boards}
         breadcrumbs={ctrl.breadcrumbs}
         activeBoard={ctrl.activeBoard}
+        isVirtualPreview={ctrl.isVirtualPreview}
         saving={ctrl.saving}
         state={state}
         dispatch={dispatch}
@@ -142,7 +145,7 @@ export function WhiteboardView({
       />
 
       {ctrl.loading ? (
-        <div className="wb-loading">正在展开无限空间白板…</div>
+        <div className="wb-loading">{wbCopy.loading}</div>
       ) : (
         <WhiteboardCanvas
           state={state}

@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react';
 import type { WorkspaceSnapshot } from '../../shared/types.ts';
 import { ErrorBoundary } from '../ui/ErrorBoundary.tsx';
+import { useWorkspaceCopy } from '../lib/i18n.ts';
 import { UiSegmentedControl } from '../ui/Primitives.tsx';
 import { CardLibrarySkeleton, FlashcardSkeleton } from '../ui/Skeleton.tsx';
 import type { ToastFn } from '../ui/Toast.tsx';
@@ -114,6 +115,7 @@ export function AppSecondaryWorkspaces({
   openTrash,
   toast,
 }: AppSecondaryWorkspacesProps) {
+  const copy = useWorkspaceCopy();
   return (
     <>
       {store.mode === 'daily' && (
@@ -140,8 +142,8 @@ export function AppSecondaryWorkspaces({
       )}
 
       {store.mode === 'whiteboard' && (
-        <ErrorBoundary label="空间白板">
-          <Suspense fallback={<div className="wb-loading">正在加载空间白板…</div>}>
+        <ErrorBoundary label={copy.whiteboard.boardsHeading(0)}>
+          <Suspense fallback={<div className="wb-loading">{copy.whiteboard.loading}</div>}>
             <WhiteboardView
               initialBoardId={activeWhiteboardId}
               guestPreview={store.isGuestPreview}
@@ -217,17 +219,17 @@ export function AppSecondaryWorkspaces({
             <UiSegmentedControl<LexiconSubTab>
               value={lexiconSubTab}
               onValueChange={onLexiconSubTabChange}
-              aria-label="切换多语词库或标签属性库"
+              aria-label={copy.lexicon.tabVocab}
               size="sm"
               options={[
-                { value: 'vocab', label: '多语词库' },
-                { value: 'tagdb', label: '标签属性库' },
+                { value: 'vocab', label: copy.lexicon.tabVocab },
+                { value: 'tagdb', label: copy.lexicon.tabTagDb },
               ]}
             />
           </div>
           <div className="studio-body">
             {lexiconSubTab === 'tagdb' ? (
-              <ErrorBoundary label="标签属性库">
+              <ErrorBoundary label={copy.lexicon.tabTagDb}>
                 <Suspense fallback={<CardLibrarySkeleton />}>
                   <TagDatabaseView
                     notes={snap.notes}
@@ -237,7 +239,7 @@ export function AppSecondaryWorkspaces({
                 </Suspense>
               </ErrorBoundary>
             ) : (
-              <ErrorBoundary label="词库工作台">
+              <ErrorBoundary label={copy.lexicon.tabVocab}>
                 <Suspense fallback={<CardLibrarySkeleton />}>
                   <LexiconStudio
                     snapshot={snap}

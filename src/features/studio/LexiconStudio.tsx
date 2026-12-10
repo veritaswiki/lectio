@@ -19,6 +19,7 @@ import {
 } from '../../../shared/vocab.ts';
 import { api } from '../../api/client.ts';
 import { downloadBlob, isEditableElement } from '../../lib/dom.ts';
+import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import {
   exportVocabToTsv,
   sortVocabWords,
@@ -52,13 +53,6 @@ type StatusFilter = 'all' | 'learning' | 'known' | 'ignored';
 
 const ALL_LEVELS: ReadonlyArray<VocabLevel> = [1, 2, 3, 4, 5];
 
-const STATUS_FILTER_OPTIONS: ReadonlyArray<{ value: StatusFilter; label: string }> = [
-  { value: 'all', label: '全部' },
-  { value: 'learning', label: '学习中' },
-  { value: 'known', label: '已掌握' },
-  { value: 'ignored', label: '忽略' },
-];
-
 export function LexiconStudio({
   snapshot,
   globalVocab,
@@ -67,6 +61,16 @@ export function LexiconStudio({
   onOpenTopic,
   toast,
 }: LexiconStudioProps) {
+  const copy = useWorkspaceCopy().lexicon;
+  const statusFilterOptions = useMemo<ReadonlyArray<{ value: StatusFilter; label: string }>>(
+    () => [
+      { value: 'all', label: copy.filterAll },
+      { value: 'learning', label: copy.filterLearning },
+      { value: 'known', label: copy.filterKnown },
+      { value: 'ignored', label: copy.filterIgnored },
+    ],
+    [copy],
+  );
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState('');
   const [langFilter, setLangFilter] = useState<string>('all');
@@ -76,7 +80,6 @@ export function LexiconStudio({
   const [sortMode, setSortMode] = useState<VocabSortMode>('freq');
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  // Quick-add popover & overflow filter/export menu
   const [addOpen, setAddOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [newWord, setNewWord] = useState('');
@@ -196,7 +199,6 @@ export function LexiconStudio({
     [selectedId],
   );
 
-  // Keep selectedId synced to filtered/available words (flushing pending edits before switching)
   useEffect(() => {
     if (filteredWords.length === 0) {
       if (selectedId !== null) selectWord(null);
@@ -256,7 +258,6 @@ export function LexiconStudio({
     toast(`已导出 ${filteredWords.length} 个词条为 Anki TSV`);
   }, [filteredWords, toast]);
 
-  // LingQ / Readlang rapid keyboard triage: J/K step words, 1-5 set familiarity + advance, P pronounce
   const triageKeyRef = useRef<(e: KeyboardEvent) => void>(() => {});
   triageKeyRef.current = (e: KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -318,12 +319,10 @@ export function LexiconStudio({
 
   return (
     <div className="lex-shell">
-      <h1 className="sr-only">多语词库</h1>
-      {/* Single Quiet Top Bar: Neutral Summary + Search + Status Filter + Add + Overflow */}
+      <h1 className="sr-only">{copy.tabVocab}</h1>
       <div className="lex-top is-streamlined is-unified">
-        <div className="lex-summary-inline mono tabular-nums" aria-label="词库统计">
-          <strong>{stats.total}</strong> 词 · 学习中 {stats.learning} · 已掌握 {stats.known}
-          {stats.total > 0 ? ` · ${stats.cefr.level}` : ''}
+        <div className="lex-summary-inline mono tabular-nums" aria-label={copy.tabVocab}>
+          {copy.statsSummary(stats.total, stats.learning, stats.known, stats.cefr.level)}
         </div>
 
         <div className="studio-search-box lex-search-grow">
@@ -332,8 +331,8 @@ export function LexiconStudio({
             type="search"
             className="text-in studio-search-in"
             value={query}
-            placeholder="搜索词形、释义或例句…"
-            aria-label="搜索词条"
+            placeholder={copy.searchPlaceholder}
+            aria-label={copy.searchPlaceholder}
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
@@ -344,38 +343,38 @@ export function LexiconStudio({
             setStatusFilter(next);
             setLevelFilter(null);
           }}
-          aria-label="按学习状态筛选"
+          aria-label={copy.filtersHeading}
           size="sm"
           className="lex-status-seg"
-          options={STATUS_FILTER_OPTIONS}
+          options={statusFilterOptions}
         />
 
         <div className="lex-action-group">
           <UiPopover open={addOpen} onOpenChange={setAddOpen}>
-            <UiPopoverTrigger className="btn btn-sm btn-accent-solid" aria-label="展开收录词条表单">
+            <UiPopoverTrigger className="btn btn-sm btn-accent-solid" aria-label={copy.addWord}>
               <Plus size={13} strokeWidth={1.75} />
-              <span>收录词条</span>
+              <span>{copy.addWord}</span>
             </UiPopoverTrigger>
             <UiPopoverContent align="end" sideOffset={6} className="lex-add-popover">
               <form className="lex-add-pop-form" onSubmit={(e) => void handleQuickAdd(e)}>
                 <div className="lex-pop-head">
-                  <strong>快速收录词条</strong>
+                  <strong>{copy.quickAddTitle}</strong>
                 </div>
                 <input
                   ref={addWordInputRef}
                   type="text"
                   className="text-in"
                   value={newWord}
-                  placeholder="词形或短语（如 cognitive load）"
-                  aria-label="新词条"
+                  placeholder={copy.wordPlaceholder}
+                  aria-label={copy.wordPlaceholder}
                   onChange={(e) => setNewWord(e.target.value)}
                 />
                 <input
                   type="text"
                   className="text-in"
                   value={newMeaning}
-                  placeholder="核心释义（可选）"
-                  aria-label="新词释义"
+                  placeholder={copy.meaningPlaceholder}
+                  aria-label={copy.meaningPlaceholder}
                   onChange={(e) => setNewMeaning(e.target.value)}
                 />
                 <div className="lex-add-pop-foot">
@@ -384,14 +383,14 @@ export function LexiconStudio({
                     className="btn btn-sm"
                     onClick={() => setAddOpen(false)}
                   >
-                    取消
+                    {copy.cancel}
                   </button>
                   <button
                     type="submit"
                     className="btn btn-sm btn-accent-solid"
                     disabled={adding || !newWord.trim()}
                   >
-                    {adding ? '收录中…' : '确认收录'}
+                    {adding ? copy.adding : copy.confirmAdd}
                   </button>
                 </div>
               </form>
@@ -401,35 +400,35 @@ export function LexiconStudio({
           <UiPopover open={menuOpen} onOpenChange={setMenuOpen}>
             <UiPopoverTrigger
               className={`icon-btn lex-more-btn${hasActiveFilters ? ' is-on' : ''}`}
-              aria-label="筛选条件与导出"
-              title="筛选条件、排序与导出 TSV"
+              aria-label={copy.filtersHeading}
+              title={copy.filtersHeading}
             >
               <MoreHorizontal size={15} strokeWidth={1.75} />
               {hasActiveFilters && <span className="mem-adv-dot" aria-hidden="true" />}
             </UiPopoverTrigger>
             <UiPopoverContent align="end" sideOffset={6} className="lex-filter-popover">
               <div className="lex-pop-head">
-                <strong>筛选条件与排序</strong>
+                <strong>{copy.filtersHeading}</strong>
                 {hasActiveFilters && (
                   <button
                     type="button"
                     className="btn-link"
                     onClick={resetAdvancedFilters}
                   >
-                    重置
+                    {copy.resetFilters}
                   </button>
                 )}
               </div>
 
               <label className="lex-pop-field">
-                <span>语种</span>
+                <span>{copy.langLabel}</span>
                 <select
                   className="mem-kind-select"
-                  aria-label="按语种筛选"
+                  aria-label={copy.langLabel}
                   value={langFilter}
                   onChange={(e) => setLangFilter(e.target.value)}
                 >
-                  <option value="all">全部语种</option>
+                  <option value="all">{copy.allLangs}</option>
                   {languages.map(([code, cnt]) => (
                     <option key={code} value={code}>
                       {code.toUpperCase()} ({cnt})
@@ -439,10 +438,10 @@ export function LexiconStudio({
               </label>
 
               <label className="lex-pop-field">
-                <span>熟悉度</span>
+                <span>{copy.masteryHeading}</span>
                 <select
                   className="mem-kind-select"
-                  aria-label="按熟悉度等级筛选"
+                  aria-label={copy.masteryHeading}
                   value={levelFilter === null ? 'all' : String(levelFilter)}
                   onChange={(e) => {
                     const raw = e.target.value;
@@ -456,7 +455,7 @@ export function LexiconStudio({
                     }
                   }}
                 >
-                  <option value="all">全部熟悉度</option>
+                  <option value="all">{copy.filterAll}</option>
                   {ALL_LEVELS.map((lv) => (
                     <option key={lv} value={String(lv)}>
                       L{lv} · {VOCAB_LEVEL_LABEL[lv]}
@@ -466,17 +465,17 @@ export function LexiconStudio({
               </label>
 
               <label className="lex-pop-field">
-                <span>排序</span>
+                <span>{copy.sortLabel}</span>
                 <select
                   className="mem-kind-select"
-                  aria-label="词条排序方式"
+                  aria-label={copy.sortLabel}
                   value={sortMode}
                   onChange={(e) => setSortMode(e.target.value as VocabSortMode)}
                 >
-                  <option value="freq">高频优先</option>
-                  <option value="level_asc">生词优先 (L1→L5)</option>
-                  <option value="recent">最近更新</option>
-                  <option value="alpha">字母 A–Z</option>
+                  <option value="freq">Freq</option>
+                  <option value="level_asc">L1 → L5</option>
+                  <option value="recent">Recent</option>
+                  <option value="alpha">A–Z</option>
                 </select>
               </label>
 
@@ -486,8 +485,8 @@ export function LexiconStudio({
                 aria-pressed={phrasesOnly}
                 onClick={() => setPhrasesOnly((v) => !v)}
               >
-                <span>仅看多词短语</span>
-                <span className="mono mem-hover-state">{phrasesOnly ? '开' : '关'}</span>
+                <span>{copy.phrasesOnly}</span>
+                <span className="mono mem-hover-state">{phrasesOnly ? 'ON' : 'OFF'}</span>
               </button>
 
               <hr className="mem-row-menu-sep" />
@@ -501,26 +500,23 @@ export function LexiconStudio({
                 }}
               >
                 <Download size={13} strokeWidth={1.75} />
-                <span>导出当前词条 (Anki TSV)</span>
+                <span>{copy.exportTsv}</span>
               </button>
             </UiPopoverContent>
           </UiPopover>
         </div>
       </div>
 
-      {/* Two-Column Word List + Word Detail Inspector */}
       <div className="studio-split lex-split">
-        <aside className="studio-rail" aria-label="词条列表">
+        <aside className="studio-rail" aria-label={copy.tabVocab}>
           {loading && words.length === 0 ? (
-            <div className="studio-list" role="listbox" aria-label="多语种词条">
-              <div className="studio-list-empty">正在读取多语词库…</div>
+            <div className="studio-list" role="listbox" aria-label={copy.tabVocab}>
+              <div className="studio-list-empty">{copy.loading}</div>
             </div>
           ) : filteredWords.length === 0 ? (
-            <div className="studio-list" role="listbox" aria-label="多语种词条">
+            <div className="studio-list" role="listbox" aria-label={copy.tabVocab}>
               <div className="studio-list-empty">
-                {words.length === 0
-                  ? '词库尚为空。可在阅读台点词查义，或直接在上方快速收录词条。'
-                  : '当前筛选条件下没有匹配词条。'}
+                {words.length === 0 ? copy.emptyLibrary : copy.emptyFiltered}
               </div>
             </div>
           ) : (
@@ -531,7 +527,7 @@ export function LexiconStudio({
               virtualizeThreshold={40}
               className="studio-list"
               role="listbox"
-              ariaLabel="多语种词条"
+              ariaLabel={copy.tabVocab}
               getKey={(w) => w.id}
               renderItem={(w) => {
                 const active = w.id === selectedWord?.id;
@@ -550,19 +546,19 @@ export function LexiconStudio({
                       </span>
                       <span className="lex-word-meta mono tabular-nums">
                         {w.status === 'known'
-                          ? '已掌握'
+                          ? copy.filterKnown
                           : w.status === 'ignored'
-                            ? '忽略'
+                            ? copy.filterIgnored
                             : `L${w.level}`}{' '}
                         · {(w.lang || 'en').toLowerCase()} · {w.occurrence_count}×
                       </span>
                     </div>
                     <div className="lex-word-row-sub">
                       <span className="lex-word-snip">
-                        {w.meaning ? truncate(w.meaning, 52) : '未填写释义'}
+                        {w.meaning ? truncate(w.meaning, 52) : copy.noMeaning}
                       </span>
                       {w.card_count > 0 && (
-                        <span className="lex-word-cards mono">{w.card_count} 卡</span>
+                        <span className="lex-word-cards mono">{copy.cardsTag(w.card_count)}</span>
                       )}
                     </div>
                   </button>

@@ -11,9 +11,12 @@ import {
   PRIORITY_DEFAULT,
   TARGET_RETENTION_MAX,
 } from '../../shared/constants.ts';
+import { toLocalIsoDate } from '../../shared/dailyStream.ts';
+import { parseMarkdownToOutliner } from '../../shared/outliner.ts';
 import type {
   AtomicNote,
   CircadianProfile,
+  DailyBundlePayload,
   ExamPlan,
   ExamScheduleProjection,
   IncrementalTask,
@@ -24,7 +27,13 @@ import type { StoreContext } from '../db/context.ts';
 import { uid } from '../db/rows.ts';
 import { NotFoundError, ValidationError } from '../errors.ts';
 import { listCardsWithLiveRecall } from './cardsService.ts';
-import { createNote, getNote } from './notesService.ts';
+import { listExtracts } from './extractsService.ts';
+import { createNote, getNote, listNotes } from './notesService.ts';
+import {
+  getBlockRefCountsForDoc,
+  getDocReferences,
+  getOutlinerDoc,
+} from './outlinerAndTagTablesService.ts';
 import {
   captureSingleTableSnapshot,
   recordUndoAction,
@@ -201,15 +210,19 @@ export function deleteExamPlan(ctx: StoreContext, id: string): { deleted: string
   return { deleted: id };
 }
 
+const DEFAULT_DAILY_TEMPLATE = ['- 今日重点', '- 阅读与摘录', '- 随手记'].join('\n');
+
+function resolveIsoDate(dateStr?: string): string {
+  if (dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim())) return dateStr.trim();
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 export async function getOrCreateDailyNote(
   ctx: StoreContext,
   dateStr?: string,
 ): Promise<{ note: AtomicNote; created: boolean }> {
-  const today = (() => {
-    if (dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim())) return dateStr.trim();
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  })();
+  const today = resolveIsoDate(dateStr);
   const title = `每日日记 · ${today}`;
   const existingRow = ctx.queryGet<{ id: string }>(
     'SELECT id FROM notes WHERE title = ? OR title = ? LIMIT 1',
@@ -222,19 +235,84 @@ export async function getOrCreateDailyNote(
       return { note: existing, created: false };
     }
   }
-  // Invariant I3: default daily template must NEVER contain flashcard syntax (::, <->, >>)
-  // so opening Daily Notes produces 0 synthetic FSRS flashcards.
-  const template = [
-    `- 今日重点`,
-    `- 阅读与摘录`,
-    `- 随手记`,
-  ].join('\n');
   const { note } = await createNote(ctx, {
     title,
-    body: template,
+    body: DEFAULT_DAILY_TEMPLATE,
     tags: `daily, ${today}`,
   });
   return { note, created: true };
+}
+
+export async function getDailyBundle(
+  ctx: StoreContext,
+  dateStr?: string,
+): Promise<DailyBundlePayload> {
+  const isoDate = resolveIsoDate(dateStr);
+  const virtualTitle = `每日日记 · ${isoDate}`;
+  const existingRow = ctx.queryGet<{ id: string }>(
+    'SELECT id FROM notes WHERE title = ? OR title = ? LIMIT 1',
+    virtualTitle,
+    isoDate,
+  );
+  const existingNote = existingRow ? getNote(ctx, String(existingRow.id)) : null;
+
+  const outlinerNodes = existingNote
+    ? (() => {
+        const stored = getOutlinerDoc(ctx, existingNote.id);
+        return stored.length > 0 ? stored : parseMarkdownToOutliner(existingNote.id, existingNote.body);
+      })()
+    : parseMarkdownToOutliner(`virtual_daily_${isoDate}`, DEFAULT_DAILY_TEMPLATE);
+
+  const references = existingNote
+    ? getDocReferences(ctx, existingNote.id)
+    : { doc_id: `virtual_daily_${isoDate}`, doc_title: virtualTitle, linked: [], unlinked: [] };
+
+  const refCounts = existingNote ? getBlockRefCountsForDoc(ctx, existingNote.id) : {};
+
+  const allNotes = listNotes(ctx);
+  const recentDailyNotes = allNotes
+    .filter((n) => /\d{4}-\d{2}-\d{2}/.test(n.title) || n.tags.includes('daily'))
+    .sort((a, b) => {
+      const ma = /(\d{4}-\d{2}-\d{2})/.exec(a.title);
+      const mb = /(\d{4}-\d{2}-\d{2})/.exec(b.title);
+      const da = ma ? ma[1]! : '';
+      const db = mb ? mb[1]! : '';
+      if (da !== db) return db.localeCompare(da);
+      return b.updated_at - a.updated_at;
+    })
+    .slice(0, 14);
+
+  const dayExtracts = listExtracts(ctx).filter((ex) => toLocalIsoDate(ex.created_at) === isoDate);
+  const dayNotes = allNotes.filter((n) => {
+    if (existingNote && n.id === existingNote.id) return false;
+    return toLocalIsoDate(n.created_at) === isoDate || toLocalIsoDate(n.updated_at) === isoDate;
+  });
+
+  const dayCardIdRows = ctx.queryAll<{ id: string; created_at: number }>(
+    'SELECT id, created_at FROM cards WHERE suspended = 0',
+  );
+  const dayCardIds = dayCardIdRows
+    .filter((r) => toLocalIsoDate(Number(r.created_at)) === isoDate)
+    .map((r) => String(r.id));
+  const dayCards =
+    dayCardIds.length > 0 ? await listCardsWithLiveRecall(ctx, Date.now(), dayCardIds) : [];
+
+  return {
+    iso_date: isoDate,
+    note: existingNote,
+    is_virtual: existingNote === null,
+    virtual_title: virtualTitle,
+    virtual_markdown: DEFAULT_DAILY_TEMPLATE,
+    outliner_nodes: outlinerNodes,
+    references,
+    ref_counts: refCounts,
+    daily_stream: {
+      extracts: dayExtracts,
+      notes: dayNotes,
+      cards: dayCards,
+    },
+    recent_daily_notes: recentDailyNotes,
+  };
 }
 
 // ---------------------------------------------------------------------------

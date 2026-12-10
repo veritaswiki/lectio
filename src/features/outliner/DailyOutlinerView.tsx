@@ -1,8 +1,18 @@
-import { CalendarDays, ChevronDown, ChevronUp, Pin, Plus, Search } from 'lucide-react';
+import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Pin, Search } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { AtomicNote, Card, Extract, OutlinerNode, Topic } from '../../../shared/types.ts';
+import { parseMarkdownToOutliner } from '../../../shared/outliner.ts';
+import type {
+  AtomicNote,
+  Card,
+  DailyBundlePayload,
+  DocReferencesResult,
+  Extract,
+  OutlinerNode,
+  Topic,
+} from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
 import type { ReviewScope } from '../../app/workspaceTypes.ts';
+import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import { errorMessage, truncate } from '../../ui/Formatters.ts';
 import type { ToastFn } from '../../ui/Toast.tsx';
 import { usePinboard } from '../pinboard/PinboardContext.tsx';
@@ -33,6 +43,13 @@ function formatIsoDate(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+function stepIsoDate(isoDate: string, deltaDays: number): string {
+  const parts = isoDate.split('-').map(Number);
+  const d = new Date(parts[0] ?? 2026, (parts[1] ?? 1) - 1, parts[2] ?? 1);
+  d.setDate(d.getDate() + deltaDays);
+  return formatIsoDate(d);
+}
+
 function extractIsoDateFromTitle(title: string, fallback: string): string {
   const m = /(\d{4}-\d{2}-\d{2})/.exec(title);
   return m ? m[1]! : fallback;
@@ -40,7 +57,34 @@ function extractIsoDateFromTitle(title: string, fallback: string): string {
 
 interface DailyStreamEntry {
   isoDate: string;
-  note: AtomicNote;
+  docId: string;
+  title: string;
+  markdown: string;
+  isVirtual: boolean;
+  note: AtomicNote | null;
+  initialNodes?: OutlinerNode[];
+  initialRefCounts?: Record<string, number>;
+  initialReferences?: DocReferencesResult;
+  dailyStream?: DailyBundlePayload['daily_stream'];
+  skipInitialFetch: boolean;
+}
+
+function entryFromBundle(bundle: DailyBundlePayload, titlePrefix: string): DailyStreamEntry {
+  const title = bundle.note ? bundle.note.title : `${titlePrefix} · ${bundle.iso_date}`;
+  const docId = bundle.note ? bundle.note.id : `virtual_daily_${bundle.iso_date}`;
+  return {
+    isoDate: bundle.iso_date,
+    docId,
+    title,
+    markdown: bundle.note ? bundle.note.body : bundle.virtual_markdown,
+    isVirtual: bundle.is_virtual,
+    note: bundle.note,
+    initialNodes: bundle.outliner_nodes,
+    initialRefCounts: bundle.ref_counts,
+    initialReferences: bundle.references,
+    dailyStream: bundle.daily_stream,
+    skipInitialFetch: true,
+  };
 }
 
 export function DailyOutlinerView({
@@ -55,11 +99,14 @@ export function DailyOutlinerView({
   onRefreshSnapshot,
   toast,
 }: DailyOutlinerViewProps) {
+  const olCopy = useWorkspaceCopy().outliner;
   const pinboard = usePinboard();
   const enabled = isOutlinerFeatureEnabled();
-  const [selectedDate, setSelectedDate] = useState<string>(() => formatIsoDate(new Date()));
+  const todayIso = useMemo(() => formatIsoDate(new Date()), []);
+  const [selectedDate, setSelectedDate] = useState<string>(todayIso);
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
   const [streamEntries, setStreamEntries] = useState<DailyStreamEntry[]>([]);
+  const [bundledRecent, setBundledRecent] = useState<AtomicNote[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -72,22 +119,69 @@ export function DailyOutlinerView({
       setSelectedDate(isoDate);
       setLoading(true);
       try {
-        const res = await api.getOrCreateDailyNote(isoDate);
-        setStreamEntries([{ isoDate, note: res.note }]);
-        if (res.created) {
-          void onRefreshSnapshot();
-        }
+        const bundle = await api.getDailyBundle(isoDate);
+        setBundledRecent(bundle.recent_daily_notes);
+        setStreamEntries([entryFromBundle(bundle, olCopy.dailyTitlePrefix)]);
       } catch (err: unknown) {
-        toast(errorMessage(err, '加载日记大纲失败'), true);
+        const fallbackTitle = `${olCopy.dailyTitlePrefix} · ${isoDate}`;
+        const fallbackId = `virtual_daily_${isoDate}`;
+        const fallbackMd = '- 今日重点\n- 阅读与摘录\n- 随手记';
+        setStreamEntries([
+          {
+            isoDate,
+            docId: fallbackId,
+            title: fallbackTitle,
+            markdown: fallbackMd,
+            isVirtual: true,
+            note: null,
+            initialNodes: parseMarkdownToOutliner(fallbackId, fallbackMd),
+            initialRefCounts: {},
+            initialReferences: { doc_id: fallbackId, doc_title: fallbackTitle, linked: [], unlinked: [] },
+            skipInitialFetch: true,
+          },
+        ]);
+        toast(errorMessage(err, olCopy.loading), true);
       } finally {
         setLoading(false);
       }
     },
-    [onRefreshSnapshot, toast],
+    [olCopy.dailyTitlePrefix, olCopy.loading, toast],
+  );
+
+  const materializeVirtualEntry = useCallback(
+    async (isoDate: string): Promise<string | null> => {
+      try {
+        const res = await api.getOrCreateDailyNote(isoDate);
+        setStreamEntries((prev) =>
+          prev.map((entry) =>
+            entry.isoDate === isoDate
+              ? {
+                  ...entry,
+                  docId: res.note.id,
+                  title: res.note.title,
+                  note: res.note,
+                  isVirtual: false,
+                }
+              : entry,
+          ),
+        );
+        setBundledRecent((prev) => {
+          const base = prev ?? [];
+          if (base.some((n) => n.id === res.note.id)) return base;
+          return [res.note, ...base].slice(0, 14);
+        });
+        return res.note.id;
+      } catch (err: unknown) {
+        toast(errorMessage(err, '创建日记失败'), true);
+        return null;
+      }
+    },
+    [toast],
   );
 
   const recentDailyNotes = useMemo(() => {
-    return [...notes]
+    const source = bundledRecent && bundledRecent.length > 0 ? bundledRecent : notes;
+    return [...source]
       .filter((n) => /\d{4}-\d{2}-\d{2}/.test(n.title) || n.tags.includes('daily'))
       .sort((a, b) => {
         const da = extractIsoDateFromTitle(a.title, '');
@@ -96,33 +190,40 @@ export function DailyOutlinerView({
         return b.updated_at - a.updated_at;
       })
       .slice(0, 14);
-  }, [notes]);
+  }, [bundledRecent, notes]);
 
-  // Invariant I3: scroll pagination is strictly read-only over existing daily notes;
-  // NEVER auto-create synthetic empty past-day notes on scroll!
   const loadPreviousDay = useCallback(() => {
     if (loadingMore || loading || streamEntries.length === 0 || streamEntries.length >= MAX_STREAM_DAYS) {
       return;
     }
-    const loadedIds = new Set(streamEntries.map((e) => e.note.id));
+    const loadedIds = new Set(streamEntries.map((e) => e.docId));
     const nextExisting = recentDailyNotes.find((n) => !loadedIds.has(n.id));
     if (!nextExisting) return;
     setLoadingMore(true);
     const iso = extractIsoDateFromTitle(nextExisting.title, selectedDate);
     setStreamEntries((prev) => {
-      if (prev.some((e) => e.note.id === nextExisting.id)) return prev;
-      return [...prev, { isoDate: iso, note: nextExisting }];
+      if (prev.some((e) => e.docId === nextExisting.id)) return prev;
+      return [
+        ...prev,
+        {
+          isoDate: iso,
+          docId: nextExisting.id,
+          title: nextExisting.title,
+          markdown: nextExisting.body,
+          isVirtual: false,
+          note: nextExisting,
+          skipInitialFetch: false,
+        },
+      ];
     });
     setLoadingMore(false);
   }, [loading, loadingMore, recentDailyNotes, selectedDate, streamEntries]);
 
   useEffect(() => {
     void openDailyForDate(selectedDate);
-    // Only run on initial mount for today's date
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Incremental scroll pagination for continuous Daily Notes stream
   useEffect(() => {
     const el = sentinelRef.current;
     if (!el || typeof IntersectionObserver === 'undefined') return;
@@ -138,7 +239,7 @@ export function DailyOutlinerView({
     return () => observer.disconnect();
   }, [loadPreviousDay]);
 
-  const activeNote = streamEntries[0]?.note ?? null;
+  const activeEntry = streamEntries[0] ?? null;
 
   const handleSearchBlocks = useCallback(async (q: string) => {
     setSearchQuery(q);
@@ -162,27 +263,29 @@ export function DailyOutlinerView({
     async (hit: OutlinerNode) => {
       const noteMatch = notes.find((n) => n.id === hit.doc_id);
       if (noteMatch) {
-        const m = /(\d{4}-\d{2}-\d{2})/.exec(noteMatch.title);
-        setStreamEntries([{ isoDate: m ? m[1]! : selectedDate, note: noteMatch }]);
+        const iso = extractIsoDateFromTitle(noteMatch.title, selectedDate);
+        void openDailyForDate(iso);
         return;
       }
       try {
         const block = await api.getOutlinerBlock(hit.id);
-        toast(`已定位块：${truncate(block.text || block.id, 36)}`);
+        toast(`${truncate(block.text || block.id, 36)}`);
       } catch (err: unknown) {
         toast(errorMessage(err, '读取大纲块失败'), true);
       }
     },
-    [notes, selectedDate, toast],
+    [notes, openDailyForDate, selectedDate, toast],
   );
 
   if (!enabled) {
     return (
       <div className="ol-disabled-box">
-        <p>日记大纲特性开关（lectio:ff:outliner）当前已关闭。</p>
+        <p>Outliner feature flag (`lectio:ff:outliner`) is disabled.</p>
       </div>
     );
   }
+
+  const isViewingToday = selectedDate === todayIso;
 
   return (
     <div className="daily-shell">
@@ -196,7 +299,7 @@ export function DailyOutlinerView({
           <CalendarDays size={14} strokeWidth={1.8} />
           <span className="mono tabular-nums">{selectedDate}</span>
           <span className="daily-mobile-rail-hint">
-            {mobileRailOpen ? '收起时间线' : '时间线与检索'}
+            {mobileRailOpen ? olCopy.mobileTimelineHide : olCopy.mobileTimeline}
           </span>
           {mobileRailOpen ? <ChevronUp size={14} strokeWidth={1.8} /> : <ChevronDown size={14} strokeWidth={1.8} />}
         </button>
@@ -205,44 +308,61 @@ export function DailyOutlinerView({
           className="btn btn-sm"
           onClick={() => {
             setMobileRailOpen(false);
-            void openDailyForDate(formatIsoDate(new Date()));
+            void openDailyForDate(todayIso);
           }}
         >
-          <Plus size={12} strokeWidth={1.8} />
-          <span>今日</span>
+          <span>{olCopy.today}</span>
         </button>
       </div>
 
       <aside
         className={`daily-rail${mobileRailOpen ? ' is-mobile-open' : ''}`}
-        aria-label="日记时间线与块检索"
+        aria-label={olCopy.title}
       >
         <div className="daily-rail-head">
           <div className="daily-rail-title">
             <CalendarDays size={15} strokeWidth={1.75} />
-            <h2>日记大纲</h2>
+            <h2>{olCopy.title}</h2>
           </div>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => void openDailyForDate(formatIsoDate(new Date()))}
-          >
-            <Plus size={12} strokeWidth={1.8} />
-            <span>今日</span>
-          </button>
+          {!isViewingToday && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => void openDailyForDate(todayIso)}
+            >
+              <span>{olCopy.today}</span>
+            </button>
+          )}
         </div>
 
-        <label className="daily-date-field">
-          <span className="sr-only">选择日记日期</span>
-          <input
-            type="date"
-            className="text-in mono"
-            value={selectedDate}
-            onChange={(e) => {
-              if (e.target.value) void openDailyForDate(e.target.value);
-            }}
-          />
-        </label>
+        <div className="daily-date-nav" role="group" aria-label={olCopy.title}>
+          <button
+            type="button"
+            className="daily-date-step"
+            aria-label={olCopy.prevDayAria}
+            title={olCopy.prevDayAria}
+            onClick={() => void openDailyForDate(stepIsoDate(selectedDate, -1))}
+          >
+            <ChevronLeft size={14} strokeWidth={1.8} />
+          </button>
+          <button
+            type="button"
+            className="daily-date-label mono tabular-nums"
+            title={olCopy.jumpTodayTitle}
+            onClick={() => void openDailyForDate(todayIso)}
+          >
+            {isViewingToday ? `${olCopy.today} · ${selectedDate}` : selectedDate}
+          </button>
+          <button
+            type="button"
+            className="daily-date-step"
+            aria-label={olCopy.nextDayAria}
+            title={olCopy.nextDayAria}
+            onClick={() => void openDailyForDate(stepIsoDate(selectedDate, 1))}
+          >
+            <ChevronRight size={14} strokeWidth={1.8} />
+          </button>
+        </div>
 
         <div className="daily-search-box">
           <Search size={13} strokeWidth={1.75} aria-hidden="true" />
@@ -250,25 +370,24 @@ export function DailyOutlinerView({
             type="search"
             className="daily-search-in"
             value={searchQuery}
-            placeholder="跨日记检索大纲块…"
-            aria-label="检索大纲块"
+            placeholder={olCopy.searchPlaceholder}
+            aria-label={olCopy.searchAria}
             onChange={(e) => void handleSearchBlocks(e.target.value)}
           />
         </div>
 
         {searchQuery.trim().length > 0 ? (
-          <div className="daily-list" role="list" aria-label="大纲块检索结果">
+          <div className="daily-list" role="list" aria-label={olCopy.searchAria}>
             {searching ? (
-              <div className="daily-empty">正在检索…</div>
+              <div className="daily-empty">{olCopy.searching}</div>
             ) : searchHits.length === 0 ? (
-              <div className="daily-empty">未找到匹配的大纲块</div>
+              <div className="daily-empty">{olCopy.noHits}</div>
             ) : (
               searchHits.map((hit) => (
                 <button
                   key={hit.id}
                   type="button"
                   className="daily-item"
-                  title="点击定位 · Shift+Click 置顶到 Pinboard"
                   onClick={(e) => {
                     if (e.shiftKey && pinboard?.enabled) {
                       pinboard.pinItem({ kind: 'note', id: hit.doc_id }, truncate(hit.text, 24));
@@ -277,41 +396,38 @@ export function DailyOutlinerView({
                     void handleOpenSearchHit(hit);
                   }}
                 >
-                  <span className="daily-item-title">{truncate(hit.text || '空节点', 48)}</span>
+                  <span className="daily-item-title">{truncate(hit.text || '…', 48)}</span>
                   <span className="daily-item-meta mono">{hit.doc_id.slice(-6)}</span>
                 </button>
               ))
             )}
           </div>
         ) : (
-          <div className="daily-list" role="list" aria-label="近期日记列表">
+          <div className="daily-list" role="list" aria-label={olCopy.title}>
             {recentDailyNotes.length === 0 ? (
-              <div className="daily-empty">暂无历史日记，已在右侧打开今日大纲。</div>
+              <div className="daily-empty">{olCopy.noHistory}</div>
             ) : (
               recentDailyNotes.map((note) => {
-                const isActive = activeNote?.id === note.id;
+                const isActive = activeEntry?.docId === note.id;
                 return (
                   <button
                     key={note.id}
                     type="button"
                     className={`daily-item${isActive ? ' is-active' : ''}`}
-                    title="点击打开 · Shift+Click 置顶到 Pinboard"
                     onClick={(e) => {
                       if (e.shiftKey && pinboard?.enabled) {
                         pinboard.pinItem({ kind: 'note', id: note.id }, note.title);
                         return;
                       }
-                      const m = /(\d{4}-\d{2}-\d{2})/.exec(note.title);
-                      const iso = m ? m[1]! : selectedDate;
-                      setSelectedDate(iso);
-                      setStreamEntries([{ isoDate: iso, note }]);
+                      const iso = extractIsoDateFromTitle(note.title, selectedDate);
                       setMobileRailOpen(false);
+                      void openDailyForDate(iso);
                     }}
                   >
                     <span className="daily-item-title">{note.title}</span>
                     {note.generated_card_count > 0 && (
                       <span className="daily-item-meta mono tabular-nums">
-                        {note.generated_card_count} 卡
+                        {note.generated_card_count}
                       </span>
                     )}
                   </button>
@@ -324,49 +440,55 @@ export function DailyOutlinerView({
 
       <div className="daily-main">
         {loading && streamEntries.length === 0 ? (
-          <div className="daily-loading">正在准备今日日记大纲…</div>
+          <div className="daily-loading">{olCopy.loading}</div>
         ) : streamEntries.length > 0 ? (
           <div className="daily-stream">
             {streamEntries.map((entry, idx) => (
-              <article key={entry.note.id} className="daily-stream-day">
+              <article key={entry.isoDate} className="daily-stream-day">
                 <header className="daily-doc-head">
                   <div className="daily-doc-meta">
-                    <h1 className="daily-doc-title serif">{entry.note.title}</h1>
+                    <h1 className="daily-doc-title serif">{entry.title}</h1>
                   </div>
-                  {pinboard?.enabled && (
+                  {pinboard?.enabled && entry.note && (
                     <button
                       type="button"
                       className="btn btn-sm"
-                      title="将本篇日记置顶到 H1 Pinboard 悬浮层"
                       onClick={() =>
-                        pinboard.pinItem({ kind: 'note', id: entry.note.id }, entry.note.title)
+                        pinboard.pinItem({ kind: 'note', id: entry.note!.id }, entry.title)
                       }
                     >
                       <Pin size={13} strokeWidth={1.75} />
-                      <span>置顶到 Pinboard</span>
+                      <span>{olCopy.pinToPinboard}</span>
                     </button>
                   )}
                 </header>
 
                 <DailyLivingDigest
                   isoDate={entry.isoDate}
-                  excludeNoteId={entry.note.id}
-                  extracts={extracts}
-                  notes={notes}
-                  cards={cards}
+                  excludeNoteId={entry.docId}
+                  extracts={entry.dailyStream?.extracts ?? extracts}
+                  notes={entry.dailyStream?.notes ?? notes}
+                  cards={entry.dailyStream?.cards ?? cards}
                   topics={topics}
                   onOpenTopic={onOpenTopic}
                   onOpenNote={onOpenNote}
                 />
 
                 <OutlinerWorkspace
-                  docId={entry.note.id}
-                  docTitle={entry.note.title}
+                  docId={entry.docId}
+                  docTitle={entry.title}
                   docKind="note"
-                  initialMarkdown={entry.note.body}
+                  initialMarkdown={entry.markdown}
+                  initialNodes={entry.initialNodes}
+                  initialRefCounts={entry.initialRefCounts}
+                  skipInitialFetch={entry.skipInitialFetch}
+                  isVirtualDoc={entry.isVirtual}
+                  onMaterializeDoc={
+                    entry.isVirtual ? () => materializeVirtualEntry(entry.isoDate) : undefined
+                  }
                   topics={topics}
                   notes={notes}
-                  cards={cards}
+                  cards={entry.dailyStream?.cards ?? cards}
                   onStartScopedReview={onStartScopedReview}
                   onOpenWhiteboard={onOpenWhiteboard}
                   onRefreshSnapshot={onRefreshSnapshot}
@@ -375,8 +497,10 @@ export function DailyOutlinerView({
 
                 {idx === 0 && (
                   <DocReferencesSection
-                    docId={entry.note.id}
-                    docTitle={entry.note.title}
+                    docId={entry.docId}
+                    docTitle={entry.title}
+                    initialData={entry.initialReferences ?? null}
+                    skipInitialFetch={entry.skipInitialFetch}
                     onRefreshSnapshot={onRefreshSnapshot}
                     toast={toast}
                   />
@@ -384,7 +508,7 @@ export function DailyOutlinerView({
               </article>
             ))}
 
-            {streamEntries.length < MAX_STREAM_DAYS && (
+            {streamEntries.length < MAX_STREAM_DAYS && recentDailyNotes.length > streamEntries.length && (
               <div ref={sentinelRef} className="daily-stream-more">
                 <button
                   type="button"
@@ -393,13 +517,13 @@ export function DailyOutlinerView({
                   onClick={() => void loadPreviousDay()}
                 >
                   <ChevronDown size={13} strokeWidth={1.75} />
-                  <span>{loadingMore ? '正在加载前一日…' : '加载更早一日到连续流'}</span>
+                  <span>{loadingMore ? olCopy.loadingMore : olCopy.loadMore}</span>
                 </button>
               </div>
             )}
           </div>
         ) : (
-          <div className="daily-loading">未能加载日记，请点击左侧「今日」重试。</div>
+          <div className="daily-loading">{olCopy.loading}</div>
         )}
       </div>
     </div>

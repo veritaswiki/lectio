@@ -313,6 +313,31 @@ export function applyBlockType(raw: string, prefix: string): string {
   return prefix ? `${prefix}${body}` : body;
 }
 
+export type BlockFormatAction = 'heading' | 'bold' | 'code' | 'cloze';
+
+export function applyBlockFormatAction(
+  raw: string,
+  action: BlockFormatAction,
+  selectedText?: string,
+): string {
+  if (action === 'heading') {
+    const trimmed = raw.trimStart();
+    if (/^#{1,3}\s+/.test(trimmed)) return stripBlockPrefix(raw);
+    return applyBlockType(raw, '## ');
+  }
+  const wrap = (text: string): string => {
+    if (action === 'bold') return `**${text}**`;
+    if (action === 'code') return `\`${text}\``;
+    return `{{c1::${text}}}`;
+  };
+  const sel = selectedText?.trim();
+  if (sel && raw.includes(sel)) {
+    return raw.replace(sel, wrap(sel));
+  }
+  const placeholder = action === 'code' ? 'code' : action === 'cloze' ? 'concept' : 'bold';
+  return raw.trimEnd() ? `${raw.trimEnd()} ${wrap(placeholder)}` : wrap(placeholder);
+}
+
 export function toggleTodoLineInMarkdown(raw: string, itemIndex: number): string {
   let seen = 0;
   return raw

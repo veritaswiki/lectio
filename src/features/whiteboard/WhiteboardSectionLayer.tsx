@@ -1,6 +1,7 @@
 import { BrainCircuit } from 'lucide-react';
 import { type CSSProperties, type PointerEvent, useState } from 'react';
 import type { WhiteboardSection } from '../../../shared/types.ts';
+import { useWorkspaceCopy } from '../../lib/i18n.ts';
 
 export interface WhiteboardSectionLayerProps {
   sections: readonly WhiteboardSection[];
@@ -15,6 +16,7 @@ export interface WhiteboardSectionLayerProps {
 export function WhiteboardSectionLayer({
   sections, selectedSectionId, zoom, onSelectSection, onRenameSection, onDragSectionStart, onReviewSection,
 }: WhiteboardSectionLayerProps) {
+  const wbCopy = useWorkspaceCopy().whiteboard;
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const labelScale = Math.max(0.85, Math.min(1.65, 1 / Math.max(0.38, zoom)));
@@ -65,7 +67,7 @@ export function WhiteboardSectionLayer({
                 onClick={(e) => { e.stopPropagation(); onReviewSection(sec); }}
               >
                 <BrainCircuit size={11} strokeWidth={1.75} />
-                <span>复习此分组</span>
+                <span>{wbCopy.reviewSection}</span>
               </button>
             </div>
           </section>

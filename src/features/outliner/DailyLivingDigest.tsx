@@ -2,6 +2,7 @@ import { BookOpen, ChevronDown, ChevronRight, FileText, Highlighter, Layers } fr
 import { useMemo, useState } from 'react';
 import { aggregateLivingDailyStream } from '../../../shared/dailyStream.ts';
 import type { AtomicNote, Card, Extract, Topic } from '../../../shared/types.ts';
+import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import { truncate } from '../../ui/Formatters.ts';
 
 export interface DailyLivingDigestProps {
@@ -15,11 +16,6 @@ export interface DailyLivingDigestProps {
   onOpenNote?: (noteId: string) => void;
 }
 
-/**
- * Living Daily Stream read-only digest panel (Invariant I3 compliant).
- * Automatically surfaces today's real reading highlights, atomic notes, and cloze cards
- * without mutating SQLite or injecting synthetic items into FSRS queues.
- */
 export function DailyLivingDigest({
   isoDate,
   excludeNoteId,
@@ -30,6 +26,7 @@ export function DailyLivingDigest({
   onOpenTopic,
   onOpenNote,
 }: DailyLivingDigestProps) {
+  const olCopy = useWorkspaceCopy().outliner;
   const [expanded, setExpanded] = useState(true);
   const digest = useMemo(
     () =>
@@ -48,7 +45,7 @@ export function DailyLivingDigest({
     <section
       className="daily-living-digest"
       data-daily-digest-date={isoDate}
-      aria-label="当日精读与制卡自动聚合"
+      aria-label={olCopy.digestTitle}
     >
       <button
         type="button"
@@ -58,26 +55,25 @@ export function DailyLivingDigest({
       >
         <span className="daily-digest-title">
           {expanded ? <ChevronDown size={13} strokeWidth={1.8} /> : <ChevronRight size={13} strokeWidth={1.8} />}
-          <span>当日学习流（只读聚合）</span>
+          <span>{olCopy.digestTitle}</span>
+          <span className="daily-digest-subtag">{olCopy.digestReadOnly}</span>
         </span>
         <span className="daily-digest-counts mono tabular-nums">
-          {digest.extracts.length} 摘录 · {digest.notes.length} 笔记 · {digest.cards.length} 卡片
+          {olCopy.digestCounts(digest.extracts.length, digest.notes.length, digest.cards.length)}
         </span>
       </button>
 
       {expanded && (
         <div className="daily-digest-body">
           {digest.totalCount === 0 ? (
-            <p className="daily-digest-empty">
-              当日暂无精读摘录、原子笔记或新制闪卡。阅读划词或蒸馏笔记后会自动汇总至此。
-            </p>
+            <p className="daily-digest-empty">{olCopy.digestEmpty}</p>
           ) : (
             <div className="daily-digest-grid">
               {digest.extracts.length > 0 && (
                 <div className="daily-digest-group" data-digest-group="extracts">
                   <div className="daily-digest-group-head">
                     <Highlighter size={12} strokeWidth={1.8} />
-                    <span>高亮摘录</span>
+                    <span>{olCopy.digestExtracts}</span>
                     <span className="mono tabular-nums">{digest.extracts.length}</span>
                   </div>
                   <ul className="daily-digest-list">
@@ -104,7 +100,7 @@ export function DailyLivingDigest({
                 <div className="daily-digest-group" data-digest-group="notes">
                   <div className="daily-digest-group-head">
                     <FileText size={12} strokeWidth={1.8} />
-                    <span>原子笔记</span>
+                    <span>{olCopy.digestNotes}</span>
                     <span className="mono tabular-nums">{digest.notes.length}</span>
                   </div>
                   <ul className="daily-digest-list">
@@ -130,7 +126,7 @@ export function DailyLivingDigest({
                 <div className="daily-digest-group" data-digest-group="cards">
                   <div className="daily-digest-group-head">
                     <Layers size={12} strokeWidth={1.8} />
-                    <span>挖空与复习卡</span>
+                    <span>{olCopy.digestCards}</span>
                     <span className="mono tabular-nums">{digest.cards.length}</span>
                   </div>
                   <ul className="daily-digest-list">

@@ -176,77 +176,6 @@ export function ReviewStage(props: ReviewStageProps) {
         className={`mem-stage-grid${chrome.insightPresence.mounted ? ' has-insight' : ''}${chrome.insightPresence.mounted && chrome.insightWide ? ' is-insight-wide' : ''}`}
       >
         <div className="mem-stage-main">
-          <ReviewStageMicrobar
-            focusScreen={chrome.focusScreen}
-            microbarPinned={microbarPinned}
-            showFocusTelemetry={chrome.showFocusTelemetry}
-            onToggleFocusTelemetry={() => chrome.setShowFocusTelemetry((v) => !v)}
-            onEnterFocusScreen={chrome.enterFocusScreen}
-            onExitFocusScreen={() => chrome.setFocusScreen(false)}
-            dualTrackRemaining={dualTrack.totalRemaining}
-            reviewScope={reviewScope}
-            onClearScope={onClearScope}
-            nonDefaultModePill={nonDefaultModePill}
-            horizonSec={horizonSec}
-            currentHorizonLabel={currentHorizon.label}
-            horizonMenuOpen={chrome.horizonMenuOpen}
-            horizonPresence={chrome.horizonPresence}
-            horizonWrapRef={chrome.horizonWrapRef}
-            onCancelHorizonClose={chrome.cancelHorizonClose}
-            onScheduleHorizonClose={chrome.scheduleHorizonClose}
-            onSetHorizonMenuOpen={chrome.setHorizonMenuOpen}
-            onHorizonSecChange={onHorizonSecChange}
-            advOpen={chrome.advOpen}
-            advWrapRef={chrome.advWrapRef}
-            hasAdvancedOverrides={hasAdvancedOverrides}
-            onSetAdvOpen={chrome.setAdvOpen}
-            insightTab={chrome.insightTab}
-            hasRipples={hasRipples}
-            onToggleInsightDrawer={chrome.handleToggleInsightDrawer}
-            activeCard={session.activeCard}
-            revealed={session.revealed}
-            viewingHistory={session.viewingHistory}
-            historyStack={session.historyStack}
-            onSetHistoryStack={session.setHistoryStack}
-            isSpeaking={session.isSpeaking}
-            autoSpeak={session.autoSpeak}
-            onSetAutoSpeak={session.setAutoSpeak}
-            onSpeakCurrentCard={session.speakCurrentCard}
-            onStopCardSpeech={session.stopCardSpeech}
-            timerMinutes={session.timerMinutes}
-            timerRemainingSec={session.timerRemainingSec}
-            timerDone={session.timerDone}
-            onStartFocusTimer={session.startFocusTimer}
-            onStopFocusTimer={session.stopFocusTimer}
-            drillMode={session.drillMode}
-            sessionDrillCount={session.sessionDrillEntries.length}
-            isCustomCardScope={session.isCustomCardScope}
-            streamMixMode={session.streamMixMode}
-            cardsPerTopic={session.cardsPerTopic}
-            submitting={session.submitting}
-            scheduling={session.scheduling}
-            advancing={session.advancing}
-            gradeMode={session.gradeMode}
-            typeCheckEnabled={session.typeCheckEnabled}
-            retentionPct={retentionPct}
-            onSelectDrillMode={session.handleSelectDrillMode}
-            onClearRandomBranchDrill={() => {
-              session.setDrillMode('stream');
-              session.setDrillQueue([]);
-            }}
-            onChangeMixMode={session.handleChangeMixMode}
-            onChangeCardsPerTopic={session.handleChangeCardsPerTopic}
-            onScheduleInterval={session.handleScheduleInterval}
-            onOpenIntervalPicker={() => session.setIntervalPickerOpen(true)}
-            onOpenResetConfirm={() => dialogs.setConfirmResetOpen(true)}
-            onOpenFormationDialog={() => dialogs.setFormationDialog({ open: true, tab: 'formation' })}
-            onAdvanceCards={session.handleAdvanceCards}
-            onSelectGradeMode={session.handleSelectGradeMode}
-            onToggleTypeCheck={toggleTypeCheckWithFocus}
-            onOpenEngineSettings={onOpenEngineSettings}
-            toast={toast}
-          />
-
           {session.viewingHistory && (
             <ReviewHistoryBanner
               cursor={session.historyStack.cursor}
@@ -264,6 +193,77 @@ export function ReviewStage(props: ReviewStageProps) {
           )}
 
           <div className="mem-card-stage">
+            <ReviewStageMicrobar
+              focusScreen={chrome.focusScreen}
+              microbarPinned={microbarPinned}
+              showFocusTelemetry={chrome.showFocusTelemetry}
+              onToggleFocusTelemetry={() => chrome.setShowFocusTelemetry((v) => !v)}
+              onEnterFocusScreen={chrome.enterFocusScreen}
+              onExitFocusScreen={() => chrome.setFocusScreen(false)}
+              dualTrackRemaining={dualTrack.totalRemaining}
+              reviewScope={reviewScope}
+              onClearScope={onClearScope}
+              nonDefaultModePill={nonDefaultModePill}
+              horizonSec={horizonSec}
+              currentHorizonLabel={currentHorizon.label}
+              horizonMenuOpen={chrome.horizonMenuOpen}
+              horizonPresence={chrome.horizonPresence}
+              horizonWrapRef={chrome.horizonWrapRef}
+              onCancelHorizonClose={chrome.cancelHorizonClose}
+              onScheduleHorizonClose={chrome.scheduleHorizonClose}
+              onSetHorizonMenuOpen={chrome.setHorizonMenuOpen}
+              onHorizonSecChange={onHorizonSecChange}
+              advOpen={chrome.advOpen}
+              advWrapRef={chrome.advWrapRef}
+              hasAdvancedOverrides={hasAdvancedOverrides}
+              onSetAdvOpen={chrome.setAdvOpen}
+              insightTab={chrome.insightTab}
+              hasRipples={hasRipples}
+              onToggleInsightDrawer={chrome.handleToggleInsightDrawer}
+              activeCard={session.activeCard}
+              revealed={session.revealed}
+              viewingHistory={session.viewingHistory}
+              historyStack={session.historyStack}
+              onSetHistoryStack={session.setHistoryStack}
+              isSpeaking={session.isSpeaking}
+              autoSpeak={session.autoSpeak}
+              onSetAutoSpeak={session.setAutoSpeak}
+              onSpeakCurrentCard={session.speakCurrentCard}
+              onStopCardSpeech={session.stopCardSpeech}
+              timerMinutes={session.timerMinutes}
+              timerRemainingSec={session.timerRemainingSec}
+              timerDone={session.timerDone}
+              onStartFocusTimer={session.startFocusTimer}
+              onStopFocusTimer={session.stopFocusTimer}
+              drillMode={session.drillMode}
+              sessionDrillCount={session.sessionDrillEntries.length}
+              isCustomCardScope={session.isCustomCardScope}
+              streamMixMode={session.streamMixMode}
+              cardsPerTopic={session.cardsPerTopic}
+              submitting={session.submitting}
+              scheduling={session.scheduling}
+              advancing={session.advancing}
+              gradeMode={session.gradeMode}
+              typeCheckEnabled={session.typeCheckEnabled}
+              retentionPct={retentionPct}
+              onSelectDrillMode={session.handleSelectDrillMode}
+              onClearRandomBranchDrill={() => {
+                session.setDrillMode('stream');
+                session.setDrillQueue([]);
+              }}
+              onChangeMixMode={session.handleChangeMixMode}
+              onChangeCardsPerTopic={session.handleChangeCardsPerTopic}
+              onScheduleInterval={session.handleScheduleInterval}
+              onOpenIntervalPicker={() => session.setIntervalPickerOpen(true)}
+              onOpenResetConfirm={() => dialogs.setConfirmResetOpen(true)}
+              onOpenFormationDialog={() => dialogs.setFormationDialog({ open: true, tab: 'formation' })}
+              onAdvanceCards={session.handleAdvanceCards}
+              onSelectGradeMode={session.handleSelectGradeMode}
+              onToggleTypeCheck={toggleTypeCheckWithFocus}
+              onOpenEngineSettings={onOpenEngineSettings}
+              toast={toast}
+            />
+
             {session.sessionFlow.fatigued &&
               !session.flowNudgeDismissed &&
               !session.viewingHistory &&
