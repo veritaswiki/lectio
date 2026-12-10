@@ -20,10 +20,10 @@ import type { ToastFn } from '../../ui/Toast.tsx';
 import { createInitialWhiteboardState, whiteboardReducer } from './whiteboardMachine.ts';
 import {
   buildBatchPayload,
-  buildGuestPreviewWhiteboard,
+  buildVirtualStarterWhiteboard,
   isWhiteboardEnabled,
   makeClientId,
-  seedStarterWhiteboard,
+  VIRTUAL_PREVIEW_BOARD_ID,
   type SyncedBoardIds,
 } from './whiteboardSeed.ts';
 import {
@@ -61,9 +61,11 @@ export function useWhiteboardController({
   const enabled = isWhiteboardEnabled();
   const [boards, setBoards] = useState<WhiteboardSummary[]>([]);
   const [activeBoard, setActiveBoard] = useState<WhiteboardSummary | null>(null);
+  const [isVirtualPreview, setIsVirtualPreview] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [state, dispatch] = useReducer(whiteboardReducer, undefined, createInitialWhiteboardState);
+  const isVirtualPreviewRef = useRef(false);
   const syncedRef = useRef<SyncedBoardIds>({ boardId: null, itemIds: new Set(), secIds: new Set(), edgeIds: new Set() });
   const persistTimerRef = useRef<number | null>(null);
   const stageSizeRef = useRef<{ w: number; h: number }>({ w: 1200, h: 720 });
@@ -75,9 +77,13 @@ export function useWhiteboardController({
   stateRef.current = state;
   const lastFlushedDirtyRef = useRef<number>(0);
 
-  const hydrateDetail = useCallback((detail: WhiteboardDetail) => {
+  const hydrateDetail = useCallback((detail: WhiteboardDetail, virtual = false) => {
+    isVirtualPreviewRef.current = virtual;
+    setIsVirtualPreview(virtual);
     setActiveBoard(detail.board);
-    writeStorageString(STORAGE_KEYS.activeWhiteboardId, detail.board.id);
+    if (!virtual && detail.board.id !== 'guest_wb_preview' && detail.board.id !== VIRTUAL_PREVIEW_BOARD_ID) {
+      writeStorageString(STORAGE_KEYS.activeWhiteboardId, detail.board.id);
+    }
     syncedRef.current = {
       boardId: detail.board.id,
       itemIds: new Set(detail.items.map((i) => i.id)),
@@ -94,9 +100,34 @@ export function useWhiteboardController({
     const boardId = current.boardId;
     if (!boardId || syncedRef.current.boardId !== boardId) return;
     const flushingVersion = current.dirtyVersion;
-    const { batch, nextSynced } = buildBatchPayload(current, syncedRef.current);
     setSaving(true);
     try {
+      if (isVirtualPreviewRef.current) {
+        const created = await api.createWhiteboard({
+          title: activeBoard?.title || (getUiLocale() === 'zh-CN' ? '空间记忆宫殿' : 'Spatial Memory Palace'),
+        });
+        const emptySynced: SyncedBoardIds = {
+          boardId: created.board.id,
+          itemIds: new Set(),
+          secIds: new Set(),
+          edgeIds: new Set(),
+        };
+        const { batch, nextSynced } = buildBatchPayload(
+          { ...current, boardId: created.board.id },
+          emptySynced,
+        );
+        const updated = await api.applyWhiteboardBatch(created.board.id, batch);
+        isVirtualPreviewRef.current = false;
+        setIsVirtualPreview(false);
+        syncedRef.current = nextSynced;
+        lastFlushedDirtyRef.current = Math.max(lastFlushedDirtyRef.current, flushingVersion);
+        setActiveBoard(updated.board);
+        setBoards((list) => [updated.board, ...list.filter((b) => b.id !== updated.board.id)]);
+        writeStorageString(STORAGE_KEYS.activeWhiteboardId, updated.board.id);
+        dispatch({ type: 'LOAD_BOARD', detail: updated });
+        return;
+      }
+      const { batch, nextSynced } = buildBatchPayload(current, syncedRef.current);
       const updated = await api.applyWhiteboardBatch(boardId, batch);
       if (syncedRef.current.boardId === boardId) {
         syncedRef.current = nextSynced;
@@ -109,7 +140,7 @@ export function useWhiteboardController({
     } finally {
       setSaving(false);
     }
-  }, [toast]);
+  }, [activeBoard?.title, guestPreview, toast]);
 
   const flushBatchRef = useRef(flushBatch);
   flushBatchRef.current = flushBatch;
@@ -141,9 +172,9 @@ export function useWhiteboardController({
   useEffect(() => {
     if (!enabled) { setLoading(false); return; }
     if (guestPreview) {
-      const preview = buildGuestPreviewWhiteboard(topicsRef.current, notesRef.current, getUiLocale());
+      const preview = buildVirtualStarterWhiteboard(topicsRef.current, notesRef.current, getUiLocale(), true);
       setBoards([preview.board]);
-      hydrateDetail(preview);
+      hydrateDetail(preview, true);
       setLoading(false);
       return;
     }
@@ -154,16 +185,15 @@ export function useWhiteboardController({
         const { boards: existing } = await api.listWhiteboards();
         if (cancelled) return;
         if (existing.length === 0) {
-          const seeded = await seedStarterWhiteboard(topicsRef.current, notesRef.current);
-          if (cancelled) return;
-          setBoards([seeded.board]);
-          hydrateDetail(seeded);
+          const preview = buildVirtualStarterWhiteboard(topicsRef.current, notesRef.current, getUiLocale(), false);
+          setBoards([]);
+          hydrateDetail(preview, true);
         } else {
           setBoards(existing);
           const preferred = initialBoardId || readStorageString(STORAGE_KEYS.activeWhiteboardId) || existing[0]!.id;
           const targetId = existing.some((b) => b.id === preferred) ? preferred : existing[0]!.id;
           const detail = await api.getWhiteboard(targetId);
-          if (!cancelled) hydrateDetail(detail);
+          if (!cancelled) hydrateDetail(detail, false);
         }
       } catch (err: unknown) {
         if (!cancelled) toast(errorMessage(err, '初始化空间白板失败'), true);
@@ -337,7 +367,7 @@ export function useWhiteboardController({
   }, [activeBoard, boards]);
 
   return {
-    enabled, boards, activeBoard, breadcrumbs, loading, saving, state, dispatch, stageSizeRef,
+    enabled, boards, activeBoard, isVirtualPreview, breadcrumbs, loading, saving, state, dispatch, stageSizeRef,
     heatByItemId, loadBoardById, addNewCardAt, placeExistingRef, groupSelectionIntoSection,
     createSubboardNode, createRootBoard, startBoardOrSectionReview, fitViewport, flushBatch,
     extractsCount: extracts.length,

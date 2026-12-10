@@ -48,6 +48,7 @@ import {
   deleteIncrementalTask,
   deleteSleepLog,
   getCircadianProfile,
+  getDailyBundle,
   getOrCreateDailyNote,
   getReadingActivityAnalytics,
   listExamProjections,
@@ -183,6 +184,9 @@ export class SymbioteStoreExtensions {
   }
   async getOrCreateDailyNote(dateStr?: string) {
     return getOrCreateDailyNote(this.ctx, dateStr);
+  }
+  async getDailyBundle(dateStr?: string) {
+    return getDailyBundle(this.ctx, dateStr);
   }
   listSleepLogs() {
     return listSleepLogs(this.ctx);

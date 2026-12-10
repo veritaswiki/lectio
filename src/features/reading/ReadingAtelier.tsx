@@ -22,7 +22,8 @@ import type { CardOpenMode } from '../../app/useStore.ts';
 import { DURATION_MS, usePresence } from '../../ui/motion.ts';
 import { prefetchKatexIfMath } from '../../ui/RichRenderers.tsx';
 import type { ToastFn } from '../../ui/Toast.tsx';
-import { BlockCanvas } from '../editor/BlockCanvas.tsx';
+import { useWorkspaceCopy } from '../../lib/i18n.ts';
+import { BlockCanvas, type BlockCanvasControlHandle } from '../editor/BlockCanvas.tsx';
 import { DocReferencesSection } from '../outliner/DocReferencesSection.tsx';
 import { ReadingHeaderBar } from './ReadingHeaderBar.tsx';
 import { ReadingEmptyState, ReadingProgressTrack } from './ReadingStageChrome.tsx';
@@ -156,7 +157,9 @@ export function ReadingAtelier({
   onRefreshVocab,
   toast,
 }: ReadingAtelierProps) {
+  const readCopy = useWorkspaceCopy().reading;
   const proseRef = useRef<HTMLDivElement | null>(null);
+  const blockCanvasCtrlRef = useRef<BlockCanvasControlHandle | null>(null);
   const handledTopicEditSeqRef = useRef<number>(0);
 
   const [marginTab, setMarginTab] = useState<MarginTab>('extracts');
@@ -432,6 +435,14 @@ export function ReadingAtelier({
                   scrollState={scroll.scrollState}
                   isScrolledDeep={scroll.isScrolledDeep}
                   editingBlock={editingBlock}
+                  onEditorFormat={(action) => blockCanvasCtrlRef.current?.applyFormat(action)}
+                  onEditorExtract={() => {
+                    const info = blockCanvasCtrlRef.current?.getEditingText();
+                    if (info && info.text.trim()) {
+                      void overlays.createExtractFromText(info.text.trim(), info.index, info.blockUid);
+                    }
+                  }}
+                  onEditorDone={() => blockCanvasCtrlRef.current?.exitEdit()}
                   saveState={doc.saveState}
                   saveText={doc.saveText}
                   busy={busy}
@@ -520,6 +531,7 @@ export function ReadingAtelier({
                       interactionMode={readingPrefs.interactionMode}
                       isVocabInteractiveWord={vocabCtrl.isVocabInteractiveWord}
                       editRequest={editRequest}
+                      controlRef={blockCanvasCtrlRef}
                       proseRef={proseRef}
                       onChangeBody={doc.updateBody}
                       onEditingChange={handleEditingChange}
@@ -545,7 +557,7 @@ export function ReadingAtelier({
                   />
 
                   <footer className="doc-tail">
-                    <span className="mono">全文 {doc.blocks.length} 段 · {doc.metrics.chars} 字</span>
+                    <span className="mono">{readCopy.tailStats(doc.blocks.length, doc.metrics.chars)}</span>
                   </footer>
                 </article>
               </div>

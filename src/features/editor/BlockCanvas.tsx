@@ -27,15 +27,21 @@ import { extractSentenceFromBlockRange } from '../../lib/domTextMap.ts';
 import { errorMessage } from '../../ui/Formatters.ts';
 import { BlockRow, type OverlaySignal } from './BlockRow.tsx';
 import { caretFromPoint, closestBlock, wordAtRange } from './caret.ts';
-import { parseBlock } from './markdown.ts';
+import { applyBlockFormatAction, parseBlock, type BlockFormatAction } from './markdown.ts';
+import { serializeBlock } from './serialize.ts';
 import { SlashMenu, type SlashCommandItem } from './SlashMenu.tsx';
 import { useBlockFocusKey } from './useBlockFocusKey.ts';
 import { useBlockHistory } from './useBlockHistory.ts';
 import { useVirtualBlocks } from './useVirtualBlocks.ts';
 import { WikiSuggest, type WikiCandidate, type WikiOption } from './WikiSuggest.tsx';
 
+export interface BlockCanvasControlHandle {
+  applyFormat: (action: BlockFormatAction) => void;
+  exitEdit: () => void;
+  getEditingText: () => { index: number; text: string; blockUid: string | null } | null;
+}
+
 export interface BlockCanvasProps {
-  /** 实体标识，切文章/笔记时重置撤销栈 */
   entityId: string;
   body: string;
   docBlocks?: DocBlock[];
@@ -53,6 +59,7 @@ export interface BlockCanvasProps {
   revealedMaskWords?: ReadonlySet<string>;
   onRevealMaskWord?: (normalized: string) => void;
   editRequest?: { blockIndex: number; seq: number } | null;
+  controlRef?: RefObject<BlockCanvasControlHandle | null>;
   proseRef?: RefObject<HTMLDivElement | null>;
   onChangeBody: (nextBody: string) => void;
   onEditingChange?: (editingIndex: number | null) => void;
@@ -70,9 +77,6 @@ export interface BlockCanvasProps {
   onUploadError?: (msg: string) => void;
 }
 
-/**
- * 统一的零跳变块级画布（阅读台与原子笔记工坊共用）。
- */
 export function BlockCanvas({
   entityId,
   body,
@@ -91,6 +95,7 @@ export function BlockCanvas({
   revealedMaskWords,
   onRevealMaskWord,
   editRequest = null,
+  controlRef,
   proseRef: externalProseRef,
   onChangeBody,
   onEditingChange,
@@ -153,16 +158,16 @@ export function BlockCanvas({
   }, [history.text]);
 
   const onChangeBodyRef = useRef(onChangeBody);
-  onChangeBodyRef.current = onChangeBody;
   const onSetReadPointRef = useRef(onSetReadPoint);
-  onSetReadPointRef.current = onSetReadPoint;
   const onSplitDocBlockRef = useRef(onSplitDocBlock);
-  onSplitDocBlockRef.current = onSplitDocBlock;
   const onUploadErrorRef = useRef(onUploadError);
-  onUploadErrorRef.current = onUploadError;
   const onWikiClickRef = useRef(onWikiClick);
-  onWikiClickRef.current = onWikiClick;
   const onRevealMaskWordRef = useRef(onRevealMaskWord);
+  onChangeBodyRef.current = onChangeBody;
+  onSetReadPointRef.current = onSetReadPoint;
+  onSplitDocBlockRef.current = onSplitDocBlock;
+  onUploadErrorRef.current = onUploadError;
+  onWikiClickRef.current = onWikiClick;
   onRevealMaskWordRef.current = onRevealMaskWord;
 
   const historyCommit = history.commit;
@@ -175,7 +180,6 @@ export function BlockCanvas({
     [historyCommit],
   );
 
-  // Global ⌘Z / ⌘⇧Z undo/redo within editor
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'z') return;
@@ -252,6 +256,72 @@ export function BlockCanvas({
     setInteraction((prev) => reduceBlockInteraction(prev, { type: 'BLUR_COMMIT' }).state);
     setOverlay({ slash: null, wiki: null });
   }, []);
+
+  const commitActiveBlockDom = useCallback(
+    (exitAfter: boolean) => {
+      if (editingIndex === null) return;
+      const bodyEl = proseRef.current?.querySelector<HTMLDivElement>(
+        `.blk[data-block-index="${editingIndex}"] .blk-body`,
+      );
+      if (bodyEl) {
+        const curRaw = rawBlocksRef.current[editingIndex] ?? '';
+        const parsed = parseBlock(curRaw);
+        const serialized = serializeBlock(bodyEl, parsed.kind);
+        if (serialized !== curRaw) {
+          handleCommitRaw(editingIndex, serialized, `edit:${editingIndex}`);
+        }
+      }
+      if (exitAfter) {
+        if (document.activeElement instanceof HTMLElement && proseRef.current?.contains(document.activeElement)) {
+          document.activeElement.blur();
+        }
+        handleExitEdit();
+      }
+    },
+    [editingIndex, handleCommitRaw, handleExitEdit, proseRef],
+  );
+
+  useEffect(() => {
+    if (editingIndex === null) return;
+    const onWindowEscape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (overlay.slash || overlay.wiki || document.querySelector('.scrim')) return;
+      e.preventDefault();
+      commitActiveBlockDom(true);
+    };
+    window.addEventListener('keydown', onWindowEscape);
+    return () => window.removeEventListener('keydown', onWindowEscape);
+  }, [commitActiveBlockDom, editingIndex, overlay.slash, overlay.wiki]);
+
+  useEffect(() => {
+    if (!controlRef) return;
+    controlRef.current = {
+      applyFormat: (action: BlockFormatAction) => {
+        if (editingIndex === null) return;
+        const bodyEl = proseRef.current?.querySelector<HTMLDivElement>(
+          `.blk[data-block-index="${editingIndex}"] .blk-body`,
+        );
+        const curRaw = rawBlocksRef.current[editingIndex] ?? '';
+        const parsed = parseBlock(curRaw);
+        const liveRaw = bodyEl ? serializeBlock(bodyEl, parsed.kind) : curRaw;
+        const selectedText = window.getSelection()?.toString() ?? '';
+        const nextRaw = applyBlockFormatAction(liveRaw, action, selectedText);
+        caretEdgeRef.current = 'end';
+        handleCommitRaw(editingIndex, nextRaw, `fmt:${action}`);
+      },
+      exitEdit: () => commitActiveBlockDom(true),
+      getEditingText: () => {
+        if (editingIndex === null) return null;
+        const raw = rawBlocksRef.current[editingIndex] ?? '';
+        const blockUid = uidByOrd.get(editingIndex) ?? null;
+        const selected = window.getSelection()?.toString().trim() ?? '';
+        return { index: editingIndex, text: selected.length >= 2 ? selected : raw, blockUid };
+      },
+    };
+    return () => {
+      controlRef.current = null;
+    };
+  }, [commitActiveBlockDom, controlRef, editingIndex, handleCommitRaw, proseRef, uidByOrd]);
 
   const handleSplitAt = useCallback(
     (idx: number, offset: number) => {
@@ -412,7 +482,6 @@ export function BlockCanvas({
         }
       }
 
-      // Invariant I1 (Browse-First): single click focuses block only; NEVER hijacks into edit mode.
       setInteraction((prev) =>
         reduceBlockInteraction(prev, { type: 'SINGLE_CLICK_TEXT', blockId: String(idx) }).state,
       );
@@ -442,7 +511,6 @@ export function BlockCanvas({
       }
       const idx = Number(target.dataset.blockIndex);
       if (Number.isNaN(idx)) return;
-      // Invariant I1: preserve native double-click word selection; never jump into edit mode.
       setInteraction((prev) =>
         reduceBlockInteraction(prev, { type: 'DOUBLE_CLICK_TEXT', blockId: String(idx) }).state,
       );
@@ -514,14 +582,10 @@ export function BlockCanvas({
   };
 
   const renderedIndices: number[] = [];
-  if (virt.virtualized) {
-    for (let i = virt.startIndex; i <= virt.endIndex; i += 1) {
-      renderedIndices.push(i);
-    }
-  } else {
-    for (let i = 0; i < rawBlocks.length; i += 1) {
-      renderedIndices.push(i);
-    }
+  const startIdx = virt.virtualized ? virt.startIndex : 0;
+  const endIdx = virt.virtualized ? virt.endIndex : rawBlocks.length - 1;
+  for (let i = startIdx; i <= endIdx; i += 1) {
+    renderedIndices.push(i);
   }
 
   return (

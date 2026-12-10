@@ -1,3 +1,4 @@
+import { Bookmark, GripVertical, Pencil, Plus } from 'lucide-react';
 import {
   memo,
   useCallback,
@@ -11,6 +12,7 @@ import {
   type RefObject,
 } from 'react';
 import { ACCEPTED_IMAGE_MIME_RE, buildImageMarkdown } from '../../../shared/assets.ts';
+import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import { BlockContent } from './BlockContent.tsx';
 import {
   caretTextBefore,
@@ -159,6 +161,7 @@ export const BlockRow = memo(function BlockRow({
   onSlashPickRef,
   onWikiPickRef,
 }: BlockRowProps) {
+  const readCopy = useWorkspaceCopy().reading;
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const editingRef = useRef(isEditing);
   editingRef.current = isEditing;
@@ -498,56 +501,56 @@ export const BlockRow = memo(function BlockRow({
         <button
           type="button"
           className="blk-gutter-btn"
-          title="在下方插入段落"
-          aria-label="在下方插入段落"
+          title={readCopy.gutterInsert}
+          aria-label={readCopy.gutterInsert}
           onMouseDown={(e) => e.preventDefault()}
           onClick={(e) => {
             e.stopPropagation();
             onInsertBelow(index, '');
           }}
         >
-          +
+          <Plus size={12} strokeWidth={1.85} />
         </button>
         {onStartEdit && !isEditing && (
           <button
             type="button"
             className="blk-gutter-btn"
-            title="编辑此段 (按 E)"
-            aria-label="编辑此段"
+            title={readCopy.gutterEdit}
+            aria-label={readCopy.gutterEdit}
             onMouseDown={(e) => e.preventDefault()}
             onClick={(e) => {
               e.stopPropagation();
               onStartEdit(index);
             }}
           >
-            ✎
+            <Pencil size={11.5} strokeWidth={1.8} />
           </button>
         )}
         {onSetReadPoint && (
           <button
             type="button"
             className={`blk-gutter-btn${isReadPoint ? ' is-active' : ''}`}
-            title="设为此段为阅读断点 (B)"
-            aria-label="设为此段为阅读断点"
+            title={readCopy.gutterReadpoint}
+            aria-label={readCopy.gutterReadpoint}
             onMouseDown={(e) => e.preventDefault()}
             onClick={(e) => {
               e.stopPropagation();
               onSetReadPoint(index);
             }}
           >
-            ⚑
+            <Bookmark size={11.5} strokeWidth={1.8} />
           </button>
         )}
         <span
           className="blk-gutter-drag"
           draggable
-          title="拖拽调整段落顺序"
+          title={readCopy.gutterDrag}
           onDragStart={(e) => {
             e.dataTransfer.effectAllowed = 'move';
             e.dataTransfer.setData('application/x-symbiote-block', String(index));
           }}
         >
-          ⋮⋮
+          <GripVertical size={12} strokeWidth={1.75} />
         </span>
       </div>
 

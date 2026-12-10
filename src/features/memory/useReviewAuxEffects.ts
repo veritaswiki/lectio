@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { extractCardSpeechText } from '../../../shared/miniSystem.ts';
 import type {
   Card,
@@ -16,13 +16,16 @@ import type { ToastFn } from '../../ui/Toast.tsx';
 
 export function useReviewAuxEffects(input: {
   activeCard: Card | null;
+  nextCard?: Card | null;
   activeTopicItem: Topic | null;
   revealed: boolean;
   lastOutcome: ReviewSubmissionResult | null;
   retention: number;
   toast: ToastFn;
 }) {
-  const { activeCard, activeTopicItem, revealed, lastOutcome, retention, toast } = input;
+  const { activeCard, nextCard = null, activeTopicItem, revealed, lastOutcome, retention, toast } = input;
+  const curveCacheRef = useRef<Map<string, CurveComparison>>(new Map());
+  const previewCacheRef = useRef<Map<string, CardRatingPreview>>(new Map());
 
   const [activeCurve, setActiveCurve] = useState<CurveComparison | null>(null);
   const [ratingPreview, setRatingPreview] = useState<CardRatingPreview | null>(null);
@@ -125,7 +128,6 @@ export function useReviewAuxEffects(input: {
     speakCurrentCard(activeCard, revealed);
   }, [activeCard, autoSpeak, revealed, speakCurrentCard]);
 
-  // Parallelized forgetting curve + rating preview fetch
   useEffect(() => {
     const curveTargetId = lastOutcome?.reviewed_card.id ?? activeCard?.id ?? null;
     const previewTargetId = activeCard?.id ?? null;
@@ -134,31 +136,72 @@ export function useReviewAuxEffects(input: {
       setRatingPreview(null);
       return;
     }
+    const curveKey = curveTargetId ? `${curveTargetId}:${activeCard?.reps ?? 0}` : '';
+    const previewKey = previewTargetId ? `${previewTargetId}:${activeCard?.reps ?? 0}:${retention}` : '';
     const reuseOutcomeCurve = Boolean(
       lastOutcome && lastOutcome.reviewed_card.id === curveTargetId && lastOutcome.curve,
     );
-    if (reuseOutcomeCurve && lastOutcome?.curve) setActiveCurve(lastOutcome.curve);
+    if (reuseOutcomeCurve && lastOutcome?.curve) {
+      setActiveCurve(lastOutcome.curve);
+      if (curveKey) curveCacheRef.current.set(curveKey, lastOutcome.curve);
+    } else if (curveKey && curveCacheRef.current.has(curveKey)) {
+      setActiveCurve(curveCacheRef.current.get(curveKey) ?? null);
+    }
+
+    const cachedPreview = previewKey ? previewCacheRef.current.get(previewKey) ?? null : null;
+    if (cachedPreview) setRatingPreview(cachedPreview);
 
     let alive = true;
-    const curveP =
-      !curveTargetId || reuseOutcomeCurve
-        ? Promise.resolve<CurveComparison | null>(
-            reuseOutcomeCurve ? (lastOutcome?.curve ?? null) : null,
-          )
-        : api.getCardCurve(curveTargetId).catch(() => null);
-    const previewP = !previewTargetId
-      ? Promise.resolve<CardRatingPreview | null>(null)
-      : api.getCardRatingPreview(previewTargetId, retention).catch(() => null);
+    const needCurve = Boolean(curveTargetId) && !reuseOutcomeCurve && !curveCacheRef.current.has(curveKey);
+    const needPreview = Boolean(previewTargetId) && !cachedPreview;
 
-    void Promise.all([curveP, previewP]).then(([curve, preview]) => {
-      if (!alive) return;
-      if (!reuseOutcomeCurve) setActiveCurve(curve);
-      setRatingPreview(preview);
-    });
+    if (needCurve || needPreview) {
+      const curveP = needCurve && curveTargetId
+        ? api.getCardCurve(curveTargetId).catch(() => null)
+        : Promise.resolve<CurveComparison | null>(null);
+      const previewP = needPreview && previewTargetId
+        ? api.getCardRatingPreview(previewTargetId, retention).catch(() => null)
+        : Promise.resolve<CardRatingPreview | null>(null);
+
+      void Promise.all([curveP, previewP]).then(([curve, preview]) => {
+        if (!alive) return;
+        if (needCurve) {
+          if (curve && curveKey) curveCacheRef.current.set(curveKey, curve);
+          setActiveCurve(curve);
+        }
+        if (needPreview) {
+          if (preview && previewKey) previewCacheRef.current.set(previewKey, preview);
+          setRatingPreview(preview);
+        }
+      });
+    }
+
+    let prefetchTimer: number | null = null;
+    if (nextCard && nextCard.id !== activeCard?.id) {
+      const nextCurveKey = `${nextCard.id}:${nextCard.reps}`;
+      const nextPreviewKey = `${nextCard.id}:${nextCard.reps}:${retention}`;
+      if (!curveCacheRef.current.has(nextCurveKey) || !previewCacheRef.current.has(nextPreviewKey)) {
+        prefetchTimer = window.setTimeout(() => {
+          if (!alive) return;
+          if (!curveCacheRef.current.has(nextCurveKey)) {
+            void api.getCardCurve(nextCard.id).then((c) => {
+              if (c) curveCacheRef.current.set(nextCurveKey, c);
+            }).catch(() => {});
+          }
+          if (!previewCacheRef.current.has(nextPreviewKey)) {
+            void api.getCardRatingPreview(nextCard.id, retention).then((p) => {
+              if (p) previewCacheRef.current.set(nextPreviewKey, p);
+            }).catch(() => {});
+          }
+        }, 160);
+      }
+    }
+
     return () => {
       alive = false;
+      if (prefetchTimer !== null) window.clearTimeout(prefetchTimer);
     };
-  }, [activeCard?.id, activeCard?.reps, lastOutcome, retention]);
+  }, [activeCard?.id, activeCard?.reps, lastOutcome, nextCard, retention]);
 
   return {
     activeCurve,

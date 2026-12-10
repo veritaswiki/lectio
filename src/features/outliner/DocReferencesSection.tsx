@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState, type MouseEvent } from 'reac
 import { filterReferencesDualState } from '../../../shared/blockRefs.ts';
 import type { DocLinkedRefItem, DocReferencesResult, DocUnlinkedMentionItem } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
+import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import { errorMessage, truncate } from '../../ui/Formatters.ts';
 import type { ToastFn } from '../../ui/Toast.tsx';
 import { usePinboard } from '../pinboard/PinboardContext.tsx';
@@ -11,6 +12,8 @@ export interface DocReferencesSectionProps {
   docId: string;
   docTitle: string;
   defaultOpen?: boolean;
+  initialData?: DocReferencesResult | null;
+  skipInitialFetch?: boolean;
   onRefreshSnapshot?: () => Promise<unknown>;
   toast: ToastFn;
 }
@@ -19,12 +22,15 @@ export function DocReferencesSection({
   docId,
   docTitle,
   defaultOpen = false,
+  initialData = null,
+  skipInitialFetch = false,
   onRefreshSnapshot,
   toast,
 }: DocReferencesSectionProps) {
+  const olCopy = useWorkspaceCopy().outliner;
   const pinboard = usePinboard();
   const [open, setOpen] = useState(defaultOpen);
-  const [data, setData] = useState<DocReferencesResult | null>(null);
+  const [data, setData] = useState<DocReferencesResult | null>(initialData);
   const [loading, setLoading] = useState(false);
   const [includeTerms, setIncludeTerms] = useState<string[]>([]);
   const [excludeTerms, setExcludeTerms] = useState<string[]>([]);
@@ -58,8 +64,12 @@ export function DocReferencesSection({
     setDrafts({});
     setIncludeTerms([]);
     setExcludeTerms([]);
+    if (skipInitialFetch) {
+      setData(initialData ?? { doc_id: docId, doc_title: docTitle, linked: [], unlinked: [] });
+      return;
+    }
     void loadRefs();
-  }, [loadRefs]);
+  }, [docId, docTitle, initialData, loadRefs, skipInitialFetch]);
 
   const facetTags = useMemo(() => {
     if (!data) return [];
@@ -169,10 +179,10 @@ export function DocReferencesSection({
       >
         <span className="ol-refs-toggle-left">
           {open ? <ChevronDown size={14} strokeWidth={1.8} /> : <ChevronRight size={14} strokeWidth={1.8} />}
-          <span>反向链接与未关联提及</span>
+          <span>{olCopy.refsHeading}</span>
         </span>
         <span className="ol-refs-counts mono tabular-nums">
-          {linkedTotal} 关联 · {unlinkedTotal} 未关联
+          {olCopy.refsCounts(linkedTotal, unlinkedTotal)}
         </span>
       </button>
 
@@ -218,11 +228,11 @@ export function DocReferencesSection({
             <>
               <div className="ol-refs-group">
                 <div className="ol-refs-group-head">
-                  <span>Linked References</span>
+                  <span>{olCopy.refsLinked}</span>
                   <span className="mono tabular-nums">{filteredLinked.length}</span>
                 </div>
                 {filteredLinked.length === 0 ? (
-                  <div className="ol-refs-empty">暂无匹配的反向链接。</div>
+                  <div className="ol-refs-empty">{olCopy.refsEmptyLinked}</div>
                 ) : (
                   filteredLinked.map((item) => {
                     const val = drafts[item.block_id] ?? item.text;
@@ -279,7 +289,7 @@ export function DocReferencesSection({
 
               <div className="ol-refs-group">
                 <div className="ol-refs-group-head">
-                  <span>Unlinked Mentions</span>
+                  <span>{olCopy.refsUnlinked}</span>
                   <div className="ol-ref-card-actions">
                     <span className="mono tabular-nums">{filteredUnlinked.length}</span>
                     {filteredUnlinked.length > 0 && (
@@ -290,13 +300,13 @@ export function DocReferencesSection({
                         onClick={() => void handleLinkAll()}
                       >
                         <Sparkles size={11} strokeWidth={1.75} />
-                        <span>{linkingAll ? '关联中…' : 'Link All'}</span>
+                        <span>{linkingAll ? '…' : olCopy.refsLinkAll}</span>
                       </button>
                     )}
                   </div>
                 </div>
                 {filteredUnlinked.length === 0 ? (
-                  <div className="ol-refs-empty">暂无匹配的未关联提及。</div>
+                  <div className="ol-refs-empty">{olCopy.refsEmptyUnlinked}</div>
                 ) : (
                   filteredUnlinked.map((item) => {
                     const key = `${item.doc_id}:${item.block_id ?? 'body'}`;

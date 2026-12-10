@@ -379,6 +379,13 @@ export async function handleAdvancedRoutes(
     return true;
   }
 
+  const dailyBundleMatch = /^\/api\/daily\/(\d{4}-\d{2}-\d{2})\/bundle$/.exec(pathname);
+  if (method === 'GET' && dailyBundleMatch) {
+    const data = await store.getDailyBundle(dailyBundleMatch[1]!);
+    sendJson(res, 200, { ok: true, data });
+    return true;
+  }
+
   if (method === 'POST' && pathname === '/api/notes/daily') {
     const body = assertJsonObject(await readJsonBody(req));
     const data = await store.getOrCreateDailyNote(optionalString(body, 'date'));

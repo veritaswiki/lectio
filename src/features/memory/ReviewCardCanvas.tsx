@@ -26,6 +26,7 @@ import type {
 import type { ElementParametersTarget } from '../../app/ElementParametersDialog.tsx';
 import type { MoveElementTarget } from '../../app/MoveElementDialog.tsx';
 import type { ReviewScope, WorkspaceMode } from '../../app/useStore.ts';
+import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import type { RecallDiffResult } from '../../lib/moduleEnhancements.ts';
 import { fmtCompactInterval, pct } from '../../ui/Formatters.ts';
 import { CompletionCheckmark } from '../../ui/motion.ts';
@@ -256,6 +257,7 @@ export function ReviewCardCanvas({
   onClearScope,
   onNavigate,
 }: ReviewCardCanvasProps) {
+  const memCopy = useWorkspaceCopy().memory;
   if (streamLoading && !activeCard && !activeTopicItem) {
     return <FlashcardSkeleton />;
   }
@@ -294,10 +296,10 @@ export function ReviewCardCanvas({
           }
           title={
             effectiveMixMode === 'topics'
-              ? '当前时刻暂无到期的渐进阅读主题'
+              ? memCopy.emptyClear
               : sessionReviewed > 0
-                ? '本轮复习已全部完成'
-                : '当前时刻暂无跌破保留线的记忆卡'
+                ? memCopy.emptyDone
+                : memCopy.emptyClear
           }
           description={
             <>
@@ -323,17 +325,17 @@ export function ReviewCardCanvas({
               )}
               {horizonSec < 86400 && (
                 <button type="button" className="btn" onClick={() => onHorizonSecChange(86400)}>
-                  时间推演 +1d
+                  {memCopy.advance1d}
                 </button>
               )}
               {horizonSec > 0 && (
                 <button type="button" className="btn" onClick={() => onHorizonSecChange(0)}>
-                  回到现在
+                  {memCopy.backToNow}
                 </button>
               )}
               {reviewScope && (
                 <button type="button" className="btn" onClick={onClearScope}>
-                  查看全库队列
+                  {memCopy.subStream}
                 </button>
               )}
               <button
@@ -341,7 +343,7 @@ export function ReviewCardCanvas({
                 className={drillMode === 'stream' && sessionDrillCount > 0 ? 'btn' : 'btn btn-solid'}
                 onClick={() => onNavigate('read')}
               >
-                返回精读台
+                {memCopy.backToRead}
               </button>
             </>
           }
@@ -381,15 +383,29 @@ export function ReviewCardCanvas({
     <article className="mem-flashcard" aria-live="polite">
       <header className="mem-card-meta">
         <div className="mem-card-origin">
-          <span
-            className="mem-breadcrumb"
-            title={`${breadcrumbText} · ${pinnedCard ? '指定精修 · ' : ''}${KIND_LABELS[activeCard.kind]}`}
-          >
-            {breadcrumbText}
-            {' · '}
-            {pinnedCard ? '指定精修 · ' : ''}
-            {KIND_LABELS[activeCard.kind]}
-          </span>
+          {activeCard.topic_id ? (
+            <button
+              type="button"
+              className="mem-breadcrumb mem-breadcrumb-link"
+              title={`${breadcrumbText} · ${memCopy.openSource}`}
+              onClick={() => onOpenTopic(activeCard.topic_id!)}
+            >
+              {breadcrumbText}
+              {' · '}
+              {pinnedCard ? '★ ' : ''}
+              {KIND_LABELS[activeCard.kind]}
+            </button>
+          ) : (
+            <span
+              className="mem-breadcrumb"
+              title={`${breadcrumbText} · ${KIND_LABELS[activeCard.kind]}`}
+            >
+              {breadcrumbText}
+              {' · '}
+              {pinnedCard ? '★ ' : ''}
+              {KIND_LABELS[activeCard.kind]}
+            </span>
+          )}
         </div>
 
         <div className="mem-card-badges">

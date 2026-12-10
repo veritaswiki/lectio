@@ -2,6 +2,7 @@ import { ArrowUpRight, BookOpen, CalendarDays, FileText, FolderKanban, Link2, Pi
 import { type PointerEvent, useEffect, useState } from 'react';
 import type { AtomicNote, Extract, Topic, WhiteboardItem } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
+import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import { usePinboard } from '../pinboard/PinboardContext.tsx';
 import type { MemoryHeatSummary } from './whiteboardTypes.ts';
 
@@ -29,16 +30,13 @@ export interface WhiteboardCardNodeProps {
   onRefreshSnapshot: () => Promise<unknown>;
 }
 
-const KIND_LABELS: Record<WhiteboardItem['kind'], string> = {
-  card: '原子卡', extract: '摘录', topic: '文档', media: '媒体', text: '文本', subboard: '子白板',
-};
-
 export function WhiteboardCardNode({
   item, note, extract, topic, subboardTitle, heat, selected, editing, connectMode, connectSource,
   onPointerDownCard, onStartConnect, onCompleteConnect, onEnterEdit, onExitEdit, onPatchContent,
   onOpenTopic, onOpenNote, onSendToDaily, onOpenSubboard, onRefreshSnapshot,
 }: WhiteboardCardNodeProps) {
   const pinboard = usePinboard();
+  const wbCopy = useWorkspaceCopy().whiteboard;
   const resolvedTitle =
     item.kind === 'card' ? note?.title ?? '未命名原子卡'
       : item.kind === 'topic' ? topic?.title ?? '关联文档'
@@ -104,7 +102,7 @@ export function WhiteboardCardNode({
       <header className="wb-card-head">
         <div className="wb-card-meta">
           <span className="wb-card-ico" aria-hidden="true">{renderKindIcon()}</span>
-          <span className="wb-card-kind">{KIND_LABELS[item.kind]}</span>
+          <span className="wb-card-kind">{wbCopy.kinds[item.kind]}</span>
           {heat && heat.cardCount > 0 && (
             <span className={`wb-heat-badge is-${heat.tone} num`} title={`关联 ${heat.cardCount} 张记忆卡 · 待复 ${heat.dueCount} · 平均回忆率 ${Math.round(recallRatio * 100)}%`}>
               <svg width="14" height="14" viewBox="0 0 14 14" className="wb-heat-ring" aria-hidden="true">

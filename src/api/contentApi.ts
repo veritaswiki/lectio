@@ -4,6 +4,7 @@ import type {
   BranchActionPayload,
   BranchActionResult,
   Card,
+  DailyBundlePayload,
   Extract,
   ExtractStatus,
   MediaClip,
@@ -178,6 +179,9 @@ export const contentApi = {
 
   getOrCreateDailyNote: (date?: string) =>
     postJson<{ note: AtomicNote; created: boolean }>('/api/notes/daily', date ? { date } : {}),
+
+  getDailyBundle: (date: string) =>
+    request<DailyBundlePayload>(`/api/daily/${encodeURIComponent(date)}/bundle`),
 
   // ── Media (PDF / Audio + SRT / Incremental Video) ───────────────
   uploadMediaFile: (file: File) =>

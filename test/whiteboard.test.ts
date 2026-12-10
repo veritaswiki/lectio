@@ -270,9 +270,10 @@ describe('Wave H2 Infinite Spatial Whiteboard — Schema v22, Batch API & FSM', 
       new URL('../src/features/whiteboard/useWhiteboardController.ts', import.meta.url),
       'utf8',
     );
-    const seedIdx = src.indexOf('seedStarterWhiteboard(');
-    assert.ok(seedIdx > 0, 'seedStarterWhiteboard call must exist');
-    const effectStart = src.lastIndexOf('useEffect(', seedIdx);
+    const previewIdx = src.indexOf('buildVirtualStarterWhiteboard(');
+    assert.ok(previewIdx > 0, 'buildVirtualStarterWhiteboard call must exist');
+    assert.equal(src.includes('seedStarterWhiteboard('), false, 'read path must not silently seed starter whiteboard');
+    const effectStart = src.lastIndexOf('useEffect(', previewIdx);
     const depsMatch = src.slice(effectStart).match(/\}\s*,\s*\[([^\]]*)\]\s*\);/);
     assert.ok(depsMatch !== null, 'initial load useEffect dependency array must exist');
     const deps = depsMatch[1]!

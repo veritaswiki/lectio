@@ -5,11 +5,7 @@ import type { Card, CustomFontItem, Extract, ReadFontFamily, ThemeMode, VocabPay
 import { api, type TopicPatch } from '../api/client.ts';
 import { isOfflineDegradedError } from '../api/http.ts';
 import { applyReadingFont, registerCustomFonts } from '../lib/fontLoader.ts';
-import {
-  buildFallbackWorkspaceSnapshot,
-  loadWorkspaceSnapshot,
-  persistWorkspaceSnapshotFromLive,
-} from '../lib/localVaultStore.ts';
+import { buildFallbackWorkspaceSnapshot, loadWorkspaceSnapshot, persistWorkspaceSnapshotFromLive } from '../lib/localVaultStore.ts';
 import { readStorageString, STORAGE_KEYS, writeStorageString } from '../lib/storage.ts';
 import { errorMessage } from '../ui/Formatters.ts';
 import type { ToastFn } from '../ui/Toast.tsx';
@@ -27,11 +23,7 @@ const READ_FONT_FAMILY_SET: ReadonlySet<string> = new Set(READ_FONT_FAMILIES);
 const STREAM_WINDOW_LIMIT = 240;
 const READING_QUEUE_LIMIT = 200;
 
-function mergeExtractsForTopic(
-  existing: readonly Extract[],
-  topicId: string,
-  topicExtracts: readonly Extract[],
-): Extract[] {
+function mergeExtractsForTopic(existing: readonly Extract[], topicId: string, topicExtracts: readonly Extract[]): Extract[] {
   const others = existing.filter((e) => e.topic_id !== topicId);
   return others.length === 0 ? [...topicExtracts] : [...others, ...topicExtracts];
 }
@@ -220,24 +212,26 @@ export function useStore(toast: ToastFn) {
     [horizonSec, hydrateTopicExtracts, mode, retention, reviewScope?.id, reviewScope?.kind, toast],
   );
 
-  // Hydrate per-topic extracts on demand whenever the active document changes
   useEffect(() => {
     const id = activeTopic?.id;
     if (!id || !snapshot) return;
     void hydrateTopicExtracts(id);
   }, [activeTopic?.id, hydrateTopicExtracts, Boolean(snapshot)]);
 
-  // Hydrate windowed review stream on demand when entering Memory mode (lazy-load full CardLibrary only when needed)
   useEffect(() => {
-    if (mode !== 'memory' || !snapshot) return;
-    if (memoryHydratingRef.current) return;
-    if (!fullStreamLoadedRef.current) {
-      memoryHydratingRef.current = true;
-      void refreshSnapshot({ force_full: true, include_cards: false }).finally(() => {
-        memoryHydratingRef.current = false;
-      });
-    }
-  }, [mode, refreshSnapshot, snapshot]);
+    if (mode !== 'memory' || !snapshot || guestModeRef.current) return;
+    if (memoryHydratingRef.current || fullStreamLoadedRef.current) return;
+    memoryHydratingRef.current = true;
+    const scopeTopicId = reviewScope?.kind === 'subset' || reviewScope?.kind === 'neural' ? null : (reviewScope?.id ?? null);
+    void api
+      .getStream({ horizon_sec: horizonSec, target_retention: retention, include_unseen: true, topic_id: scopeTopicId, stream_limit: STREAM_WINDOW_LIMIT })
+      .then((nextStream) => {
+        fullStreamLoadedRef.current = true;
+        setSnapshot((prev) => (prev ? { ...prev, stream: nextStream } : prev));
+      })
+      .catch((err: unknown) => toast(errorMessage(err, '加载记忆流失败'), true))
+      .finally(() => { memoryHydratingRef.current = false; });
+  }, [horizonSec, mode, retention, reviewScope?.id, reviewScope?.kind, snapshot, toast]);
 
   const refreshCustomFonts = useCallback(async () => {
     try {
@@ -332,7 +326,6 @@ export function useStore(toast: ToastFn) {
   });
   guestModeRef.current = requiresHostedSignIn(authPublic.authStatus);
 
-  // Theme application: [data-theme="dark"] vs light
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const apply = () => {

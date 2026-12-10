@@ -2,6 +2,7 @@ import { ArrowUpRight, BookOpen, Loader2, Volume2 } from 'lucide-react';
 import { ALL_POS_STYLE_GROUPS, normalizePosShort, POS_STYLE_META } from '../../../shared/posTagger.ts';
 import type { VocabDictHint, VocabDictSense, VocabLevel, VocabStatus, VocabWord } from '../../../shared/types.ts';
 import { UiSegmentedControl } from '../../ui/Primitives.tsx';
+import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import { speakText } from '../../lib/speech.ts';
 
 export interface LexiconDictHintsBlockProps {
@@ -23,15 +24,16 @@ export function LexiconDictHintsBlock({
   onSelectPos,
   onApplyGloss,
 }: LexiconDictHintsBlockProps) {
+  const copy = useWorkspaceCopy().lexicon;
   if (!lookupLoading && !offlineHint) return null;
 
   return (
     <div className="lex-dict-box">
       <div className="lex-dict-meta">
-        <h3 className="lex-section-heading">词典释义</h3>
+        <h3 className="lex-section-heading">{copy.dictHeading}</h3>
         {lookupLoading && (
           <span className="vocab-dict-loading">
-            <Loader2 size={12} className="spin" /> 查询在线词典…
+            <Loader2 size={12} className="spin" /> {copy.dictLoading}
           </span>
         )}
         {offlineHint?.phoneticUs && (
@@ -113,11 +115,12 @@ export function LexiconOccurrencesBlock({
   sourceOccurrences,
   onOpenTopic,
 }: LexiconOccurrencesBlockProps) {
+  const copy = useWorkspaceCopy().lexicon;
   return (
     <>
       {selectedWord.last_sentence && (
         <div className="lex-block">
-          <h3 className="lex-section-heading">最近记录语境例句</h3>
+          <h3 className="lex-section-heading">{copy.recentSentence}</h3>
           <blockquote className="lex-sentence-quote">
             <p>{selectedWord.last_sentence}</p>
             <button
@@ -127,7 +130,7 @@ export function LexiconOccurrencesBlock({
                 speakText(selectedWord.last_sentence!, selectedWord.lang, 0.96)
               }
             >
-              <Volume2 size={13} strokeWidth={1.75} /> 朗读例句
+              <Volume2 size={13} strokeWidth={1.75} /> {copy.speakSentence}
             </button>
           </blockquote>
         </div>
@@ -136,12 +139,12 @@ export function LexiconOccurrencesBlock({
       <div className="lex-block">
         <div className="lex-occ-head">
           <h3 className="lex-section-heading">
-            <BookOpen size={13} strokeWidth={1.75} /> 原文出处 ({sourceOccurrences.length})
+            <BookOpen size={13} strokeWidth={1.75} /> {copy.occurrences(sourceOccurrences.length)}
           </h3>
         </div>
         {sourceOccurrences.length === 0 ? (
           <div className="lex-occ-empty">
-            暂无已加载正文匹配的文档（全库累计出现 {selectedWord.occurrence_count} 次）。
+            {copy.occurrencesEmpty(selectedWord.occurrence_count)}
           </div>
         ) : (
           <div className="lex-occ-list">
@@ -154,7 +157,7 @@ export function LexiconOccurrencesBlock({
                     className="btn-link lex-open-topic"
                     onClick={() => onOpenTopic(occ.topicId)}
                   >
-                    原文 <ArrowUpRight size={13} strokeWidth={1.75} />
+                    {copy.openSource} <ArrowUpRight size={13} strokeWidth={1.75} />
                   </button>
                 </div>
                 {occ.sentence && <p className="lex-occ-sentence">{occ.sentence}</p>}
@@ -168,15 +171,6 @@ export function LexiconOccurrencesBlock({
 }
 
 export type LexiconMasteryValue = '1' | '2' | '3' | '4' | 'known' | 'ignored';
-
-const MASTERY_OPTIONS: ReadonlyArray<{ value: LexiconMasteryValue; label: string; title: string }> = [
-  { value: '1', label: '1', title: '1 级：新识' },
-  { value: '2', label: '2', title: '2 级：有印象' },
-  { value: '3', label: '3', title: '3 级：熟悉' },
-  { value: '4', label: '4', title: '4 级：快掌握' },
-  { value: 'known', label: '熟词', title: '已掌握（K）' },
-  { value: 'ignored', label: '忽略', title: '忽略此词（X）' },
-];
 
 export interface LexiconPosAndMasteryProps {
   draftPos: string;
@@ -193,11 +187,20 @@ export function LexiconPosAndMastery({
   onSelectPos,
   onSelectStatusLevel,
 }: LexiconPosAndMasteryProps) {
+  const copy = useWorkspaceCopy().lexicon;
+  const masteryOptions: ReadonlyArray<{ value: LexiconMasteryValue; label: string; title: string }> = [
+    { value: '1', label: '1', title: 'L1' },
+    { value: '2', label: '2', title: 'L2' },
+    { value: '3', label: '3', title: 'L3' },
+    { value: '4', label: '4', title: 'L4' },
+    { value: 'known', label: copy.masteryKnown, title: copy.masteryKnown },
+    { value: 'ignored', label: copy.masteryIgnored, title: copy.masteryIgnored },
+  ];
   return (
     <>
       <div className="lex-block">
-        <h3 className="lex-section-heading">词性</h3>
-        <div className="lex-pos-selector" role="group" aria-label="选择词性">
+        <h3 className="lex-section-heading">{copy.posHeading}</h3>
+        <div className="lex-pos-selector" role="group" aria-label={copy.posHeading}>
           {ALL_POS_STYLE_GROUPS.map((group) => {
             const meta = POS_STYLE_META[group];
             const active = draftPos === meta.short;
@@ -218,7 +221,7 @@ export function LexiconPosAndMastery({
       </div>
 
       <div className="lex-block">
-        <h3 className="lex-section-heading">熟悉度</h3>
+        <h3 className="lex-section-heading">{copy.masteryHeading}</h3>
         <UiSegmentedControl<LexiconMasteryValue>
           value={currentMastery}
           onValueChange={(next) => {
@@ -230,10 +233,10 @@ export function LexiconPosAndMastery({
               onSelectStatusLevel('learning', Number(next) as VocabLevel);
             }
           }}
-          aria-label="设置熟悉度"
+          aria-label={copy.masteryHeading}
           size="sm"
           className="lex-mastery-seg"
-          options={MASTERY_OPTIONS.map((opt) => ({
+          options={masteryOptions.map((opt) => ({
             ...opt,
             disabled: saving,
           }))}

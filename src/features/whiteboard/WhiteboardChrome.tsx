@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { type Dispatch, useState } from 'react';
 import type { AtomicNote, Topic, WhiteboardSummary } from '../../../shared/types.ts';
+import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import type { WhiteboardAction, WhiteboardState } from './whiteboardStateTypes.ts';
 import { clampZoom, WHITEBOARD_SWATCHES } from './whiteboardTypes.ts';
 
@@ -28,6 +29,7 @@ export interface WhiteboardChromeProps {
   boards: readonly WhiteboardSummary[];
   breadcrumbs: readonly WhiteboardSummary[];
   activeBoard: WhiteboardSummary | null;
+  isVirtualPreview?: boolean;
   saving: boolean;
   state: WhiteboardState;
   dispatch: Dispatch<WhiteboardAction>;
@@ -46,10 +48,11 @@ export interface WhiteboardChromeProps {
 }
 
 export function WhiteboardChrome({
-  boards, breadcrumbs, activeBoard, saving, state, dispatch, topics, notes,
+  boards, breadcrumbs, activeBoard, isVirtualPreview = false, saving, state, dispatch, topics, notes,
   onSwitchBoard, onCreateBoard, onAddCard, onAddText, onGroupSection, onCreateSubboard,
   onPlaceExisting, onReviewBoard, onOpenGraph, onFitAll,
 }: WhiteboardChromeProps) {
+  const wbCopy = useWorkspaceCopy().whiteboard;
   const [pickerOpen, setPickerOpen] = useState(false);
   const [boardMenuOpen, setBoardMenuOpen] = useState(false);
   const hasSelection = state.selectedItemIds.length > 0 || Boolean(state.selectedSectionId) || Boolean(state.selectedEdgeId);
@@ -74,7 +77,7 @@ export function WhiteboardChrome({
             aria-expanded={boardMenuOpen}
           >
             <FolderKanban size={13} strokeWidth={1.75} />
-            <span>白板列表 ({boards.length})</span>
+            <span>{wbCopy.boardsBtn(boards.length)}</span>
           </button>
           {breadcrumbs.map((b, idx) => (
             <span key={b.id} className="wb-crumb-node">
@@ -82,6 +85,7 @@ export function WhiteboardChrome({
               <button
                 type="button"
                 className={`wb-crumb-btn${idx === breadcrumbs.length - 1 ? ' is-current' : ''}`}
+                title={b.title}
                 onClick={() => idx < breadcrumbs.length - 1 && onSwitchBoard(b.id)}
               >
                 {b.title}
@@ -89,67 +93,72 @@ export function WhiteboardChrome({
             </span>
           ))}
           <span className="wb-meta-dot num">
-            · {state.items.length} 卡 · {state.sections.length} 分组 {saving ? '· 保存中' : ''}
+            {isVirtualPreview ? `· ${wbCopy.previewTag} ` : ''}
+            {wbCopy.metaSummary(state.items.length, state.sections.length, saving)}
           </span>
         </div>
 
         <div className="wb-top-actions">
           {onOpenGraph && (
-            <button type="button" className="btn btn-sm" onClick={onOpenGraph} title="打开轻量 Canvas2D 知识星图">
+            <button type="button" className="btn btn-sm" onClick={onOpenGraph} title={wbCopy.knowledgeGraph}>
               <Sparkles size={12} strokeWidth={1.75} />
-              <span>知识星图</span>
+              <span>{wbCopy.knowledgeGraph}</span>
             </button>
           )}
           <button type="button" className="btn btn-sm" onClick={() => setPickerOpen((v) => !v)}>
             <Plus size={12} strokeWidth={1.75} />
-            <span>放入已有资料</span>
+            <span>{wbCopy.placeExisting}</span>
           </button>
           <button type="button" className="btn btn-sm btn-solid" onClick={onReviewBoard}>
             <BrainCircuit size={12} strokeWidth={1.75} />
-            <span>复习本白板</span>
+            <span>{wbCopy.reviewBoard}</span>
           </button>
         </div>
       </div>
 
       {boardMenuOpen && (
-        <div className="wb-popover is-left" role="menu" aria-label="切换或新建空间白板">
+        <div className="wb-popover is-left" role="menu" aria-label={wbCopy.boardsHeading(boards.length)}>
           <div className="wb-popover-head">
-            <span>空间白板 ({boards.length})</span>
+            <span>{wbCopy.boardsHeading(boards.length)}</span>
             <button type="button" className="btn btn-sm" onClick={() => { setBoardMenuOpen(false); onCreateBoard(); }}>
-              <Plus size={12} strokeWidth={1.75} /> 新建
+              <Plus size={12} strokeWidth={1.75} /> {wbCopy.newBoard}
             </button>
           </div>
           <div className="wb-popover-list">
-            {boards.map((b) => (
-              <button
-                key={b.id}
-                type="button"
-                className={`wb-popover-item${b.id === activeBoard?.id ? ' is-active' : ''}`}
-                onClick={() => { setBoardMenuOpen(false); onSwitchBoard(b.id); }}
-              >
-                <span className="wb-popover-title">{b.title}</span>
-                <span className="wb-popover-meta num">{b.item_count} 卡</span>
-              </button>
-            ))}
+            {boards.length === 0 ? (
+              <div className="wb-popover-empty">{wbCopy.emptyBoardsHint}</div>
+            ) : (
+              boards.map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  className={`wb-popover-item${b.id === activeBoard?.id ? ' is-active' : ''}`}
+                  onClick={() => { setBoardMenuOpen(false); onSwitchBoard(b.id); }}
+                >
+                  <span className="wb-popover-title">{b.title}</span>
+                  <span className="wb-popover-meta num">{b.item_count}</span>
+                </button>
+              ))
+            )}
           </div>
         </div>
       )}
 
       {pickerOpen && (
-        <div className="wb-popover is-right" role="dialog" aria-label="从资料库放入既有卡片或文档">
+        <div className="wb-popover is-right" role="dialog" aria-label={wbCopy.reuseHeading}>
           <div className="wb-popover-head">
-            <span>一卡多板 · 复用既有资料</span>
-            <button type="button" className="wb-mini-close" onClick={() => setPickerOpen(false)}>关闭</button>
+            <span>{wbCopy.reuseHeading}</span>
+            <button type="button" className="wb-mini-close" onClick={() => setPickerOpen(false)}>{wbCopy.close}</button>
           </div>
           <div className="wb-popover-list">
             {notes.slice(0, 8).map((n) => (
               <button key={n.id} type="button" className="wb-popover-item" onClick={() => { onPlaceExisting('card', n.id, n.title); setPickerOpen(false); }}>
-                <span className="wb-popover-title">笔记 · {n.title}</span>
+                <span className="wb-popover-title">{wbCopy.notePrefix} · {n.title}</span>
               </button>
             ))}
             {topics.filter((t) => !t.is_folder).slice(0, 8).map((t) => (
               <button key={t.id} type="button" className="wb-popover-item" onClick={() => { onPlaceExisting('topic', t.id, t.title); setPickerOpen(false); }}>
-                <span className="wb-popover-title">文档 · {t.title}</span>
+                <span className="wb-popover-title">{wbCopy.topicPrefix} · {t.title}</span>
               </button>
             ))}
           </div>

@@ -23,6 +23,7 @@ import {
 } from '../../../shared/miniSystem.ts';
 import type { Card } from '../../../shared/types.ts';
 import type { ReviewScope } from '../../app/useStore.ts';
+import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import { fmtIntervalDays, pct } from '../../ui/Formatters.ts';
 import type { ToastFn } from '../../ui/Toast.tsx';
 import { ReviewAdvancedPopover } from './ReviewDialogs.tsx';
@@ -100,6 +101,7 @@ export interface ReviewStageMicrobarProps {
 }
 
 export function ReviewStageMicrobar(props: ReviewStageMicrobarProps) {
+  const memCopy = useWorkspaceCopy().memory;
   const {
     focusScreen,
     microbarPinned,
@@ -248,7 +250,9 @@ export function ReviewStageMicrobar(props: ReviewStageMicrobarProps) {
       >
         <div className="mem-microbar is-focus">
           <div className="mem-microbar-left">
-            <span className="mem-micro-remain mono tabular-nums">剩余 {dualTrackRemaining}</span>
+            <span className="mem-micro-remain mono tabular-nums">
+              {dualTrackRemaining > 0 ? memCopy.remaining(dualTrackRemaining) : memCopy.remainingZero}
+            </span>
           </div>
           <div className="mem-microbar-controls">
             {renderHistoryGroup(true)}
@@ -262,18 +266,18 @@ export function ReviewStageMicrobar(props: ReviewStageMicrobarProps) {
                 onClick={onToggleFocusTelemetry}
               >
                 <Activity size={12} strokeWidth={1.75} />
-                <span>卡片数据</span>
+                <span>{memCopy.cardData}</span>
               </button>
             )}
             {renderTimerPill(true)}
             <button
               type="button"
               className="mem-tool-btn is-on"
-              title="退出专注全屏 (Esc)"
+              title={`${memCopy.exitFocus} (Esc)`}
               onClick={onExitFocusScreen}
             >
               <Minimize2 size={13} strokeWidth={1.75} />
-              <span>退出专注</span>
+              <span>{memCopy.exitFocus}</span>
             </button>
           </div>
         </div>
@@ -328,7 +332,9 @@ export function ReviewStageMicrobar(props: ReviewStageMicrobarProps) {
             </span>
           )}
 
-          <span className="mem-micro-remain mono tabular-nums">剩余 {dualTrackRemaining}</span>
+          <span className="mem-micro-remain mono tabular-nums">
+            {dualTrackRemaining > 0 ? memCopy.remaining(dualTrackRemaining) : memCopy.remainingZero}
+          </span>
         </div>
 
         <div className="mem-microbar-controls">
@@ -354,7 +360,7 @@ export function ReviewStageMicrobar(props: ReviewStageMicrobarProps) {
               }}
             >
               <Clock size={12} strokeWidth={1.75} />
-              <span>{currentHorizonLabel}</span>
+              <span>{horizonSec === 0 ? memCopy.horizonNow : currentHorizonLabel}</span>
               <ChevronDown size={11} strokeWidth={1.75} className="mem-caret" />
             </button>
             {horizonPresence.mounted && (
@@ -398,7 +404,7 @@ export function ReviewStageMicrobar(props: ReviewStageMicrobarProps) {
             onClick={onToggleInsightDrawer}
           >
             <Activity size={13} strokeWidth={1.75} />
-            <span>洞察</span>
+            <span>{memCopy.insightBtn}</span>
             {hasRipples && <span className="mem-ripple-dot" aria-hidden="true" />}
           </button>
 

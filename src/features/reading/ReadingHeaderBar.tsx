@@ -1,10 +1,15 @@
 import {
+  Bold,
   Check,
   ChevronDown,
   ChevronUp,
+  Code2,
   FileText,
+  Heading2,
+  Highlighter,
   ListTree,
   PanelRightOpen,
+  Scissors,
   Search,
   X,
 } from 'lucide-react';
@@ -14,9 +19,11 @@ import type { Card, PosTag, Topic, VocabPayload } from '../../../shared/types.ts
 import type { TopicPatch } from '../../api/client.ts';
 import type { ReadingPrefs } from '../../app/useReadingPrefs.ts';
 import type { CardOpenMode } from '../../app/useStore.ts';
+import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import { estimateRemainingMinutes } from '../../lib/moduleEnhancements.ts';
 import { DURATION_MS, usePresence } from '../../ui/motion.ts';
 import type { ToastFn } from '../../ui/Toast.tsx';
+import type { BlockFormatAction } from '../editor/markdown.ts';
 import type { SaveState } from '../editor/useAutosave.ts';
 import { ReadingInfoPopover } from './ReadingInfoPopover.tsx';
 import { TopicLineageBar } from './TopicLineageBar.tsx';
@@ -32,6 +39,9 @@ export interface ReadingHeaderBarProps {
   scrollState: { ratio: number; scrollable: boolean; percent: number };
   isScrolledDeep: boolean;
   editingBlock: number | null;
+  onEditorFormat?: (action: BlockFormatAction) => void;
+  onEditorExtract?: () => void;
+  onEditorDone?: () => void;
   saveState: SaveState;
   saveText: string;
   busy: boolean;
@@ -77,6 +87,9 @@ export function ReadingHeaderBar({
   scrollState,
   isScrolledDeep,
   editingBlock,
+  onEditorFormat,
+  onEditorExtract,
+  onEditorDone,
   saveState,
   saveText,
   busy,
@@ -113,6 +126,7 @@ export function ReadingHeaderBar({
   onRefreshSnapshot,
   toast,
 }: ReadingHeaderBarProps) {
+  const readCopy = useWorkspaceCopy().reading;
   const [titleEditing, setTitleEditing] = useState(false);
   const [titleDraft, setTitleDraft] = useState(topic.title);
   const [infoOpen, setInfoOpen] = useState(false);
@@ -228,21 +242,95 @@ export function ReadingHeaderBar({
         {topic.reference && <p className="doc-ref-line">{topic.reference}</p>}
       </header>
 
-      <div className={`doc-bar-wrap${focusFadeActive ? ' is-faded' : ''}`}>
+      <div className={`doc-bar-wrap${focusFadeActive && editingBlock === null ? ' is-faded' : ''}${editingBlock !== null ? ' is-editing-bar' : ''}`}>
+        {editingBlock !== null ? (
+          <div className="blk-edit-bar" role="toolbar" aria-label={readCopy.editBarAria} data-block-editor-bar="true">
+            <div className="blk-edit-bar-tools">
+              <button
+                type="button"
+                className="blk-edit-tool"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onEditorFormat?.('heading')}
+              >
+                <Heading2 size={13} strokeWidth={1.8} />
+                <span>{readCopy.editBarHeading}</span>
+              </button>
+              <button
+                type="button"
+                className="blk-edit-tool"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onEditorFormat?.('bold')}
+              >
+                <Bold size={13} strokeWidth={1.85} />
+                <span>{readCopy.editBarBold}</span>
+              </button>
+              <button
+                type="button"
+                className="blk-edit-tool"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onEditorFormat?.('code')}
+              >
+                <Code2 size={13} strokeWidth={1.8} />
+                <span>{readCopy.editBarCode}</span>
+              </button>
+              <button
+                type="button"
+                className="blk-edit-tool"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onEditorFormat?.('cloze')}
+              >
+                <Scissors size={13} strokeWidth={1.8} />
+                <span>{readCopy.editBarCloze}</span>
+              </button>
+              {onEditorExtract && (
+                <button
+                  type="button"
+                  className="blk-edit-tool"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={onEditorExtract}
+                >
+                  <Highlighter size={13} strokeWidth={1.8} />
+                  <span>{readCopy.editBarExtract}</span>
+                </button>
+              )}
+            </div>
+            <div className="blk-edit-bar-right">
+              <span className={`save-badge num state-${saveState}`}>
+                {saveState === 'saving'
+                  ? readCopy.editBarSaving
+                  : saveState === 'dirty'
+                    ? readCopy.editBarDirty
+                    : saveState === 'error'
+                      ? readCopy.editBarError
+                      : readCopy.editBarSaved}
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm btn-accent-solid blk-edit-done-btn"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onEditorDone?.()}
+              >
+                <Check size={13} strokeWidth={2} />
+                <span>{readCopy.editBarDone}</span>
+                <kbd className="mono">{readCopy.editBarEsc}</kbd>
+              </button>
+            </div>
+          </div>
+        ) : (
         <div className="doc-meta-row">
           <div className="doc-meta-left">
             <span className="doc-meta-summary num">
               {scrollState.scrollable && scrollState.percent > 5
                 ? scrollState.ratio >= 0.96
-                  ? '已读到底'
-                  : `剩 ${estimateRemainingMinutes(estMin, scrollState.ratio)} 分钟`
-                : `约 ${estMin} 分钟`}{' '}
-              · {topic.card_count} 张卡片
+                  ? readCopy.readDone
+                  : readCopy.minutesLeft(estimateRemainingMinutes(estMin, scrollState.ratio))
+                : readCopy.minutesEst(estMin)}{' '}
+              · {readCopy.cardsCount(topic.card_count)}
               {topic.review_count > 0 && (
-                <span className="doc-meta-rounds"> · 已读 {topic.review_count} 轮</span>
+                <span className="doc-meta-rounds"> · {readCopy.roundsCount(topic.review_count)}</span>
               )}
               {readingPrefs.showScrollProgressPct && scrollState.scrollable && (
-                <> · 进度 {scrollState.percent}%</>
+                <> · {readCopy.progressPct(scrollState.percent)}</>
               )}
             </span>
             {saveText && (
@@ -252,7 +340,7 @@ export function ReadingHeaderBar({
               <button
                 type="button"
                 className="doc-active-mode-status"
-                title={`当前已开启：${activeModes.map((m) => m.label).join('、')} · 点击关闭`}
+                title={activeModes.map((m) => m.label).join(' / ')}
                 onClick={() => activeModes.forEach((m) => m.clear())}
               >
                 <span>· {activeModes.map((m) => m.label).join(' / ')}</span>
@@ -265,9 +353,10 @@ export function ReadingHeaderBar({
             {onToggleOutlinerMode && (
               <button
                 type="button"
+                data-outliner-toggle="true"
                 className={`doc-tool-btn${outlinerMode ? ' is-on' : ''}`}
-                title={outlinerMode ? '切回精读长文模式 (Prose)' : '切换为 Roam 嵌套大纲模式 (Outliner)'}
-                aria-label={outlinerMode ? '切回精读长文模式' : '切换为嵌套大纲模式'}
+                title={outlinerMode ? readCopy.outlinerToggleOn : readCopy.outlinerToggleOff}
+                aria-label={outlinerMode ? readCopy.outlinerToggleOn : readCopy.outlinerToggleOff}
                 aria-pressed={outlinerMode}
                 onClick={onToggleOutlinerMode}
               >
@@ -279,8 +368,8 @@ export function ReadingHeaderBar({
               <button
                 type="button"
                 className={`doc-tool-btn${pdfMode ? ' is-on' : ''}`}
-                title={pdfMode ? '关闭 PDF 精读与遮挡面板' : '打开 PDF 精读与矩形遮挡制卡面板'}
-                aria-label={pdfMode ? '关闭 PDF 精读面板' : '打开 PDF 精读面板'}
+                title={pdfMode ? readCopy.pdfToggleOn : readCopy.pdfToggleOff}
+                aria-label={pdfMode ? readCopy.pdfToggleOn : readCopy.pdfToggleOff}
                 aria-pressed={pdfMode}
                 onClick={onTogglePdfMode}
               >
@@ -315,8 +404,8 @@ export function ReadingHeaderBar({
               <button
                 type="button"
                 className={`doc-tool-btn doc-touch-margin-btn${marginOpen ? ' is-on' : ''}`}
-                title={marginOpen ? '收起研读边栏 (⌘.)' : '展开研读边栏 (⌘.)'}
-                aria-label={marginOpen ? '收起研读边栏' : '展开研读边栏'}
+                title={marginOpen ? readCopy.marginCollapse : readCopy.marginExpand}
+                aria-label={marginOpen ? readCopy.marginCollapse : readCopy.marginExpand}
                 onClick={onToggleMargin}
               >
                 <PanelRightOpen size={16} strokeWidth={1.75} />
@@ -330,10 +419,11 @@ export function ReadingHeaderBar({
               onClick={onAdvanceReadingRound}
             >
               <Check size={13.5} strokeWidth={1.9} className="doc-advance-ico" aria-hidden="true" />
-              <span>推进本轮</span>
+              <span>{readCopy.advanceRound}</span>
             </button>
           </div>
         </div>
+        )}
 
         {posLegendPresence.mounted && (
           <div

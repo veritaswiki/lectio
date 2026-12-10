@@ -64,11 +64,6 @@ const VOCAB_GLOBAL_SELECT = `
     GROUP BY vocab_word_id
   ) ca ON ca.vocab_word_id = v.id`;
 
-/**
- * Topic-scoped vocab query: filters to ONLY the small matched word-ID set first,
- * then resolves occurrence/card stats via v20 covering indexes (`idx_vocab_occ_word_topic_latest`,
- * `idx_vocab_occ_word_latest`, `idx_cards_vocab_word`) — O(K log N) instead of full-table window scan.
- */
 const VOCAB_TOPIC_SCOPED_SELECT = `
   WITH target_ids(word_id) AS (
     SELECT DISTINCT word_id FROM vocab_occurrences WHERE topic_id = ?
@@ -194,7 +189,6 @@ export function listVocab(ctx: StoreContext, topicId: string | null = null): Voc
   }
   const dictPosMap = listCachedPosForWords(ctx, Array.from(posQueryWords), 'en');
 
-  // Batch-count CJK / multi-word phrase occurrences in a single scan instead of K * O(L)
   const substringTerms: string[] = [];
   for (let i = 0; i < words.length; i += 1) {
     const norm = words[i]!.normalized;
@@ -318,6 +312,53 @@ export function lookupVocab(
   };
 }
 
+const VOCAB_LOOKUP_LRU_MAX = 512;
+
+interface VocabLookupLruEntry {
+  revision: string;
+  dictEpoch: number;
+  payload: VocabLookup;
+}
+
+const vocabLookupLruByCtx = new WeakMap<StoreContext, Map<string, VocabLookupLruEntry>>();
+
+function readVocabLookupLru(ctx: StoreContext, key: string, revision: string): VocabLookup | null {
+  const map = vocabLookupLruByCtx.get(ctx);
+  if (!map) return null;
+  const hit = map.get(key);
+  if (!hit) return null;
+  if (hit.revision !== revision || hit.dictEpoch !== ctx.dictCacheEpoch) {
+    map.delete(key);
+    return null;
+  }
+  map.delete(key);
+  map.set(key, hit);
+  return hit.payload;
+}
+
+function writeVocabLookupLru(
+  ctx: StoreContext,
+  key: string,
+  revision: string,
+  payload: VocabLookup,
+): void {
+  let map = vocabLookupLruByCtx.get(ctx);
+  if (!map) {
+    map = new Map<string, VocabLookupLruEntry>();
+    vocabLookupLruByCtx.set(ctx, map);
+  }
+  if (map.has(key)) {
+    map.delete(key);
+  } else {
+    while (map.size >= VOCAB_LOOKUP_LRU_MAX) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
+  map.set(key, { revision, dictEpoch: ctx.dictCacheEpoch, payload });
+}
+
 export async function lookupVocabOnline(
   ctx: StoreContext,
   rawWord: string,
@@ -325,6 +366,15 @@ export async function lookupVocabOnline(
   preferredBlockUid: string | null = null,
   opts?: OnlineDictLookupOptions,
 ): Promise<VocabLookup> {
+  const normalizedKey = normalizeWord(rawWord);
+  const canUseLru = Boolean(normalizedKey) && !opts?.skipCache && !opts?.fetchImpl;
+  const lruKey = `${normalizedKey}|${topicId ?? ''}|${preferredBlockUid ?? ''}|${opts?.lang ?? ''}`;
+  const revBefore = canUseLru ? ctx.cacheRevision() : '';
+  if (canUseLru) {
+    const cached = readVocabLookupLru(ctx, lruKey, revBefore);
+    if (cached) return cached;
+  }
+
   const base = lookupVocab(ctx, rawWord, topicId, preferredBlockUid);
   if (!base.normalized) return base;
 
@@ -345,10 +395,14 @@ export async function lookupVocabOnline(
   } catch {
     dictHint = null;
   }
-  return {
+  const result: VocabLookup = {
     ...base,
     dict_hint: dictHint ?? base.dict_hint ?? null,
   };
+  if (canUseLru) {
+    writeVocabLookupLru(ctx, lruKey, ctx.cacheRevision(), result);
+  }
+  return result;
 }
 
 export function upsertVocab(
