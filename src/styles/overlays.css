@@ -129,6 +129,11 @@
 .auth-error-banner{padding:9px 12px;border-radius:var(--r-sm);border:1px solid color-mix(in srgb,var(--danger) 32%,transparent);background:var(--danger-soft);color:var(--danger);font-size:var(--text-sm);line-height:1.45}
 .auth-submit-btn{width:100%;justify-content:center;height:38px;font-weight:600}
 .auth-gate-foot{display:flex;align-items:flex-start;gap:7px;padding-top:12px;border-top:var(--b);line-height:1.5}
+.auth-commercial-card{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:var(--r-md);border:var(--b);background:var(--bg-surface);font-size:var(--text-xs);color:var(--ink-2)}
+.auth-commercial-card p{margin:0;line-height:1.5}
+.auth-commercial-row{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--ink-1)}
+.auth-commercial-license{display:flex;align-items:flex-start;gap:6px}
+.auth-commercial-license svg{flex:none;margin-top:2px;color:var(--accent)}
 .auth-gate-foot svg{flex:none;margin-top:2px;color:var(--accent)}
 .sys-reserved-banner{display:flex;align-items:flex-start;gap:10px;padding:12px 14px;border-radius:var(--r-md);border:1px solid color-mix(in srgb,var(--cobalt) 28%,transparent);background:var(--cobalt-soft);color:var(--ink-1)}
 .sys-reserved-banner svg{flex:none;margin-top:2px;color:var(--cobalt)}

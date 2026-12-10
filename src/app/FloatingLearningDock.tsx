@@ -1,3 +1,4 @@
+import { GOLDEN_PATH_COPY, useUiLocale } from '../lib/i18n.ts';
 import { fmtCompactCount } from '../ui/Formatters.ts';
 import { MODULE_BY_ID } from './moduleRegistry.ts';
 import type { WorkspaceMode } from './useStore.ts';
@@ -9,13 +10,7 @@ export interface FloatingLearningDockProps {
   dueCount: number;
 }
 
-const FLOW_STAGES: readonly { id: WorkspaceMode; label: string }[] = [
-  { id: 'read', label: '精读' },
-  { id: 'daily', label: '日记' },
-  { id: 'whiteboard', label: '白板' },
-  { id: 'memory', label: '复习' },
-  { id: 'lexicon', label: '词库' },
-];
+const FLOW_STAGE_IDS: readonly WorkspaceMode[] = ['read', 'daily', 'whiteboard', 'memory', 'lexicon'];
 
 export function FloatingLearningDock({
   mode,
@@ -23,28 +18,33 @@ export function FloatingLearningDock({
   onPrefetchMode,
   dueCount,
 }: FloatingLearningDockProps) {
+  const locale = useUiLocale();
+  const stageCopy = GOLDEN_PATH_COPY[locale].stages;
+
   return (
-    <nav className="floating-dock" aria-label="底部主导航">
+    <nav className="floating-dock" aria-label={GOLDEN_PATH_COPY[locale].topbar.navAria}>
       <div className="floating-dock-inner">
         <div className="floating-dock-track">
-          {FLOW_STAGES.map((stage) => {
-            const spec = MODULE_BY_ID[stage.id];
+          {FLOW_STAGE_IDS.map((stageId) => {
+            const spec = MODULE_BY_ID[stageId];
             const Icon = spec.Icon;
-            const active = mode === stage.id;
-            const cnt = stage.id === 'memory' && dueCount > 0 ? dueCount : null;
+            const active = mode === stageId;
+            const label = stageCopy[stageId];
+            const cnt = stageId === 'memory' && dueCount > 0 ? dueCount : null;
             return (
               <button
-                key={stage.id}
+                key={stageId}
                 type="button"
+                data-stage-id={stageId}
                 className={`floating-dock-item${active ? ' is-active' : ''}`}
                 aria-current={active ? 'page' : undefined}
-                title={`${spec.label} (${spec.chordLabel})`}
-                onMouseEnter={() => onPrefetchMode?.(stage.id)}
-                onFocus={() => onPrefetchMode?.(stage.id)}
-                onClick={() => onMode(stage.id)}
+                title={`${label} (${spec.chordLabel})`}
+                onMouseEnter={() => onPrefetchMode?.(stageId)}
+                onFocus={() => onPrefetchMode?.(stageId)}
+                onClick={() => onMode(stageId)}
               >
                 <Icon size={15} strokeWidth={1.75} />
-                <span className="floating-dock-label">{stage.label}</span>
+                <span className="floating-dock-label">{label}</span>
                 {cnt !== null && (
                   <span className="floating-dock-cnt num is-due">{fmtCompactCount(cnt)}</span>
                 )}

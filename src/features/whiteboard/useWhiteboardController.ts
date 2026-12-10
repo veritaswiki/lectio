@@ -13,12 +13,14 @@ import type {
 } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
 import type { ReviewScope } from '../../app/workspaceTypes.ts';
+import { getUiLocale, GOLDEN_PATH_COPY } from '../../lib/i18n.ts';
 import { readStorageString, STORAGE_KEYS, writeStorageString } from '../../lib/storage.ts';
 import { errorMessage } from '../../ui/Formatters.ts';
 import type { ToastFn } from '../../ui/Toast.tsx';
 import { createInitialWhiteboardState, whiteboardReducer } from './whiteboardMachine.ts';
 import {
   buildBatchPayload,
+  buildGuestPreviewWhiteboard,
   isWhiteboardEnabled,
   makeClientId,
   seedStarterWhiteboard,
@@ -33,6 +35,7 @@ import {
 
 export interface UseWhiteboardControllerOptions {
   initialBoardId?: string | null;
+  guestPreview?: boolean;
   topics: readonly Topic[];
   notes: readonly AtomicNote[];
   extracts: readonly Extract[];
@@ -45,6 +48,7 @@ export interface UseWhiteboardControllerOptions {
 
 export function useWhiteboardController({
   initialBoardId,
+  guestPreview = false,
   topics,
   notes,
   extracts,
@@ -85,6 +89,7 @@ export function useWhiteboardController({
   }, []);
 
   const flushBatch = useCallback(async () => {
+    if (guestPreview) return;
     const current = stateRef.current;
     const boardId = current.boardId;
     if (!boardId || syncedRef.current.boardId !== boardId) return;
@@ -135,6 +140,13 @@ export function useWhiteboardController({
 
   useEffect(() => {
     if (!enabled) { setLoading(false); return; }
+    if (guestPreview) {
+      const preview = buildGuestPreviewWhiteboard(topicsRef.current, notesRef.current, getUiLocale());
+      setBoards([preview.board]);
+      hydrateDetail(preview);
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     (async () => {
       setLoading(true);
@@ -160,10 +172,10 @@ export function useWhiteboardController({
       }
     })();
     return () => { cancelled = true; };
-  }, [enabled, hydrateDetail, initialBoardId, toast]);
+  }, [enabled, guestPreview, hydrateDetail, initialBoardId, toast]);
 
   useEffect(() => {
-    if (state.dirtyVersion === 0 || !state.boardId) return;
+    if (guestPreview || state.dirtyVersion === 0 || !state.boardId) return;
     if (persistTimerRef.current !== null) window.clearTimeout(persistTimerRef.current);
     persistTimerRef.current = window.setTimeout(() => {
       persistTimerRef.current = null;
@@ -179,6 +191,10 @@ export function useWhiteboardController({
 
   const addNewCardAt = useCallback(async (pt: WorldPoint, kind: WhiteboardItemKind = 'card', color: WhiteboardColor = 'default') => {
     if (!state.boardId) return;
+    if (guestPreview) {
+      toast(GOLDEN_PATH_COPY[getUiLocale()].toasts.whiteboardGuestPreview);
+      return;
+    }
     const now = Date.now();
     let refId: string | null = null;
     if (kind === 'card') {

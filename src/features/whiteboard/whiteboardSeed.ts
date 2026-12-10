@@ -5,6 +5,7 @@ import type {
   WhiteboardDetail,
 } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
+import type { UiLocale } from '../../lib/i18n.ts';
 import { readStorageString, STORAGE_KEYS } from '../../lib/storage.ts';
 import type { WhiteboardState } from './whiteboardStateTypes.ts';
 
@@ -118,4 +119,136 @@ export async function seedStarterWhiteboard(
     ],
     viewport: { x: 48, y: 42, zoom: 1 },
   });
+}
+
+export function buildGuestPreviewWhiteboard(
+  topics: readonly Topic[],
+  notes: readonly AtomicNote[],
+  locale: UiLocale = 'zh-CN',
+): WhiteboardDetail {
+  const now = Date.now();
+  const isZh = locale === 'zh-CN';
+  const boardId = 'guest_wb_preview';
+  const t0 = topics.find((t) => !t.is_folder) ?? topics[0];
+  const t1 = topics.find((t) => !t.is_folder && t.id !== t0?.id);
+  const n0 = notes[0];
+  const id1 = 'guest_wbi_1';
+  const id2 = 'guest_wbi_2';
+  const id3 = 'guest_wbi_3';
+
+  const items: WhiteboardDetail['items'] = [
+    {
+      id: id1,
+      board_id: boardId,
+      kind: t0 ? 'topic' : 'text',
+      ref_id: t0?.id ?? null,
+      x: 88,
+      y: 124,
+      width: 288,
+      height: 184,
+      color: 'blue',
+      content: t0 ? '' : isZh ? '核心精读主题\n点击卡片可返回原文上下文' : 'Core Reading Topic\nClick card to jump back to full prose',
+      z_index: 1,
+      collapsed: false,
+      created_at: now,
+      updated_at: now,
+    },
+    {
+      id: id2,
+      board_id: boardId,
+      kind: n0 ? 'card' : 'text',
+      ref_id: n0?.id ?? null,
+      x: 436,
+      y: 124,
+      width: 288,
+      height: 184,
+      color: 'yellow',
+      content: n0 ? '' : isZh ? '原子洞察卡片\n由阅读摘录提炼，支持 JSON Canvas 导出' : 'Atomic Insight Card\nDistilled from extracts with JSON Canvas export',
+      z_index: 2,
+      collapsed: false,
+      created_at: now,
+      updated_at: now,
+    },
+    {
+      id: id3,
+      board_id: boardId,
+      kind: t1 ? 'topic' : 'text',
+      ref_id: t1?.id ?? null,
+      x: 824,
+      y: 148,
+      width: 280,
+      height: 176,
+      color: 'green',
+      content: t1 ? '' : isZh ? 'FSRS-6 复习闭环\n切换至复习页体验只读翻转预演' : 'FSRS-6 Review Loop\nSwitch to Review to flip preview cards',
+      z_index: 3,
+      collapsed: false,
+      created_at: now,
+      updated_at: now,
+    },
+  ];
+
+  const sections: WhiteboardDetail['sections'] = [
+    {
+      id: 'guest_wbs_1',
+      board_id: boardId,
+      title: isZh ? '核心认知框架' : 'Core Knowledge Frame',
+      x: 56,
+      y: 84,
+      width: 700,
+      height: 260,
+      color: 'blue',
+      z_index: 0,
+      created_at: now,
+      updated_at: now,
+    },
+  ];
+
+  const edges: WhiteboardDetail['edges'] = [
+    {
+      id: 'guest_wbe_1',
+      board_id: boardId,
+      source_item_id: id1,
+      target_item_id: id2,
+      source_anchor: 'right',
+      target_anchor: 'left',
+      label: isZh ? '提炼原子概念' : 'Extract concept',
+      color: 'blue',
+      style: 'solid',
+      created_at: now,
+      updated_at: now,
+    },
+    {
+      id: 'guest_wbe_2',
+      board_id: boardId,
+      source_item_id: id2,
+      target_item_id: id3,
+      source_anchor: 'right',
+      target_anchor: 'left',
+      label: isZh ? '关联复习' : 'Link to review',
+      color: 'green',
+      style: 'solid',
+      created_at: now,
+      updated_at: now,
+    },
+  ];
+
+  return {
+    board: {
+      id: boardId,
+      title: isZh ? '访客预览 · 空间记忆宫殿' : 'Guest Preview · Spatial Memory Palace',
+      parent_id: null,
+      viewport_x: 48,
+      viewport_y: 42,
+      viewport_zoom: 1,
+      item_count: items.length,
+      section_count: sections.length,
+      edge_count: edges.length,
+      created_at: now,
+      updated_at: now,
+    },
+    items,
+    sections,
+    edges,
+    children: [],
+  };
 }

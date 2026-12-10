@@ -30,6 +30,7 @@ export const STORAGE_KEYS = {
   ffPinboard: 'lectio:ff:pinboard',
   ffWhiteboard: 'lectio:ff:whiteboard',
   activeWhiteboardId: 'symbiote.v2.activeWhiteboardId',
+  uiLocale: 'lectio.v1.locale',
   ffOutliner: 'lectio:ff:outliner',
   ffTagDb: 'lectio:ff:tagdb',
 } as const;

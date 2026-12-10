@@ -16,6 +16,7 @@ import type {
 import { api } from '../../api/client.ts';
 import { isOfflineDegradedError } from '../../api/http.ts';
 import { useReviewPrefs } from '../../app/useReviewPrefs.ts';
+import { getUiLocale, GOLDEN_PATH_COPY } from '../../lib/i18n.ts';
 import { diffRecallAnswer } from '../../lib/moduleEnhancements.ts';
 import { enqueueOfflineReview } from '../../lib/offlineReviewQueue.ts';
 import { errorMessage } from '../../ui/Formatters.ts';
@@ -30,7 +31,7 @@ import { useReviewAuxEffects, useReviewTopicActions } from './useReviewAuxEffect
 import { filterStreamPendingIds, useReviewQueueActions } from './useReviewQueueActions.ts';
 
 export function useReviewSession({
-  snapshotStream, topics, readingQueueCount = 0, engineMode, engineLatencyMs, undoDepth,
+  snapshotStream, guestPreview = false, topics, readingQueueCount = 0, engineMode, engineLatencyMs, undoDepth,
   reviewScope, focusReviewCard, onFocusReviewCardHandled, retention, horizonSec,
   todayReviewsCompleted, onRefreshSnapshot, onMutatedCards, allCards, canUndo,
   onUndo, onPushLocalUndo, toast,
@@ -326,6 +327,20 @@ export function useReviewSession({
 
   const submitRating = (rating: ReviewRating) => {
     if (!activeCard || !revealed || submitting) return;
+
+    if (guestPreview) {
+      const card = activeCard;
+      const durationMs = Math.max(300, Date.now() - cardShownAtRef.current);
+      setSessionReviewed((c) => c + 1);
+      if (rating >= 3) setSessionPassed((c) => c + 1);
+      setSessionTotalMs((ms) => ms + Math.min(durationMs, 120_000));
+      setHistoryStack((prev) => pushReviewHistory(prev, card));
+      setSkippedCardIds((prev) => [...prev.filter((id) => id !== card.id), card.id]);
+      resetActiveCardState(true);
+      cardShownAtRef.current = Date.now();
+      toast(GOLDEN_PATH_COPY[getUiLocale()].toasts.reviewGuestPreview);
+      return;
+    }
 
     if (drillMode === 'final_drill' && reviewScope?.kind !== 'subset') {
       const res = gradeFinalDrillCard(sessionDrillEntries, activeCard.id, rating);

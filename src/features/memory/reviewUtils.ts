@@ -26,6 +26,7 @@ import type { InsightTab, ReviewSessionTelemetry } from './ReviewInsightDrawer.t
 
 export interface ReviewStageProps {
   snapshotStream: StreamQueuePayload;
+  guestPreview?: boolean;
   topics: Topic[];
   readingQueueCount?: number;
   engineMode: string;

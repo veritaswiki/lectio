@@ -34,6 +34,7 @@ import {
 } from './appToastHost.tsx';
 import type { PaletteTab } from './CommandPalette.tsx';
 import { FloatingLearningDock } from './FloatingLearningDock.tsx';
+import { GuestPreviewStrip, type GuestPreviewStep } from './GuestPreviewStrip.tsx';
 import { KnowledgeDrawer, prefetchLibraryPanel } from './KnowledgeDrawer.tsx';
 import type { UseAppCommandsOptions } from './useAppCommands.ts';
 import { useAppShortcuts } from './useAppShortcuts.ts';
@@ -127,6 +128,21 @@ export function App() {
     }
     setCaptureOpen(true);
   }, [store.authStatus, store.openAuthModal]);
+  const handleGuestStepSelect = useCallback(
+    (step: GuestPreviewStep) => {
+      if (step === 'read') {
+        store.setMode('read');
+        updateLayout({ marginOpen: false });
+      } else if (step === 'extract') {
+        store.setMode('read');
+        updateLayout({ marginOpen: true });
+      } else {
+        store.setMode(step);
+      }
+    },
+    [store, updateLayout],
+  );
+
   const openSystemSection = useCallback(
     (tab: 'appearance' | 'engine') => {
       store.setSystemTab(tab);
@@ -348,6 +364,16 @@ export function App() {
               onPrefetchCapture={prefetchQuickCaptureModal}
               onOpenCapture={openCaptureModal}
               showGuestAuthAction={requiresHostedSignIn(store.authStatus)}
+              onOpenAuth={store.openAuthModal}
+            />
+          )}
+
+          {showChrome && (
+            <GuestPreviewStrip
+              authStatus={store.authStatus}
+              activeMode={store.mode}
+              marginOpen={layout.marginOpen}
+              onSelectStep={handleGuestStepSelect}
               onOpenAuth={store.openAuthModal}
             />
           )}

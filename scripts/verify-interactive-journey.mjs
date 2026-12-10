@@ -138,9 +138,8 @@ async function main() {
 
     await capturePng(page, outDir, '01-r2-desktop-light-reading.png');
 
-    // Desktop Dark mode verification & capture
     const darkReady = await evalJs(page, `(() => {
-      const btn = document.querySelector('button[aria-label="切换主题"]');
+      const btn = document.querySelector('button[data-theme-toggle="true"], button[aria-label="切换主题"]');
       if (!btn) return false;
       btn.click();
       return true;
@@ -149,7 +148,7 @@ async function main() {
     const darkThemeAttr = await evalJs(page, `document.documentElement.getAttribute('data-theme') || ''`);
     await capturePng(page, outDir, '02-r2-desktop-dark-reading.png');
     if (darkReady) {
-      await evalJs(page, `document.querySelector('button[aria-label="切换主题"]')?.click()`);
+      await evalJs(page, `document.querySelector('button[data-theme-toggle="true"], button[aria-label="切换主题"]')?.click()`);
       await delay(220);
     }
     report.desktop.darkThemeAttr = darkThemeAttr;
@@ -157,7 +156,7 @@ async function main() {
       failures.push(`Theme toggle FAIL: expected data-theme="dark", got "${darkThemeAttr}"`);
     }
     const reviewCountBefore = await evalJs(page, `(() => {
-      const btn = Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').includes('复习'));
+      const btn = document.querySelector('button[data-stage-id="memory"]') || Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').includes('复习'));
       const m = /\\d+/.exec(btn?.textContent || '');
       return m ? Number(m[0]) : 0;
     })()`);
@@ -273,25 +272,22 @@ async function main() {
     if (outlinerAfterLeaf.rowCount < 1) failures.push('I2 FAIL: clicking leaf bullet collapsed Outliner to 0 rows black hole');
     if (outlinerBefore.rawLeaks.length > 0) failures.push(`I4 FAIL: Outliner raw syntax leaked: ${outlinerBefore.rawLeaks.join(', ')}`);
 
-    // R2 3-Lens Library Drawer continuity: open drawer in Reading, switch to Daily, verify drawer remains intact
-    await evalJs(page, `document.querySelector('button[aria-label="资料库抽屉"]')?.click()`);
+    await evalJs(page, `document.querySelector('button.topbar-drawer-btn:not([data-guest-auth-trigger="true"])')?.click()`);
     await delay(300);
     const drawerOpenBeforeDaily = await evalJs(page, `Boolean(document.querySelector('.knowledge-drawer'))`);
 
-    // Daily Notes: 0 raw syntax leaks (I4), 0 review queue inflation (I3), 0 textarea hijack (I1), Living Daily Digest (R2)
     await evalJs(page, `(() => {
-      const btn = Array.from(document.querySelectorAll('nav button, header button')).find(b => (b.textContent || '').trim() === '日记');
+      const btn = document.querySelector('nav button[data-stage-id="daily"]') || Array.from(document.querySelectorAll('nav button, header button')).find(b => (b.textContent || '').trim() === '日记');
       if (btn) btn.click();
     })()`);
     await delay(950);
 
     const drawerContinuity = await evalJs(page, `({
       drawerOpenAfterDaily: Boolean(document.querySelector('.knowledge-drawer')),
-      drawerToggleInDaily: Boolean(document.querySelector('button[aria-label="资料库抽屉"]')),
+      drawerToggleInDaily: Boolean(document.querySelector('button.topbar-drawer-btn:not([data-guest-auth-trigger="true"])')),
     })`);
-    // Close drawer before clicking Daily content & taking Daily Stream screenshot
     if (drawerContinuity.drawerOpenAfterDaily) {
-      await evalJs(page, `document.querySelector('button[aria-label="资料库抽屉"]')?.click()`);
+      await evalJs(page, `document.querySelector('button.topbar-drawer-btn:not([data-guest-auth-trigger="true"])')?.click()`);
       await delay(250);
     }
 
@@ -309,7 +305,7 @@ async function main() {
     const dailyAudit = await evalJs(page, `(() => {
       const bodyText = document.body.innerText || '';
       const rawLeaks = ${JSON.stringify(RAW_SYNTAX_TOKENS)}.filter(t => bodyText.includes(t));
-      const revBtn = Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').includes('复习'));
+      const revBtn = document.querySelector('button[data-stage-id="memory"]') || Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').includes('复习'));
       const m = /\\d+/.exec(revBtn?.textContent || '');
       const reviewCountAfterDaily = m ? Number(m[0]) : 0;
       const topTitle = document.querySelector('.daily-doc-title')?.textContent?.trim() || '';
@@ -370,7 +366,7 @@ async function main() {
       };
     })()`);
     await evalJs(page, `(() => {
-      const btn = Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').trim() === '精读');
+      const btn = document.querySelector('.floating-dock button[data-stage-id="read"]') || document.querySelector('button[data-stage-id="read"]') || Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').trim() === '精读');
       if (btn) btn.click();
     })()`);
     await delay(450);
@@ -443,7 +439,7 @@ async function main() {
       const text = modal ? modal.textContent || '' : '';
       return {
         modalCount: document.querySelectorAll('.auth-gate-backdrop').length,
-        hasDismissAction: text.includes('暂不登录，先体验'),
+        hasDismissAction: Boolean(document.querySelector('button[data-guest-dismiss-auth="true"]')) || text.includes('暂不登录，先体验') || text.includes('Continue as Guest'),
       };
     })()`);
     await capturePng(guestPage, outDir, '08-r4-desktop-auth-modal.png');
@@ -451,12 +447,36 @@ async function main() {
     if (!modalOpenState.hasDismissAction) failures.push('R4 FAIL: AuthModal missing dismiss action');
 
     await evalJs(guestPage, `(() => {
-      const btn = Array.from(document.querySelectorAll('button')).find((b) => (b.textContent || '').includes('暂不登录，先体验'));
+      const btn = document.querySelector('button[data-guest-dismiss-auth="true"]') || Array.from(document.querySelectorAll('button')).find((b) => (b.textContent || '').includes('暂不登录，先体验'));
       if (btn) btn.click();
     })()`);
     await delay(250);
     const modalClosedCount = await evalJs(guestPage, `document.querySelectorAll('.auth-gate-backdrop').length`);
     if (modalClosedCount !== 0) failures.push(`R4 FAIL: AuthModal did not dismiss cleanly (count=${modalClosedCount})`);
+
+    const guestFlowCheck = await evalJs(guestPage, `(() => {
+      const hasStrip = Boolean(document.querySelector('[data-guest-preview-strip="true"]'));
+      const localeBtn = document.querySelector('button[data-locale-toggle="true"]');
+      const beforeLocale = localeBtn ? (localeBtn.textContent || '').trim() : '';
+      if (localeBtn) localeBtn.click();
+      return { hasStrip, beforeLocale };
+    })()`);
+    await delay(200);
+    const afterLocale = await evalJs(guestPage, `document.querySelector('button[data-locale-toggle="true"]')?.textContent?.trim() || ''`);
+    if (!guestFlowCheck.hasStrip) failures.push('R4 FAIL: GuestPreviewStrip missing on guest landing');
+    if (!guestFlowCheck.beforeLocale || !afterLocale || guestFlowCheck.beforeLocale === afterLocale) {
+      failures.push(`R4 FAIL: Locale toggle did not switch (${guestFlowCheck.beforeLocale} -> ${afterLocale})`);
+    }
+    await evalJs(guestPage, `document.querySelector('button[data-guest-step="whiteboard"]')?.click()`);
+    await delay(500);
+    const wbMounted = await evalJs(guestPage, `Boolean(document.querySelector('.wb-workspace'))`);
+    if (!wbMounted) failures.push('R4 FAIL: Guest preview Whiteboard did not mount');
+    await evalJs(guestPage, `document.querySelector('button[data-guest-step="memory"]')?.click()`);
+    await delay(500);
+    const memMounted = await evalJs(guestPage, `Boolean(document.querySelector('.mem-workspace'))`);
+    if (!memMounted) failures.push('R4 FAIL: Guest preview Memory Review did not mount');
+    await evalJs(guestPage, `document.querySelector('button[data-guest-step="read"]')?.click()`);
+    await delay(300);
 
     await guestPage.send('Emulation.setDeviceMetricsOverride', {
       width: 390,
