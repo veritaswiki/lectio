@@ -86,7 +86,7 @@ export function BlockCanvas({
   readPointOffset = -1,
   readerFocusBlock = null,
   speakingBlock = null,
-  showSectionNumbers = true,
+  showSectionNumbers = false,
   wikiCandidates = [],
   interactionMode = 'unified',
   isVocabInteractiveWord,

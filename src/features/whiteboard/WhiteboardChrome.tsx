@@ -109,7 +109,7 @@ export function WhiteboardChrome({
             <Plus size={12} strokeWidth={1.75} />
             <span>{wbCopy.placeExisting}</span>
           </button>
-          <button type="button" className="btn btn-sm btn-solid" onClick={onReviewBoard}>
+          <button type="button" className="btn btn-sm btn-accent-solid" onClick={onReviewBoard}>
             <BrainCircuit size={12} strokeWidth={1.75} />
             <span>{wbCopy.reviewBoard}</span>
           </button>
