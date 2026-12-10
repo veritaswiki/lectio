@@ -542,5 +542,3 @@ In Lectio, this maps directly onto **Incremental Reading**: when a paragraph res
   notes: TEXTBOOK_NOTES,
   vocab: TEXTBOOK_VOCAB,
 };
-
-export const LECTIO_TEXTBOOK = SYMBIOTE_TEXTBOOK;

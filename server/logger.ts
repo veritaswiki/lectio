@@ -60,10 +60,6 @@ function emit(
   }
 }
 
-export function logInfo(scope: string, message: string, meta?: Record<string, unknown>): void {
-  emit('info', scope, message, meta);
-}
-
 export function logWarn(scope: string, message: string, meta?: Record<string, unknown>): void {
   emit('warn', scope, message, meta);
 }

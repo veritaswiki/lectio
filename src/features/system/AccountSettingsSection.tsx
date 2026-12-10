@@ -17,6 +17,7 @@ import type {
   UserQuotaUsage,
 } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
+import { useBiText } from '../../lib/i18n.ts';
 import { ConfirmDialog } from '../../ui/Dialog.tsx';
 import { errorMessage, fmtDateOnly, fmtDateTime, fmtMb } from '../../ui/Formatters.ts';
 import type { ToastFn } from '../../ui/Toast.tsx';
@@ -58,6 +59,7 @@ export function AccountSettingsSection({
   visibleSections,
   toast,
 }: AccountSettingsSectionProps) {
+  const L = useBiText();
   const user = authStatus.user;
   const [displayName, setDisplayName] = useState(user?.display_name ?? '');
   const [email, setEmail] = useState(user?.email ?? '');
@@ -266,71 +268,51 @@ export function AccountSettingsSection({
   const storagePct = usage ? clampPct(storageUsedMb, usage.storage_quota_mb) : 0;
 
   const tierSummaryParts = [
-    user.role === 'owner' ? '站点管理员 · 不限用量' : tierMeta.label,
+    user.role === 'owner' ? L('站点管理员 · 不限用量', 'Site Owner · Unlimited') : tierMeta.label,
     user.role !== 'owner'
       ? tierExpired
-        ? '原等级已到期（已自动切回标准版）'
+        ? L('原等级已到期（已自动切回标准版）', 'Plan expired (reverted to Standard)')
         : user.tier_expires_at
-          ? `有效期至 ${fmtDateOnly(user.tier_expires_at)}`
-          : '永久有效'
+          ? L(`有效期至 ${fmtDateOnly(user.tier_expires_at)}`, `Valid until ${fmtDateOnly(user.tier_expires_at)}`)
+          : L('永久有效', 'Lifetime')
       : null,
     rwkvActive
-      ? 'RWKV 算法已启用'
+      ? L('RWKV 算法已启用', 'RWKV Enabled')
       : user.rwkv_enabled
-        ? '已获 RWKV 资格（等待站点开启）'
-        : '使用 FSRS-6 标准算法',
+        ? L('已获 RWKV 资格（等待站点开启）', 'RWKV Eligible (Site Pending)')
+        : L('使用 FSRS-6 标准算法', 'FSRS-6 Standard'),
   ].filter(Boolean);
 
   return (
     <div className="settings-stack">
       {showQuota && (
-        <section className="settings-group" aria-label="会员等级、用量与授权码">
+        <section className="settings-group" aria-label={L('会员等级、用量与授权码', 'Plan, Usage & License')}>
           <div className="settings-group-head">
-            <h3>会员等级、用量与授权码</h3>
+            <h3>{L('会员等级、用量与授权码', 'Plan, Usage & License')}</h3>
             <span className="settings-inline-meta mono">{tierSummaryParts.join(' · ')}</span>
           </div>
 
           <div className="quota-grid">
             <div className="quota-meter">
               <div className="quota-meter-head">
-                <span>文档数量</span>
-                <strong className="mono">
-                  {usage ? usage.topics_count : '-'} / {user.max_topics ?? '无上限'}
-                </strong>
+                <span>{L('文档数量', 'Documents')}</span>
+                <strong className="mono">{usage ? usage.topics_count : '-'} / {user.max_topics ?? L('无上限', 'Unlimited')}</strong>
               </div>
-              <div className="quota-track">
-                <span
-                  className="quota-fill"
-                  style={{ width: `${user.max_topics ? topicsPct : 0}%` }}
-                />
-              </div>
+              <div className="quota-track"><span className="quota-fill" style={{ width: `${user.max_topics ? topicsPct : 0}%` }} /></div>
             </div>
-
             <div className="quota-meter">
               <div className="quota-meter-head">
-                <span>记忆卡片</span>
-                <strong className="mono">
-                  {usage ? usage.cards_count : '-'} / {user.max_cards ?? '无上限'}
-                </strong>
+                <span>{L('记忆卡片', 'Flashcards')}</span>
+                <strong className="mono">{usage ? usage.cards_count : '-'} / {user.max_cards ?? L('无上限', 'Unlimited')}</strong>
               </div>
-              <div className="quota-track">
-                <span
-                  className="quota-fill"
-                  style={{ width: `${user.max_cards ? cardsPct : 0}%` }}
-                />
-              </div>
+              <div className="quota-track"><span className="quota-fill" style={{ width: `${user.max_cards ? cardsPct : 0}%` }} /></div>
             </div>
-
             <div className="quota-meter">
               <div className="quota-meter-head">
-                <span>存储空间</span>
-                <strong className="mono">
-                  {usage ? fmtMb(usage.storage_bytes) : '-'} / {user.storage_quota_mb} MB
-                </strong>
+                <span>{L('存储空间', 'Storage')}</span>
+                <strong className="mono">{usage ? fmtMb(usage.storage_bytes) : '-'} / {user.storage_quota_mb} MB</strong>
               </div>
-              <div className="quota-track">
-                <span className="quota-fill" style={{ width: `${storagePct}%` }} />
-              </div>
+              <div className="quota-track"><span className="quota-fill" style={{ width: `${storagePct}%` }} /></div>
             </div>
           </div>
 
@@ -339,84 +321,54 @@ export function AccountSettingsSection({
               className="text-in mono"
               type="text"
               maxLength={64}
-              placeholder="输入授权码升级等级或解锁功能，例如：SYM-XXXX-XXXX-XXXX"
+              placeholder={L('输入授权码升级等级或解锁功能，例如：SYM-XXXX-XXXX-XXXX', 'Enter license code to upgrade, e.g. SYM-XXXX-XXXX-XXXX')}
               value={licenseCode}
               onChange={(e) => setLicenseCode(e.target.value)}
             />
-            <button
-              type="submit"
-              className="btn btn-solid"
-              disabled={redeemBusy || !licenseCode.trim()}
-            >
+            <button type="submit" className="btn btn-solid" disabled={redeemBusy || !licenseCode.trim()}>
               <Ticket size={14} strokeWidth={1.75} />
-              <span>{redeemBusy ? '兑换中…' : '立即兑换'}</span>
+              <span>{redeemBusy ? L('兑换中…', 'Redeeming…') : L('立即兑换', 'Redeem')}</span>
             </button>
           </form>
         </section>
       )}
 
       {showProfile && (
-        <section className="settings-group" aria-label="个人资料与绑定邮箱">
+        <section className="settings-group" aria-label={L('个人资料与绑定邮箱', 'Profile & Email')}>
           <div className="settings-group-head">
-            <h3>个人资料与绑定邮箱</h3>
-            <span className="settings-inline-meta mono">
-              @{user.username} · {user.role === 'owner' ? '管理员' : '普通成员'}
-            </span>
+            <h3>{L('个人资料与绑定邮箱', 'Profile & Email')}</h3>
+            <span className="settings-inline-meta mono">@{user.username} · {user.role === 'owner' ? L('管理员', 'Owner') : L('普通成员', 'Member')}</span>
           </div>
 
           <form className="auth-settings-form" onSubmit={(e) => void handleSaveProfile(e)}>
             <div className="auth-field-row">
               <div className="auth-field">
-                <label htmlFor="sys-acc-display">
-                  <User size={13} strokeWidth={1.75} />
-                  <span>显示名称</span>
-                </label>
-                <input
-                  id="sys-acc-display"
-                  className="text-in"
-                  type="text"
-                  maxLength={64}
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                />
+                <label htmlFor="sys-acc-display"><User size={13} strokeWidth={1.75} /><span>{L('显示名称', 'Display Name')}</span></label>
+                <input id="sys-acc-display" className="text-in" type="text" maxLength={64} value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
               </div>
 
               <div className="auth-field">
                 <label htmlFor="sys-acc-email">
                   <Mail size={13} strokeWidth={1.75} />
-                  <span>绑定邮箱</span>
+                  <span>{L('绑定邮箱', 'Email')}</span>
                   <em className="auth-opt">
                     {user.email
-                      ? user.email_verified
-                        ? '已验证'
-                        : '已填写 · 暂未开启验证'
-                      : '选填 · 用于后续找回密码'}
+                      ? user.email_verified ? L('已验证', 'Verified') : L('已填写 · 暂未开启验证', 'Saved')
+                      : L('选填 · 用于后续找回密码', 'Optional')}
                   </em>
                 </label>
-                <input
-                  id="sys-acc-email"
-                  className="text-in"
-                  type="email"
-                  placeholder="name@example.com（可留空）"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                />
+                <input id="sys-acc-email" className="text-in" type="email" placeholder={L('name@example.com（可留空）', 'name@example.com (optional)')} value={email} onChange={(e) => setEmail(e.target.value)} />
               </div>
             </div>
 
             <div className="sys-action-bar">
               <button type="submit" className="btn btn-solid" disabled={profileBusy}>
                 <ShieldCheck size={14} strokeWidth={1.75} />
-                <span>{profileBusy ? '保存中…' : '保存资料'}</span>
+                <span>{profileBusy ? L('保存中…', 'Saving…') : L('保存资料', 'Save Profile')}</span>
               </button>
-              <button
-                type="button"
-                className="btn"
-                disabled={logoutBusy}
-                onClick={() => void handleLogoutClick()}
-              >
+              <button type="button" className="btn" disabled={logoutBusy} onClick={() => void handleLogoutClick()}>
                 <LogOut size={14} strokeWidth={1.75} />
-                <span>{logoutBusy ? '正在退出…' : '退出当前登录'}</span>
+                <span>{logoutBusy ? L('正在退出…', 'Signing out…') : L('退出当前登录', 'Sign Out')}</span>
               </button>
             </div>
           </form>
@@ -424,57 +376,31 @@ export function AccountSettingsSection({
       )}
 
       {showPassword && (
-        <section className="settings-group" aria-label="修改登录密码">
+        <section className="settings-group" aria-label={L('修改登录密码', 'Change Password')}>
           <div className="settings-group-head">
-            <h3>修改登录密码</h3>
-            <span className="settings-inline-meta">修改后，其他设备需要重新登录</span>
+            <h3>{L('修改登录密码', 'Change Password')}</h3>
+            <span className="settings-inline-meta">{L('修改后，其他设备需要重新登录', 'Other sessions will be signed out')}</span>
           </div>
 
           <form className="auth-settings-form" onSubmit={(e) => void handleChangePassword(e)}>
             <div className="auth-field">
-              <label htmlFor="sys-pass-cur">当前密码</label>
-              <input
-                id="sys-pass-cur"
-                className="text-in"
-                type="password"
-                autoComplete="current-password"
-                required
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
-              />
+              <label htmlFor="sys-pass-cur">{L('当前密码', 'Current Password')}</label>
+              <input id="sys-pass-cur" className="text-in" type="password" autoComplete="current-password" required value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} />
             </div>
             <div className="auth-field-row">
               <div className="auth-field">
-                <label htmlFor="sys-pass-new">新密码（至少 8 位）</label>
-                <input
-                  id="sys-pass-new"
-                  className="text-in"
-                  type="password"
-                  autoComplete="new-password"
-                  minLength={8}
-                  required
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                />
+                <label htmlFor="sys-pass-new">{L('新密码（至少 8 位）', 'New Password (min 8 chars)')}</label>
+                <input id="sys-pass-new" className="text-in" type="password" autoComplete="new-password" minLength={8} required value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
               </div>
               <div className="auth-field">
-                <label htmlFor="sys-pass-confirm">确认新密码</label>
-                <input
-                  id="sys-pass-confirm"
-                  className="text-in"
-                  type="password"
-                  autoComplete="new-password"
-                  minLength={8}
-                  required
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                />
+                <label htmlFor="sys-pass-confirm">{L('确认新密码', 'Confirm New Password')}</label>
+                <input id="sys-pass-confirm" className="text-in" type="password" autoComplete="new-password" minLength={8} required value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} />
               </div>
             </div>
             <div className="sys-action-bar">
               <button type="submit" className="btn" disabled={passwordBusy}>
                 <KeyRound size={14} strokeWidth={1.75} />
-                <span>{passwordBusy ? '更新中…' : '更新密码'}</span>
+                <span>{passwordBusy ? L('更新中…', 'Updating…') : L('更新密码', 'Update Password')}</span>
               </button>
             </div>
           </form>
@@ -491,9 +417,9 @@ export function AccountSettingsSection({
         >
           <summary className="settings-advanced-summary">
             <ChevronRight size={15} strokeWidth={1.75} className="settings-advanced-chevron" />
-            <span className="settings-advanced-title">高级选项 · 设备访问密钥</span>
+            <span className="settings-advanced-title">{L('高级选项 · 设备访问密钥', 'Advanced · Device Access Tokens')}</span>
             <span className="settings-advanced-caption mono">
-              {tokens.length > 0 ? `${tokens.length} 个有效密钥` : '用于桌面端或命令行同步'}
+              {tokens.length > 0 ? L(`${tokens.length} 个有效密钥`, `${tokens.length} active`) : L('用于桌面端或命令行同步', 'For desktop or CLI sync')}
             </span>
           </summary>
 

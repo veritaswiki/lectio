@@ -35,8 +35,6 @@ export const STORAGE_KEYS = {
   ffTagDb: 'lectio:ff:tagdb',
 } as const;
 
-export type StorageKey = (typeof STORAGE_KEYS)[keyof typeof STORAGE_KEYS];
-
 function getStorage(): Storage | null {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return null;

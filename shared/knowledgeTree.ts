@@ -1,23 +1,6 @@
 import { DAY_MS } from './constants.ts';
 import type { Topic } from './types.ts';
 
-/**
- * SuperMemo 18 Knowledge Tree & Hierarchy Domain Logic
- * Reference: https://www.yuque.com/supermemo/wiki/building_the_knowledge_tree
- *            https://www.yuque.com/supermemo/wiki/concepts
- *            https://www.yuque.com/supermemo/wiki/knowledge_tree
- */
-
-export type Sm18ElementKind = 'concept' | 'folder' | 'topic' | 'extract' | 'item';
-export type Sm18LifecycleState = 'memorized' | 'pending' | 'dismissed';
-
-export interface ElementClassification {
-  kind: Sm18ElementKind;
-  lifecycle: Sm18LifecycleState;
-  code: 'C' | 'F' | 'T' | 'E' | 'L';
-  stateLabel: string;
-}
-
 export interface MoveTargetOption {
   id: string | null;
   title: string;
@@ -65,60 +48,6 @@ function compareMoveTargets(a: Topic, b: Topic): number {
   const pb = safePriority(b.priority);
   if (pb !== pa) return pb - pa;
   return a.title.localeCompare(b.title, 'zh-CN') || a.id.localeCompare(b.id);
-}
-
-export function classifyTopicElement(topic: Topic): ElementClassification {
-  if (topic.is_concept) {
-    const lifecycle: Sm18LifecycleState =
-      topic.status === 'done' || topic.status === 'archived'
-        ? 'dismissed'
-        : topic.is_folder
-          ? 'memorized'
-          : topic.review_count > 0
-            ? 'memorized'
-            : 'pending';
-    return {
-      kind: 'concept',
-      lifecycle,
-      code: 'C',
-      stateLabel:
-        lifecycle === 'dismissed'
-          ? '概念 · 已搁置'
-          : lifecycle === 'memorized'
-            ? '概念 · 活跃'
-            : '概念 · 等待',
-    };
-  }
-  if (topic.is_folder) {
-    return {
-      kind: 'folder',
-      lifecycle: 'dismissed',
-      code: 'F',
-      stateLabel: '分支容器',
-    };
-  }
-  if (topic.status === 'done' || topic.status === 'archived') {
-    return {
-      kind: 'topic',
-      lifecycle: 'dismissed',
-      code: 'T',
-      stateLabel: '主题 · 已搁置',
-    };
-  }
-  if (topic.review_count > 0) {
-    return {
-      kind: 'topic',
-      lifecycle: 'memorized',
-      code: 'T',
-      stateLabel: '主题 · 渐进复习中',
-    };
-  }
-  return {
-    kind: 'topic',
-    lifecycle: 'pending',
-    code: 'T',
-    stateLabel: '主题 · 等待首次阅读',
-  };
 }
 
 /**

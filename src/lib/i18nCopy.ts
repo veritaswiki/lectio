@@ -428,5 +428,3 @@ export const WORKSPACE_COPY = {
     },
   },
 } as const;
-
-export type WorkspaceCopyCatalog = (typeof WORKSPACE_COPY)['zh-CN'] | (typeof WORKSPACE_COPY)['en'];

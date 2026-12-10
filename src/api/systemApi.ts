@@ -1,6 +1,7 @@
 import type { SyncDeltaBundle } from '../../shared/causalSync.ts';
 import type {
   AssetUpload,
+  BootstrapPayload,
   ChapterImportResult,
   ChapterPlanPayload,
   CustomFontItem,
@@ -46,6 +47,35 @@ export const systemApi = {
   assetUrl,
 
   getHealth: () => request<HealthStatus>('/api/health'),
+
+  getBootstrap: (params?: {
+    horizon_sec?: number;
+    target_retention?: number;
+    include_unseen?: boolean;
+    topic_id?: string | null;
+    active_topic_id?: string | null;
+    include_bodies?: boolean;
+    compact_stream?: boolean;
+    include_cards?: boolean;
+    include_extracts?: boolean;
+    stream_limit?: number;
+    reading_queue_limit?: number;
+  }) =>
+    request<BootstrapPayload>(
+      withQuery('/api/bootstrap', {
+        horizon_sec: params?.horizon_sec,
+        target_retention: params?.target_retention,
+        include_unseen: params?.include_unseen,
+        topic_id: params?.topic_id || undefined,
+        active_topic_id: params?.active_topic_id || undefined,
+        include_bodies: params?.include_bodies,
+        compact_stream: params?.compact_stream,
+        include_cards: params?.include_cards,
+        include_extracts: params?.include_extracts,
+        stream_limit: params?.stream_limit,
+        reading_queue_limit: params?.reading_queue_limit,
+      }),
+    ),
 
   getSnapshot: (params?: {
     horizon_sec?: number;

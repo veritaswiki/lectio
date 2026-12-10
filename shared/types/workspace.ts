@@ -2,9 +2,11 @@
  * Workspace Snapshot, Telemetry, Search, Engine Health, Import & Sync Contracts
  */
 
+import type { AuthStatusPayload } from './auth.ts';
 import type {
   AtomicNote,
   Card,
+  CustomFontItem,
   ExternalFolder,
   Extract,
   ReadFontFamily,
@@ -127,8 +129,6 @@ export interface HealthStatus {
   uptime_ms: number;
 }
 
-export type HealthReport = HealthStatus;
-
 export interface WorkspaceSnapshot {
   engine: EngineStatus;
   telemetry: ReadingTelemetry;
@@ -136,11 +136,18 @@ export interface WorkspaceSnapshot {
   reading_queue: Topic[];
   extracts: Extract[];
   cards: Card[];
-  /** 摘要快照可能省略 cards 数组；卡片库视图会再取 GET /api/cards */
   cards_loaded?: boolean;
   stream: StreamQueuePayload;
   notes: AtomicNote[];
   external_folders: ExternalFolder[];
+}
+
+export interface BootstrapPayload {
+  auth: AuthStatusPayload;
+  snapshot: WorkspaceSnapshot;
+  custom_fonts: CustomFontItem[];
+  active_topic_id: string | null;
+  active_topic_extracts: Extract[];
 }
 
 

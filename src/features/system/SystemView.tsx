@@ -11,7 +11,7 @@ import type {
   WorkspaceSnapshot,
 } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
-import { useWorkspaceCopy } from '../../lib/i18n.ts';
+import { useBiText, useWorkspaceCopy } from '../../lib/i18n.ts';
 import type { LayoutConfig, LayoutPresetId } from '../../app/useLayoutConfig.ts';
 import type { ReadingPrefs } from '../../app/useReadingPrefs.ts';
 import { useReviewPrefs } from '../../app/useReviewPrefs.ts';
@@ -117,6 +117,7 @@ export function SystemView({
   toast,
 }: SystemViewProps) {
   const copy = useWorkspaceCopy().settings;
+  const L = useBiText();
   const authMultiUser = shouldShowHostedAccountUi(authStatus);
   const isOwnerAdmin = shouldShowHostedAdminUi(authStatus);
   const rwkvEnabled = authStatus ? authStatus.capabilities.rwkv_enabled : true;
@@ -238,9 +239,10 @@ export function SystemView({
     if (!isSearching) return null;
     const meta = visibleSections.find((s) => s.id === groupId);
     if (!meta) return null;
+    const secCopy = getSectionCopy(groupId, meta.label, meta.caption);
     return (
       <div className="settings-search-group-head">
-        <h3>{meta.label}</h3>
+        <h3>{secCopy.label}</h3>
         <button
           type="button"
           className="btn-link"
@@ -249,7 +251,7 @@ export function SystemView({
             setTab(groupId);
           }}
         >
-          进入该分组
+          {L('进入该分组', 'Open section')}
         </button>
       </div>
     );

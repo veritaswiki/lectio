@@ -2,9 +2,9 @@ import { ArrowUpRight, BookOpen, CalendarDays, FileText, FolderKanban, Link2, Pi
 import { type PointerEvent, useEffect, useState } from 'react';
 import type { AtomicNote, Extract, Topic, WhiteboardItem } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
-import { useWorkspaceCopy } from '../../lib/i18n.ts';
+import { useBiText, useWorkspaceCopy } from '../../lib/i18n.ts';
 import { usePinboard } from '../pinboard/PinboardContext.tsx';
-import type { MemoryHeatSummary } from './whiteboardTypes.ts';
+import { formatWhiteboardPreview, type MemoryHeatSummary } from './whiteboardTypes.ts';
 
 export interface WhiteboardCardNodeProps {
   item: WhiteboardItem;
@@ -37,18 +37,20 @@ export function WhiteboardCardNode({
 }: WhiteboardCardNodeProps) {
   const pinboard = usePinboard();
   const wbCopy = useWorkspaceCopy().whiteboard;
+  const L = useBiText();
   const resolvedTitle =
-    item.kind === 'card' ? note?.title ?? '未命名原子卡'
-      : item.kind === 'topic' ? topic?.title ?? '关联文档'
-        : item.kind === 'extract' ? '精读摘录'
-          : item.kind === 'subboard' ? subboardTitle || item.content || '嵌套子白板'
-            : '自由文本';
+    item.kind === 'card' ? note?.title ?? L('未命名原子卡', 'Untitled Note')
+      : item.kind === 'topic' ? topic?.title ?? L('关联文档', 'Linked Topic')
+        : item.kind === 'extract' ? L('精读摘录', 'Extract')
+          : item.kind === 'subboard' ? subboardTitle || item.content || L('嵌套子白板', 'Nested Sub-board')
+            : L('自由文本', 'Text');
   const resolvedBody =
     item.kind === 'card' ? note?.body ?? item.content
       : item.kind === 'extract' ? extract?.text ?? item.content
         : item.kind === 'topic'
-          ? (topic?.body?.trim() || [topic?.reference, topic?.read_point_text, heat && heat.cardCount > 0 ? `已关联 ${heat.cardCount} 张记忆卡 · 双击打开源文档精读` : '双击打开源文档精读'].filter(Boolean).join('\n\n'))
+          ? (topic?.body?.trim() || [topic?.reference, topic?.read_point_text, heat && heat.cardCount > 0 ? L(`已关联 ${heat.cardCount} 张记忆卡 · 双击打开源文档精读`, `${heat.cardCount} linked cards · Double-click to open`) : L('双击打开源文档精读', 'Double-click to open source topic')].filter(Boolean).join('\n\n'))
           : item.content;
+  const previewBody = formatWhiteboardPreview(resolvedBody);
 
   const [titleDraft, setTitleDraft] = useState(resolvedTitle);
   const [bodyDraft, setBodyDraft] = useState(resolvedBody);
@@ -193,7 +195,7 @@ export function WhiteboardCardNode({
         ) : (
           <>
             <h4 className="wb-card-title" title={resolvedTitle}>{resolvedTitle}</h4>
-            <p className="wb-card-preview">{resolvedBody.trim() || (item.kind === 'subboard' ? '双击进入下级嵌套空间白板…' : '双击卡片就地编辑内容…')}</p>
+            <p className="wb-card-preview">{previewBody || (item.kind === 'subboard' ? L('双击进入下级嵌套空间白板…', 'Double-click to open sub-board…') : L('双击卡片就地编辑内容…', 'Double-click to edit inline…'))}</p>
             <div className="wb-card-fade" aria-hidden="true" />
           </>
         )}

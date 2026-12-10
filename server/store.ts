@@ -117,10 +117,6 @@ export class SymbioteStore extends SymbioteStoreExtensions {
     this.rwkv = this.ctx.engine.rwkv;
   }
 
-  get rwkvAllowed(): boolean {
-    return this.allowRwkv;
-  }
-
   get lastEngineBootSource(): EngineBootSource {
     return this.ctx.engine.getBootSource();
   }

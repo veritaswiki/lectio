@@ -158,12 +158,6 @@ export interface RwkvProcessManyResult {
   latency_ms: number;
 }
 
-export interface RwkvCurvePoint {
-  horizon_sec: number;
-  label?: string;
-  prob: number;
-}
-
 export interface RwkvQueryCurveResult {
   card_id: number;
   horizons_sec: number[];

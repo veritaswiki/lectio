@@ -16,6 +16,7 @@ import type {
 } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
 import type { CardsPerTopicOption } from '../../app/useReviewPrefs.ts';
+import { useBiText } from '../../lib/i18n.ts';
 import { errorMessage, fmtDuration, pct0 } from '../../ui/Formatters.ts';
 import { UiSegmentedControl } from '../../ui/Primitives.tsx';
 import { Stepper } from '../../ui/Stepper.tsx';
@@ -47,34 +48,17 @@ export interface EngineMemorySettingsPanelProps {
 
 const SCHEDULER_CARDS: ReadonlyArray<{
   mode: SchedulerMode;
-  title: string;
-  meta: string;
-  desc: string;
+  titleZh: string;
+  titleEn: string;
+  metaZh: string;
+  metaEn: string;
+  descZh: string;
+  descEn: string;
 }> = [
-  {
-    mode: 'rwkv-v1-5k',
-    title: 'RWKV V1 (5k)',
-    meta: '主力推荐 · 支持遗忘曲线',
-    desc: '适合长期积累的大词库，能同时估算当前回忆概率与未来遗忘曲线。',
-  },
-  {
-    mode: 'rwkv-v1-100',
-    title: 'RWKV V1 (100)',
-    meta: '适合初期词库 · 支持遗忘曲线',
-    desc: '针对较短复习历史优化，适合刚开始积累卡片时快速估算记忆规律。',
-  },
-  {
-    mode: 'rwkv-v5o',
-    title: 'RWKV V5o',
-    meta: '极速响应 · 实时估算',
-    desc: '侧重极速估算当前记忆概率，运算更快，并结合 FSRS 辅助绘制遗忘曲线。',
-  },
-  {
-    mode: 'fsrs-6',
-    title: 'FSRS-6 经典算法',
-    meta: '内置默认 · 稳定零依赖',
-    desc: '经典高效的间隔重复算法，无需额外模型环境即可独立运行，稳定可靠。',
-  },
+  { mode: 'rwkv-v1-5k', titleZh: 'RWKV V1 (5k)', titleEn: 'RWKV V1 (5k)', metaZh: '主力推荐 · 支持遗忘曲线', metaEn: 'Recommended · Curves', descZh: '适合长期积累的大词库，能同时估算当前回忆概率与未来遗忘曲线。', descEn: 'Best for large libraries, estimating live recall and future forgetting curves.' },
+  { mode: 'rwkv-v1-100', titleZh: 'RWKV V1 (100)', titleEn: 'RWKV V1 (100)', metaZh: '适合初期词库 · 支持遗忘曲线', metaEn: 'Starter · Curves', descZh: '针对较短复习历史优化，适合刚开始积累卡片时快速估算记忆规律。', descEn: 'Optimized for shorter review histories during early library buildup.' },
+  { mode: 'rwkv-v5o', titleZh: 'RWKV V5o', titleEn: 'RWKV V5o', metaZh: '极速响应 · 实时估算', metaEn: 'Fast · Real-Time', descZh: '侧重极速估算当前记忆概率，运算更快，并结合 FSRS 辅助绘制遗忘曲线。', descEn: 'Ultra-fast recall prediction paired with FSRS-assisted forgetting curves.' },
+  { mode: 'fsrs-6', titleZh: 'FSRS-6 经典算法', titleEn: 'FSRS-6 Deterministic', metaZh: '内置默认 · 稳定零依赖', metaEn: 'Built-in · Zero-Dep', descZh: '经典高效的间隔重复算法，无需额外模型环境即可独立运行，稳定可靠。', descEn: 'Proven spaced-repetition scheduler running locally with zero external dependencies.' },
 ];
 
 const BOOT_SOURCE_LABELS: Record<HealthStatus['engine_boot_source'], string> = {
@@ -107,12 +91,13 @@ export function EngineMemorySettingsPanel({
   toast,
 }: EngineMemorySettingsPanelProps) {
   const { isSearching, matchedIds, showItem, hitClass } = search;
+  const L = useBiText();
   const tel = snapshot.telemetry;
   const engine = snapshot.engine;
   const effectiveMode = engine.effective_mode ?? engine.active_mode;
   const requestedMode = engine.requested_mode ?? effectiveMode;
-  const activeSchedulerTitle =
-    SCHEDULER_CARDS.find((card) => card.mode === effectiveMode)?.title ?? effectiveMode;
+  const activeCard = SCHEDULER_CARDS.find((card) => card.mode === effectiveMode);
+  const activeSchedulerTitle = activeCard ? L(activeCard.titleZh, activeCard.titleEn) : effectiveMode;
 
   const [engineAdvOpen, setEngineAdvOpen] = useState(false);
   const [retentionPct, setRetentionPct] = useState(() => Math.round(tel.target_retention * 100));
@@ -204,11 +189,8 @@ export function EngineMemorySettingsPanel({
         <div className="sys-reserved-banner" role="status">
           <ShieldCheck size={17} strokeWidth={1.75} />
           <div className="sys-degraded-body">
-            <strong>当前使用 FSRS-6 经典算法（RWKV 算法已预留）</strong>
-            <p>
-              多用户模式默认采用轻量稳定的 FSRS-6 算法，你的全部历史复习记录都会完整保存；开通
-              RWKV 权限后可随时一键切换，学习进度不会丢失。
-            </p>
+            <strong>{L('当前使用 FSRS-6 经典算法（RWKV 算法已预留）', 'Running FSRS-6 Deterministic Scheduler (RWKV Reserved)')}</strong>
+            <p>{L('多用户模式默认采用轻量稳定的 FSRS-6 算法，你的全部历史复习记录都会完整保存；开通 RWKV 权限后可随时一键切换，学习进度不会丢失。', 'Hosted accounts default to fast, deterministic FSRS-6 with full review history preserved; switch to RWKV anytime once enabled.')}</p>
           </div>
         </div>
       )}
@@ -218,27 +200,27 @@ export function EngineMemorySettingsPanel({
           <AlertTriangle size={17} strokeWidth={1.75} />
           <div className="sys-degraded-body">
             <strong>
-              已自动切换为 <span className="mono">FSRS-6</span> 备用算法（原选：
-              <span className="mono">{requestedMode}</span>）
+              {L('已自动切换为 ', 'Fallback active: ')}<span className="mono">FSRS-6</span>
+              {L(' 备用算法（原选：', ' (requested: ')}<span className="mono">{requestedMode}</span>{L('）', ')')}
             </strong>
             <p>
-              原因：{engine.degraded_reason || '本地模型文件或运行环境尚未就绪'}
-              。当前复习评分、排期与遗忘曲线均正常工作，不受影响。
+              {L('原因：', 'Reason: ')}{engine.degraded_reason || L('本地模型文件或运行环境尚未就绪', 'Local model weights or runtime not ready')}
+              {L('。当前复习评分、排期与遗忘曲线均正常工作，不受影响。', '. Review grading, intervals, and curves continue normally.')}
             </p>
           </div>
         </div>
       )}
 
       {showBasic && (
-        <section className="settings-group" aria-label="核心记忆调度设置">
+        <section className="settings-group" aria-label={L('核心记忆调度设置', 'Memory & Scheduler')}>
           {showItem('engine.retention') && (
             <div className={`settings-row${hitClass('engine.retention')}`}>
               <div className="settings-row-info">
-                <strong>目标记忆保留率</strong>
-                <small>复习间隔按此目标自动计算，数值越高复习越密（推荐 90%）</small>
+                <strong>{L('目标记忆保留率', 'Target Retention')}</strong>
+                <small>{L('复习间隔按此目标自动计算，数值越高复习越密（推荐 90%）', 'Intervals scale automatically to meet this recall target (90% recommended)')}</small>
               </div>
               <Stepper
-                label="目标记忆保留率"
+                label={L('目标记忆保留率', 'Target retention')}
                 value={retentionPct}
                 min={75}
                 max={95}
@@ -257,18 +239,16 @@ export function EngineMemorySettingsPanel({
           {showItem('engine.gradeMode') && (
             <div className={`settings-row${hitClass('engine.gradeMode')}`}>
               <div className="settings-row-info">
-                <strong>复习评分按钮</strong>
-                <small>
-                  极简二档（没记住 / 记住了）更轻松；经典四档（重来 / 困难 / 良好 / 轻松）控制更精细
-                </small>
+                <strong>{L('复习评分按钮', 'Review Grading Scale')}</strong>
+                <small>{L('极简二档（没记住 / 记住了）更轻松；经典四档（重来 / 困难 / 良好 / 轻松）控制更精细', 'Binary (Again / Good) for low-friction flow; Classic (Again / Hard / Good / Easy) for fine control')}</small>
               </div>
               <UiSegmentedControl<MiniGradeMode>
                 value={gradeMode}
                 onValueChange={onGradeModeChange}
-                aria-label="复习评分按钮"
+                aria-label={L('复习评分按钮', 'Review grading scale')}
                 options={[
-                  { value: 'binary', label: '极简二档' },
-                  { value: 'classic', label: '经典四档' },
+                  { value: 'binary', label: L('极简二档', 'Binary') },
+                  { value: 'classic', label: L('经典四档', 'Classic 4-Grade') },
                 ]}
               />
             </div>
@@ -278,10 +258,10 @@ export function EngineMemorySettingsPanel({
             <div className={`settings-subblock${hitClass('engine.scheduler')}`}>
               <div className="settings-subblock-head">
                 <div>
-                  <strong>记忆调度算法</strong>
-                  <small>选择安排复习间隔的算法，切换时全部历史复习记录都会完整保留</small>
+                  <strong>{L('记忆调度算法', 'Scheduling Engine')}</strong>
+                  <small>{L('选择安排复习间隔的算法，切换时全部历史复习记录都会完整保留', 'Choose the spaced-repetition algorithm; review logs stay fully intact across switches')}</small>
                 </div>
-                <span className="settings-inline-meta">当前使用 · {activeSchedulerTitle}</span>
+                <span className="settings-inline-meta">{L('当前使用', 'Active')} · {activeSchedulerTitle}</span>
               </div>
 
               <div className="sys-mode-grid">
@@ -298,19 +278,13 @@ export function EngineMemorySettingsPanel({
                       onClick={() => void handleSwitchEngine(item.mode)}
                     >
                       <div className="sys-mode-top">
-                        <strong>{item.title}</strong>
+                        <strong>{L(item.titleZh, item.titleEn)}</strong>
                         <span className={`sys-mode-state${isActive ? ' is-active' : ''}`}>
-                          {isReserved
-                            ? '已预留'
-                            : isSwitching
-                              ? '切换中…'
-                              : isActive
-                                ? '运行中'
-                                : '切换'}
+                          {isReserved ? L('已预留', 'Reserved') : isSwitching ? L('切换中…', 'Switching…') : isActive ? L('运行中', 'Active') : L('切换', 'Switch')}
                         </span>
                       </div>
-                      <span className="sys-mode-badge">{item.meta}</span>
-                      <p>{item.desc}</p>
+                      <span className="sys-mode-badge">{L(item.metaZh, item.metaEn)}</span>
+                      <p>{L(item.descZh, item.descEn)}</p>
                     </button>
                   );
                 })}
@@ -330,9 +304,9 @@ export function EngineMemorySettingsPanel({
         >
           <summary className="settings-advanced-summary">
             <ChevronRight size={15} strokeWidth={1.75} className="settings-advanced-chevron" />
-            <span className="settings-advanced-title">高级选项</span>
+            <span className="settings-advanced-title">{L('高级选项', 'Advanced Options')}</span>
             <span className="settings-advanced-caption">
-              复习队列内容、大词库性能、运行状态检查与今日统计
+              {L('复习队列内容、大词库性能、运行状态检查与今日统计', 'Stream mix, large-deck memory precision, health diagnostics & today stats')}
             </span>
           </summary>
 

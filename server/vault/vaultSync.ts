@@ -487,24 +487,3 @@ export function getVaultStatus(ctx: StoreContext): VaultStatus {
 export function readVaultFilePreview(ctx: StoreContext, rawRelPath: string): VaultFilePreview {
   return buildVaultFilePreview(ctx, rawRelPath, syncVaultPush);
 }
-
-export function exportWhiteboardsToVault(
-  ctx: StoreContext,
-  boards?: WhiteboardDetail[],
-): { writtenFiles: number; canvasPaths: string[] } {
-  if (ensureVaultDirs(ctx.vaultDir)) ctx.vaultCache.clear();
-  const details = boards ?? listWhiteboards(ctx).boards.map((summary) => getWhiteboard(ctx, summary.id));
-  return writeWhiteboardCanvases(ctx, details);
-}
-
-export function readVaultWhiteboards(vaultDir: string): WhiteboardDetail[] {
-  const boards: WhiteboardDetail[] = [];
-  for (const rel of walkVaultCanvasFiles(vaultDir)) {
-    try {
-      const safePath = resolveSafeVaultReadPath(vaultDir, rel);
-      if (!safePath) continue;
-      boards.push(parseWhiteboardCanvasContent(fs.readFileSync(safePath, 'utf8'), path.posix.basename(rel, '.canvas')));
-    } catch {}
-  }
-  return boards;
-}
