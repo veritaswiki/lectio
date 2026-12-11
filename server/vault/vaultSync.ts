@@ -7,6 +7,7 @@ import type {
 } from '../../shared/types.ts';
 import type { StoreContext } from '../db/context.ts';
 import type { JoinedCardRow } from '../db/rows.ts';
+import { pruneOrphanWikiLinks } from '../db/wikiLinks.ts';
 import { reconcileSyncedCards } from '../domains/cardsService.ts';
 import { listExtracts } from '../domains/extractsService.ts';
 import { buildLinkIndex, buildTopicBreadcrumb } from '../domains/linksAndSearch.ts';
@@ -342,6 +343,12 @@ export function syncTopicVaultClozeCards(ctx: StoreContext, topic: Topic): RwkvC
   });
 }
 
+interface PendingVaultDiskFile {
+  relPath: string;
+  rawDisk: string;
+  mEntry: VaultManifestEntry | undefined;
+}
+
 export async function syncVaultNow(
   ctx: StoreContext,
   opts?: { pullExternal?: boolean },
@@ -387,6 +394,8 @@ export async function syncVaultNow(
 
       const vaultRealRoot = fs.realpathSync(ctx.vaultDir);
       const claimedIds = new Set<string>();
+      const pendingDiskFiles: PendingVaultDiskFile[] = [];
+
       for (const relPath of mdRelPaths) {
         const safeReadPath = resolveSafeVaultReadPath(ctx.vaultDir, relPath, vaultRealRoot);
         if (!safeReadPath) continue;
@@ -396,7 +405,10 @@ export async function syncVaultNow(
           claimedIds.add(mEntry.id);
           continue;
         }
+        pendingDiskFiles.push({ relPath, rawDisk, mEntry });
+      }
 
+      for (const { relPath, rawDisk, mEntry } of pendingDiskFiles) {
         const fallback = cleanImportedTitle(path.posix.basename(relPath));
         const safeFrontmatterId = sanitizeDeterministicVaultId(extractFrontmatterId(rawDisk));
         const candidateId = safeFrontmatterId ?? sanitizeDeterministicVaultId(mEntry?.id) ?? '';
@@ -407,6 +419,7 @@ export async function syncVaultNow(
           if (existing) {
             claimedIds.add(existing.id);
             await updateNote(ctx, existing.id, { title: parsed.title, body: parsed.body, tags: parsed.meta.tags, reason: 'Vault 同步' });
+            if (!mEntry) uncanonicalPaths.push(relPath);
             pulledUpdates++;
           } else {
             const deterministicId = safeFrontmatterId && !claimedIds.has(safeFrontmatterId) ? safeFrontmatterId : undefined;
@@ -435,6 +448,7 @@ export async function syncVaultNow(
               ...(status ? { status } : {}),
             });
             newVaultCardRegs.push(...syncTopicVaultClozeCards(ctx, updated));
+            if (!mEntry) uncanonicalPaths.push(relPath);
             pulledUpdates++;
           } else {
             const parts = relPath.split('/');
@@ -462,6 +476,7 @@ export async function syncVaultNow(
     ctx.isPullingVault = false;
   }
 
+  pruneOrphanWikiLinks(ctx);
   if (newVaultCardRegs.length > 0) await ctx.engine.registerCards(newVaultCardRegs);
   ctx.flushVaultSync();
   const pushRes = syncVaultPush(ctx, uncanonicalPaths);

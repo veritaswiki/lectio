@@ -59,6 +59,7 @@ export interface SnapshotCacheEntry {
 export interface JoinedCardsCacheEntry {
   revision: string;
   rows: JoinedCardRow[];
+  byId?: Map<string, JoinedCardRow>;
 }
 
 export interface CompactCardMeta {

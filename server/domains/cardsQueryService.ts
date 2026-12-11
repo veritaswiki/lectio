@@ -19,6 +19,35 @@ import {
 } from '../db/rows.ts';
 import { getFsrsKernel } from '../scheduler/fsrsAdapter.ts';
 
+const CARD_JSON_BATCH_SIZE = Math.max(SQL_IN_CHUNK_SIZE, 1000);
+const SQL_JOINED_CARDS_BY_JSON_IDS = `SELECT c.*, COALESCE(t.title, n.title, '独立卡片') AS deck_name,
+        t.reference AS topic_reference
+ FROM cards c
+ LEFT JOIN topics t ON t.id = c.topic_id
+ LEFT JOIN notes n ON n.id = c.note_id
+ WHERE c.id IN (SELECT value FROM json_each(?))
+ ORDER BY c.created_at DESC`;
+const SQL_JOINED_CARDS_ALL = `SELECT c.*, COALESCE(t.title, n.title, '独立卡片') AS deck_name,
+        t.reference AS topic_reference
+ FROM cards c
+ LEFT JOIN topics t ON t.id = c.topic_id
+ LEFT JOIN notes n ON n.id = c.note_id
+ ORDER BY c.created_at DESC`;
+const SQL_JOINED_CARD_ONE = `SELECT c.*, COALESCE(t.title, n.title, '独立卡片') AS deck_name,
+        t.reference AS topic_reference
+ FROM cards c
+ LEFT JOIN topics t ON t.id = c.topic_id
+ LEFT JOIN notes n ON n.id = c.note_id
+ WHERE c.id = ?`;
+const SQL_COMPACT_CARDS_ALL = `SELECT id, numeric_id, topic_id, note_id, kind, reps, lapses, state,
+        stability, difficulty, scheduled_days, last_review_at, due_at,
+        suspended, snoozed_until, created_at
+ FROM cards`;
+const SQL_COMPACT_CARD_ONE = `SELECT id, numeric_id, topic_id, note_id, kind, reps, lapses, state,
+        stability, difficulty, scheduled_days, last_review_at, due_at,
+        suspended, snoozed_until, created_at
+ FROM cards WHERE id = ?`;
+
 export function computeFsrsLiveRetrievability(
   ctx: StoreContext,
   row: CardRow,
@@ -34,11 +63,6 @@ export function effectiveRecall(ctx: StoreContext, card: Card): number | null {
   return card.rwkv_recall ?? card.fsrs_retrievability;
 }
 
-/**
- * Compute the user's rolling personal median reaction time (ms) from recent valid
- * reviews using the LRU prepared-statement cache (`ctx.stmt`). Returns `null` during
- * cold start (< 5 valid samples) so FSRS-6 remains untouched until calibrated.
- */
 export function getRollingMedianRtMs(ctx: StoreContext, sampleLimit = 80): number | null {
   const safeLimit = Math.max(5, Math.min(500, Math.trunc(sampleLimit)));
   const rows = ctx
@@ -56,14 +80,6 @@ export function getRollingMedianRtMs(ctx: StoreContext, sampleLimit = 80): numbe
   );
 }
 
-/**
- * Cognitive flow + anti-interference due-queue ordering for live review streams.
- *
- * Keeps `urgentCards` & `unseenCards` cleanly separated for API inspection while
- * constructing a sibling-dispersed, warm-up-primed `stream_queue`. For very large
- * backlogs (> 600 cards), optimizes the actionable head window in O(K * W) so
- * snapshot latency stays sub-millisecond even at 10k-card scale.
- */
 export function sortDueCardsForCognitiveFlow(input: {
   urgentCards: ReadonlyArray<Card>;
   unseenCards: ReadonlyArray<Card>;
@@ -115,8 +131,6 @@ export function sortDueCardsForCognitiveFlow(input: {
     return orderedUnseen;
   }
 
-  // Cognitive interleaving: inject 1 unseen card every 3 urgent cards so deep sessions
-  // maintain novelty & avoid retroactive interference from long streaks of difficult reviews.
   const interleaved: Card[] = [];
   let uIdx = 0;
   let nIdx = 0;
@@ -129,7 +143,6 @@ export function sortDueCardsForCognitiveFlow(input: {
     }
   }
 
-  // Preserve warm-up cards at the opening while dispersing the active tail against them.
   const warmupCount = orderedUrgent.length >= 4 ? Math.min(2, orderedUrgent.length) : 0;
   const headLimit =
     interleaved.length <= MAX_FULL_DISPERSE ? interleaved.length : ACTIVE_HEAD_CAP;
@@ -149,65 +162,84 @@ export function sortDueCardsForCognitiveFlow(input: {
     : [...warmups, ...dispersedHead];
 }
 
+function buildJoinedByIdMap(rows: ReadonlyArray<JoinedCardRow>): Map<string, JoinedCardRow> {
+  const byId = new Map<string, JoinedCardRow>();
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    byId.set(String(row.id), row);
+  }
+  return byId;
+}
+
 export function selectJoinedCards(ctx: StoreContext, cardIds?: string[]): JoinedCardRow[] {
+  const revision = ctx.cacheRevision();
   if (cardIds !== undefined) {
     if (cardIds.length === 0) return [];
     const uniqueIds = Array.from(new Set(cardIds));
+
+    if (ctx.joinedCardsCache && ctx.joinedCardsCache.revision === revision) {
+      const byId = ctx.joinedCardsCache.byId ?? buildJoinedByIdMap(ctx.joinedCardsCache.rows);
+      ctx.joinedCardsCache.byId = byId;
+      const hitRows: JoinedCardRow[] = [];
+      for (let i = 0; i < uniqueIds.length; i += 1) {
+        const hit = byId.get(uniqueIds[i]!);
+        if (hit) hitRows.push(hit);
+      }
+      if (hitRows.length > 1) {
+        hitRows.sort((a, b) => Number(b.created_at) - Number(a.created_at));
+      }
+      return hitRows;
+    }
+
+    if (uniqueIds.length === 1) {
+      const one = ctx.queryGet<JoinedCardRow>(SQL_JOINED_CARD_ONE, uniqueIds[0]!);
+      return one ? [one] : [];
+    }
+
     const collected: JoinedCardRow[] = [];
-    for (let offset = 0; offset < uniqueIds.length; offset += SQL_IN_CHUNK_SIZE) {
-      const chunk = uniqueIds.slice(offset, offset + SQL_IN_CHUNK_SIZE);
-      const placeholders = chunk.map(() => '?').join(', ');
+    for (let offset = 0; offset < uniqueIds.length; offset += CARD_JSON_BATCH_SIZE) {
+      const chunk = uniqueIds.slice(offset, offset + CARD_JSON_BATCH_SIZE);
       const chunkRows = ctx.queryAll<JoinedCardRow>(
-        `SELECT c.*, COALESCE(t.title, n.title, '独立卡片') AS deck_name,
-                t.reference AS topic_reference
-         FROM cards c
-         LEFT JOIN topics t ON t.id = c.topic_id
-         LEFT JOIN notes n ON n.id = c.note_id
-         WHERE c.id IN (${placeholders})
-         ORDER BY c.created_at DESC`,
-        ...chunk,
+        SQL_JOINED_CARDS_BY_JSON_IDS,
+        JSON.stringify(chunk),
       );
       collected.push(...chunkRows);
     }
-    if (uniqueIds.length > SQL_IN_CHUNK_SIZE) {
+    if (uniqueIds.length > CARD_JSON_BATCH_SIZE) {
       collected.sort((a, b) => Number(b.created_at) - Number(a.created_at));
     }
     return collected;
   }
 
-  const revision = ctx.cacheRevision();
   if (ctx.joinedCardsCache && ctx.joinedCardsCache.revision === revision) {
     return ctx.joinedCardsCache.rows;
   }
 
-  const rows = ctx.queryAll<JoinedCardRow>(
-    `SELECT c.*, COALESCE(t.title, n.title, '独立卡片') AS deck_name,
-            t.reference AS topic_reference
-     FROM cards c
-     LEFT JOIN topics t ON t.id = c.topic_id
-     LEFT JOIN notes n ON n.id = c.note_id
-     ORDER BY c.created_at DESC`,
-  );
-  ctx.joinedCardsCache = { revision, rows };
+  const rows = ctx.queryAll<JoinedCardRow>(SQL_JOINED_CARDS_ALL);
+  ctx.joinedCardsCache = { revision, rows, byId: buildJoinedByIdMap(rows) };
   return rows;
 }
 
-/**
- * In-place O(N-scan/O(1)-swap) cache update for single-card mutations (review/undo) so
- * reviewing 1 card in a 100k-card workspace never reloads 100k joined rows from SQLite.
- */
 export function patchJoinedCardCacheAfterMutation(
   ctx: StoreContext,
   prevRows: JoinedCardRow[] | null,
   cardId: string,
 ): JoinedCardRow[] | null {
   if (!prevRows) return null;
-  const fresh = selectJoinedCards(ctx, [cardId])[0];
+  const fresh = ctx.queryGet<JoinedCardRow>(SQL_JOINED_CARD_ONE, cardId);
   if (!fresh) return null;
   const idx = prevRows.findIndex((r) => String(r.id) === cardId);
   if (idx < 0) return null;
   prevRows[idx] = fresh;
-  ctx.joinedCardsCache = { revision: ctx.cacheRevision(), rows: prevRows };
+  const byId = ctx.joinedCardsCache?.byId;
+  if (byId) {
+    byId.set(cardId, fresh);
+  }
+  ctx.joinedCardsCache = {
+    revision: ctx.cacheRevision(),
+    rows: prevRows,
+    byId: byId ?? buildJoinedByIdMap(prevRows),
+  };
   return prevRows;
 }
 
@@ -251,23 +283,13 @@ function mapRawCompactCard(r: RawCompactCardRow): CompactCardMeta {
   };
 }
 
-/**
- * Index-only compact numeric card loader (`idx_cards_compact_cover`):
- * loads all scheduling & analytics metadata WITHOUT touching `cards` table heap pages
- * (zero `front`/`back` reads, zero 3-way joins) and caches in `ctx.compactCardsCache`.
- */
 export function selectCompactCards(ctx: StoreContext): CompactCardMeta[] {
   const revision = ctx.cacheRevision();
   if (ctx.compactCardsCache && ctx.compactCardsCache.revision === revision) {
     return ctx.compactCardsCache.list;
   }
 
-  const rows = ctx.queryAll<RawCompactCardRow>(
-    `SELECT id, numeric_id, topic_id, note_id, kind, reps, lapses, state,
-            stability, difficulty, scheduled_days, last_review_at, due_at,
-            suspended, snoozed_until, created_at
-     FROM cards`,
-  );
+  const rows = ctx.queryAll<RawCompactCardRow>(SQL_COMPACT_CARDS_ALL);
   const list = new Array<CompactCardMeta>(rows.length);
   const byId = new Map<string, CompactCardMeta>();
   for (let i = 0; i < rows.length; i += 1) {
@@ -279,23 +301,13 @@ export function selectCompactCards(ctx: StoreContext): CompactCardMeta[] {
   return list;
 }
 
-/**
- * O(1) in-place update of a single card inside `ctx.compactCardsCache` after review/undo
- * so subsequent FSRS stream/analytics calls never reload 100k rows from SQLite.
- */
 export function patchCompactCardCacheAfterMutation(
   ctx: StoreContext,
   prevEntry: CompactCardsCacheEntry | null,
   cardId: string,
 ): CompactCardsCacheEntry | null {
   if (!prevEntry) return null;
-  const freshRaw = ctx.queryGet<RawCompactCardRow>(
-    `SELECT id, numeric_id, topic_id, note_id, kind, reps, lapses, state,
-            stability, difficulty, scheduled_days, last_review_at, due_at,
-            suspended, snoozed_until, created_at
-     FROM cards WHERE id = ?`,
-    cardId,
-  );
+  const freshRaw = ctx.queryGet<RawCompactCardRow>(SQL_COMPACT_CARD_ONE, cardId);
   if (!freshRaw) return null;
   const fresh = mapRawCompactCard(freshRaw);
   const target = prevEntry.byId.get(cardId);
