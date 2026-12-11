@@ -18,19 +18,42 @@ import {
   type VocabWordRow,
 } from '../db/rows.ts';
 import { ValidationError } from '../errors.ts';
-import {
-  captureRowsByColumn,
-  recordUndoAction,
-  type RowRecord,
-} from './safetyService.ts';
+import { captureRowsByColumn, recordUndoAction, type RowRecord } from './safetyService.ts';
 
-/**
- * 同步 LingQ 1–5 熟悉度与四态 VocabStatus：
- * - level = 5 <-> status = 'known'
- * - level = 1..4（且未显式指定 ignored）<-> status = 'learning'
- * - status = 'known'（未传 level）-> level = 5
- * - status = 'learning'（未传 level）-> 保留原 1..4，否则回落 1
- */
+const VOCAB_IN_CHUNK_SIZE = 400;
+const CJK_SCRIPT_RE = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/;
+const REGEX_META_RE = /[.*+?^${}()|[\]\\]/g;
+const REGEX_BATCH_SIZE = 250;
+
+type BatchMarkKnownItem = { lang: string; normalized: string; lemma: string };
+
+const buildBatchRegex = (batch: readonly string[]): RegExp =>
+  new RegExp(batch.map((v) => v.replace(REGEX_META_RE, '\\$&')).join('|'), 'g');
+
+function normalizeSentenceText(text: string): string {
+  return stripMarkdownForVocab(text).replace(/\s+/g, ' ').trim();
+}
+
+function hasSuffixPrefixOverlap(a: string, b: string): boolean {
+  const max = Math.min(a.length, b.length) - 1;
+  for (let len = 1; len <= max; len += 1) {
+    if (a.endsWith(b.slice(0, len))) return true;
+  }
+  return false;
+}
+
+function countNonOverlapping(haystack: string, needle: string): number {
+  if (!haystack || !needle || needle.length > haystack.length) return 0;
+  let count = 0;
+  for (let from = 0; from <= haystack.length - needle.length; ) {
+    const idx = haystack.indexOf(needle, from);
+    if (idx < 0) break;
+    count += 1;
+    from = idx + needle.length;
+  }
+  return count;
+}
+
 export function syncStatusAndLevel(
   inputStatus: unknown,
   inputLevel: unknown,
@@ -38,44 +61,31 @@ export function syncStatusAndLevel(
 ): { status: VocabStatus; level: VocabLevel } {
   const statusIn = isValidVocabStatus(inputStatus) ? inputStatus : undefined;
   const levelIn = parseVocabLevel(inputLevel);
-
   if (statusIn === 'ignored') {
     const keep = levelIn && levelIn < 5 ? levelIn : clampVocabLevel(existing?.level, 'ignored');
     return { status: 'ignored', level: keep };
   }
-
   if (levelIn !== undefined) {
-    if (levelIn === 5) return { status: 'known', level: 5 };
-    return { status: 'learning', level: levelIn };
+    return levelIn === 5 ? { status: 'known', level: 5 } : { status: 'learning', level: levelIn };
   }
-
-  if (statusIn !== undefined) {
-    if (statusIn === 'known') return { status: 'known', level: 5 };
-    if (statusIn === 'learning') {
-      const prev =
-        existing && existing.status === 'learning' ? clampVocabLevel(existing.level, 'learning') : 1;
-      return { status: 'learning', level: prev };
-    }
-    return { status: 'new', level: 1 };
+  if (statusIn === 'known') return { status: 'known', level: 5 };
+  if (statusIn === 'learning') {
+    const prev = existing?.status === 'learning' ? clampVocabLevel(existing.level, 'learning') : 1;
+    return { status: 'learning', level: prev };
   }
-
+  if (statusIn === 'new') return { status: 'new', level: 1 };
   if (existing) {
     const prevStatus: VocabStatus = isValidVocabStatus(existing.status) ? existing.status : 'new';
     return { status: prevStatus, level: clampVocabLevel(existing.level, prevStatus) };
   }
-
   return { status: 'new', level: 1 };
 }
 
-/** 统计单篇文档内词与多词短语（Phrase LingQ）的出现频次。 */
 export function buildTopicTokenCounts(
   body: string,
   precomputedTokens?: readonly ReturnType<typeof tokenizeLearnableWords>[number][],
   bodyAlreadyClean = false,
-): {
-  tokenCounts: Map<string, number>;
-  lowerBody: string;
-} {
+): { tokenCounts: Map<string, number>; lowerBody: string } {
   const cleanBody = bodyAlreadyClean ? body : stripMarkdownForVocab(body);
   const tokens = precomputedTokens ?? tokenizeLearnableWords(cleanBody);
   const tokenCounts = new Map<string, number>();
@@ -93,33 +103,11 @@ export function countNormalizedInTopic(
   const direct = tokenCounts.get(normalized);
   if (direct !== undefined) return direct;
   if (!normalized || !lowerBody) return 0;
-  if (normalized.includes(' ') || /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(normalized)) {
-    let count = 0;
-    let from = 0;
-    while (from <= lowerBody.length - normalized.length) {
-      const idx = lowerBody.indexOf(normalized, from);
-      if (idx < 0) break;
-      count++;
-      from = idx + normalized.length;
-    }
-    return count;
-  }
-  return 0;
+  return normalized.includes(' ') || CJK_SCRIPT_RE.test(normalized)
+    ? countNonOverlapping(lowerBody, normalized)
+    : 0;
 }
 
-const VOCAB_IN_CHUNK_SIZE = 400;
-const CJK_SCRIPT_RE = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/;
-const REGEX_META_RE = /[.*+?^${}()|[\]\\]/g;
-const REGEX_BATCH_SIZE = 250;
-
-function escapeRegexLiteral(value: string): string {
-  return value.replace(REGEX_META_RE, '\\$&');
-}
-
-/**
- * Single-pass batched RegExp matcher: scans a large lowercased body once per batch
- * instead of calling `lowerBody.includes(term)` thousands of times (O(L) vs O(K * L)).
- */
 function matchTermsByBatchedRegex(
   lowerBody: string,
   rows: ReadonlyArray<{ id: string; normalized: string }>,
@@ -128,76 +116,69 @@ function matchTermsByBatchedRegex(
   if (!lowerBody || rows.length === 0) return;
   const idByNorm = new Map<string, string[]>();
   const uniqueNorms: string[] = [];
-  for (let i = 0; i < rows.length; i += 1) {
-    const row = rows[i]!;
+  for (const row of rows) {
     const norm = String(row.normalized);
     if (!norm) continue;
     const list = idByNorm.get(norm);
-    if (list) {
-      list.push(String(row.id));
-    } else {
+    if (list) list.push(String(row.id));
+    else {
       idByNorm.set(norm, [String(row.id)]);
       uniqueNorms.push(norm);
     }
   }
   if (uniqueNorms.length === 0) return;
-  // Sort longest first so overlapping sub-phrases don't mask longer phrases in a single match,
-  // and check remaining unmatched terms if an overlap could hide a shorter substring.
+  const addIds = (term: string) => {
+    for (const id of idByNorm.get(term) ?? []) matchedIds.add(id);
+  };
   uniqueNorms.sort((a, b) => b.length - a.length);
   for (let offset = 0; offset < uniqueNorms.length; offset += REGEX_BATCH_SIZE) {
     const batch = uniqueNorms.slice(offset, offset + REGEX_BATCH_SIZE);
-    const re = new RegExp(batch.map(escapeRegexLiteral).join('|'), 'g');
-    let m: RegExpExecArray | null;
+    const re = buildBatchRegex(batch);
     const foundInBatch = new Set<string>();
-    while ((m = re.exec(lowerBody)) !== null) {
-      const hit = m[0];
-      if (!foundInBatch.has(hit)) {
-        foundInBatch.add(hit);
-        const ids = idByNorm.get(hit);
-        if (ids) {
-          for (let j = 0; j < ids.length; j += 1) matchedIds.add(ids[j]!);
-        }
-      }
+    const foundTerms: string[] = [];
+    for (let m = re.exec(lowerBody); m !== null; m = re.exec(lowerBody)) {
+      if (foundInBatch.has(m[0])) continue;
+      foundInBatch.add(m[0]);
+      foundTerms.push(m[0]);
+      addIds(m[0]);
       if (foundInBatch.size === batch.length) break;
+    }
+    if (foundTerms.length === 0 || foundInBatch.size === batch.length) continue;
+    for (const u of batch) {
+      if (foundInBatch.has(u)) continue;
+      const inFound = foundTerms.some((f) => f.length > u.length && f.includes(u));
+      if (inFound || (foundTerms.some((f) => hasSuffixPrefixOverlap(f, u)) && lowerBody.includes(u))) {
+        addIds(u);
+      }
     }
   }
 }
 
-/**
- * Batch-counts substring occurrences for CJK / multi-word terms in one pass per chunk.
- * Exact fallback to `indexOf` only for overlapping terms if needed.
- */
-export function countSubstringTermsInBody(
-  lowerBody: string,
-  terms: readonly string[],
-): Map<string, number> {
+export function countSubstringTermsInBody(lowerBody: string, terms: readonly string[]): Map<string, number> {
   const counts = new Map<string, number>();
   if (!lowerBody || terms.length === 0) return counts;
   const unique = Array.from(new Set(terms.filter(Boolean)));
   if (unique.length === 0) return counts;
-  // For tiny bodies or tiny term lists, direct indexOf is already sub-millisecond and handles overlaps
   if (unique.length <= 16 || lowerBody.length <= 16_384) {
-    for (const norm of unique) {
-      let c = 0;
-      let from = 0;
-      while (from <= lowerBody.length - norm.length) {
-        const idx = lowerBody.indexOf(norm, from);
-        if (idx < 0) break;
-        c += 1;
-        from = idx + norm.length;
-      }
-      counts.set(norm, c);
-    }
+    for (const norm of unique) counts.set(norm, countNonOverlapping(lowerBody, norm));
     return counts;
   }
   unique.sort((a, b) => b.length - a.length);
+  for (const norm of unique) counts.set(norm, 0);
   for (let offset = 0; offset < unique.length; offset += REGEX_BATCH_SIZE) {
     const batch = unique.slice(offset, offset + REGEX_BATCH_SIZE);
-    const re = new RegExp(batch.map(escapeRegexLiteral).join('|'), 'g');
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(lowerBody)) !== null) {
-      const hit = m[0];
-      counts.set(hit, (counts.get(hit) ?? 0) + 1);
+    const re = buildBatchRegex(batch);
+    const foundSet = new Set<string>();
+    for (let m = re.exec(lowerBody); m !== null; m = re.exec(lowerBody)) {
+      foundSet.add(m[0]);
+      counts.set(m[0], (counts.get(m[0]) ?? 0) + 1);
+    }
+    if (foundSet.size === 0) continue;
+    const foundTerms = Array.from(foundSet);
+    for (const u of batch) {
+      if (foundTerms.some((f) => f !== u && (f.includes(u) || hasSuffixPrefixOverlap(f, u)))) {
+        counts.set(u, countNonOverlapping(lowerBody, u));
+      }
     }
   }
   return counts;
@@ -215,10 +196,8 @@ export function collectMatchingWordIdsForBody(
   const lowerBody = cleanBody.toLowerCase();
   const bodyLang = detectLanguage(cleanBody.slice(0, 4096)).slice(0, 8);
 
-  // Deduplicate normalized tokens first so detectLanguage runs per unique word, not per occurrence
   const uniqueTokenSamples = new Map<string, string>();
-  for (let i = 0; i < tokens.length; i += 1) {
-    const token = tokens[i]!;
+  for (const token of tokens) {
     if (!uniqueTokenSamples.has(token.normalized)) {
       uniqueTokenSamples.set(token.normalized, token.raw);
     }
@@ -237,13 +216,10 @@ export function collectMatchingWordIdsForBody(
   for (const [norm, raw] of uniqueTokenSamples.entries()) {
     const tokenLang = detectLanguage(raw).slice(0, 8);
     addCandidate(tokenLang, norm);
-    if (bodyLang && bodyLang !== tokenLang) {
-      addCandidate(bodyLang, norm);
-    }
+    if (bodyLang && bodyLang !== tokenLang) addCandidate(bodyLang, norm);
   }
 
   const matched = new Set<string>();
-
   for (const [lang, normSet] of byLang.entries()) {
     const norms = Array.from(normSet);
     for (let offset = 0; offset < norms.length; offset += VOCAB_IN_CHUNK_SIZE) {
@@ -254,19 +230,15 @@ export function collectMatchingWordIdsForBody(
         lang,
         ...chunk,
       );
-      for (const row of rows) {
-        matched.add(String(row.id));
-      }
+      for (const row of rows) matched.add(String(row.id));
     }
   }
 
-  // Phrase LingQ (multi-word phrases with spaces)
   const phraseRows = ctx.queryAll<{ id: string; normalized: string }>(
     `SELECT id, normalized FROM vocab_words WHERE instr(normalized, ' ') > 0`,
   );
   matchTermsByBatchedRegex(lowerBody, phraseRows, matched);
 
-  // CJK/Kana/Hangul substring matches when body contains CJK scripts (single-pass batched regex)
   if (CJK_SCRIPT_RE.test(lowerBody)) {
     const cjkRows = ctx.queryAll<{ id: string; normalized: string }>(
       `SELECT id, normalized FROM vocab_words WHERE lang IN ('ja', 'zh', 'ko')`,
@@ -285,9 +257,9 @@ export function resolveVocabSentence(
   provided?: string,
   wordId?: string | null,
 ): string {
-  const clean = stripMarkdownForVocab(provided || '').replace(/\s+/g, ' ').trim();
+  const clean = normalizeSentenceText(provided || '');
   if (clean) return clean.slice(0, 400);
-  if (topicId && wordId) {
+  if (topicId && wordId && normalized) {
     const occ = ctx.queryGet<Pick<VocabOccurrenceRow, 'sentence'>>(
       `SELECT sentence FROM vocab_occurrences
        WHERE word_id = ? AND topic_id = ? AND (? IS NULL OR block_uid = ?) AND sentence != ''
@@ -297,12 +269,10 @@ export function resolveVocabSentence(
       blockUid,
       blockUid,
     );
-    const occClean = occ?.sentence ? stripMarkdownForVocab(String(occ.sentence)).replace(/\s+/g, ' ').trim() : '';
-    if (occClean && occClean.toLowerCase().includes(normalized)) {
-      return occClean;
-    }
+    const occClean = occ?.sentence ? normalizeSentenceText(String(occ.sentence)) : '';
+    if (occClean && occClean.toLowerCase().includes(normalized)) return occClean;
   }
-  if (topicId && blockUid) {
+  if (topicId && blockUid && normalized) {
     const blockRow = ctx.queryGet<Pick<BlockRow, 'text'>>(
       'SELECT text FROM topic_blocks WHERE topic_id = ? AND uid = ?',
       topicId,
@@ -313,7 +283,7 @@ export function resolveVocabSentence(
       if (blockHit) return blockHit;
     }
   }
-  if (topicId) {
+  if (topicId && normalized) {
     const topic = ctx.queryGet<TopicBodyRow>('SELECT body FROM topics WHERE id = ?', topicId);
     if (topic) {
       const hit = findSentence(stripMarkdownForVocab(String(topic.body)), normalized);
@@ -329,30 +299,43 @@ export function resolveBlockUid(
   sentence: string,
   normalized: string,
 ): string | null {
+  const cleanSentence = normalizeSentenceText(sentence);
+  if (!cleanSentence && !normalized) return null;
   const rows = ctx.queryAll<Pick<BlockRow, 'uid' | 'text'>>(
     'SELECT uid, text FROM topic_blocks WHERE topic_id = ? ORDER BY ord',
     topicId,
   );
-  const cleanSentence = stripMarkdownForVocab(sentence).replace(/\s+/g, ' ').trim();
   if (cleanSentence) {
     for (const row of rows) {
-      if (stripMarkdownForVocab(String(row.text)).replace(/\s+/g, ' ').includes(cleanSentence)) {
-        return String(row.uid);
-      }
+      if (normalizeSentenceText(String(row.text)).includes(cleanSentence)) return String(row.uid);
     }
   }
-  for (const row of rows) {
-    if (stripMarkdownForVocab(String(row.text)).toLowerCase().includes(normalized)) {
-      return String(row.uid);
+  if (normalized) {
+    for (const row of rows) {
+      if (stripMarkdownForVocab(String(row.text)).toLowerCase().includes(normalized)) return String(row.uid);
     }
   }
   return null;
 }
 
-/**
- * LingQ 翻页批量标熟：将未见词或 'new' 词标为 known (level = 5)，
- * 严格保留已在 'learning'（1–4 级黄词）或 'ignored' 的词条不覆盖。
- */
+function prepareBatchMarkKnownItems(words: readonly unknown[], lang?: string): BatchMarkKnownItem[] {
+  const deduped: BatchMarkKnownItem[] = [];
+  const seen = new Set<string>();
+  const explicitLang = lang ? String(lang).trim().slice(0, 8) : '';
+  for (const raw of words) {
+    if (deduped.length >= 2000) break;
+    if (typeof raw !== 'string') continue;
+    const normalized = normalizeWord(raw);
+    if (!normalized || normalized.length > 120 || /^\d+$/.test(normalized)) continue;
+    const itemLang = explicitLang || detectLanguage(raw).slice(0, 8);
+    const key = `${itemLang}\0${normalized}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push({ lang: itemLang, normalized, lemma: raw.trim() || normalized });
+  }
+  return deduped;
+}
+
 export function executeBatchMarkKnown(
   ctx: StoreContext,
   input: { words: string[]; lang?: string },
@@ -360,79 +343,83 @@ export function executeBatchMarkKnown(
   if (!input || !Array.isArray(input.words)) {
     throw new ValidationError('words 必须是字符串数组');
   }
-
-  const deduped: Array<{ lang: string; normalized: string; lemma: string }> = [];
-  const seen = new Set<string>();
-  const explicitLang = input.lang ? String(input.lang).trim().slice(0, 8) : '';
-
-  for (const raw of input.words) {
-    if (deduped.length >= 2000) break;
-    if (typeof raw !== 'string') continue;
-    const normalized = normalizeWord(raw);
-    if (!normalized || normalized.length > 120 || /^\d+$/.test(normalized)) continue;
-    const lang = explicitLang || detectLanguage(raw).slice(0, 8);
-    const key = `${lang}\0${normalized}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    deduped.push({ lang, normalized, lemma: raw.trim() || normalized });
-  }
-
+  const deduped = prepareBatchMarkKnownItems(input.words, input.lang);
   const now = Date.now();
   const markedCount =
     deduped.length === 0
       ? 0
       : ctx.inTransaction(() => {
-          let count = 0;
-          const beforeRows: RowRecord[] = [];
-          const touchedIds: string[] = [];
+          const normsByLang = new Map<string, string[]>();
           for (const item of deduped) {
-            const existing = ctx.queryGet<Pick<VocabWordRow, 'id' | 'status'>>(
-              'SELECT id, status FROM vocab_words WHERE lang = ? AND normalized = ?',
-              item.lang,
-              item.normalized,
-            );
-            if (!existing) {
-              const newId = uid('voc');
-              ctx.execRun(
-                `INSERT INTO vocab_words (id, lang, lemma, normalized, status, level, meaning, note, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, 'known', 5, '', '', ?, ?)`,
-                newId,
-                item.lang,
-                item.lemma,
-                item.normalized,
-                now,
-                now,
+            const list = normsByLang.get(item.lang);
+            if (list) list.push(item.normalized);
+            else normsByLang.set(item.lang, [item.normalized]);
+          }
+          const existingByKey = new Map<string, Pick<VocabWordRow, 'id' | 'status'>>();
+          for (const [lang, norms] of normsByLang.entries()) {
+            for (let offset = 0; offset < norms.length; offset += VOCAB_IN_CHUNK_SIZE) {
+              const chunk = norms.slice(offset, offset + VOCAB_IN_CHUNK_SIZE);
+              const placeholders = chunk.map(() => '?').join(', ');
+              const rows = ctx.queryAll<Pick<VocabWordRow, 'id' | 'status' | 'normalized'>>(
+                `SELECT id, status, normalized FROM vocab_words WHERE lang = ? AND normalized IN (${placeholders})`,
+                lang,
+                ...chunk,
               );
-              touchedIds.push(newId);
-              count++;
-            } else if (existing.status === 'new') {
-              const prevRows = captureRowsByColumn(ctx, 'vocab_words', 'id', [existing.id]);
-              beforeRows.push(...prevRows);
-              ctx.execRun(
-                `UPDATE vocab_words SET status = 'known', level = 5, updated_at = ? WHERE id = ?`,
-                now,
-                existing.id,
-              );
-              touchedIds.push(String(existing.id));
-              count++;
+              for (const row of rows) {
+                existingByKey.set(`${lang}\0${row.normalized}`, { id: String(row.id), status: row.status });
+              }
             }
           }
-          if (count > 0) {
+
+          const upgradeIds: string[] = [];
+          const toInsert: BatchMarkKnownItem[] = [];
+          for (const item of deduped) {
+            const existing = existingByKey.get(`${item.lang}\0${item.normalized}`);
+            if (!existing) toInsert.push(item);
+            else if (existing.status === 'new') upgradeIds.push(existing.id);
+          }
+
+          const beforeRows: RowRecord[] =
+            upgradeIds.length > 0 ? captureRowsByColumn(ctx, 'vocab_words', 'id', upgradeIds) : [];
+          const touchedIds: string[] = [...upgradeIds];
+
+          for (let offset = 0; offset < upgradeIds.length; offset += VOCAB_IN_CHUNK_SIZE) {
+            const chunk = upgradeIds.slice(offset, offset + VOCAB_IN_CHUNK_SIZE);
+            const placeholders = chunk.map(() => '?').join(', ');
+            ctx.execRun(
+              `UPDATE vocab_words SET status = 'known', level = 5, updated_at = ? WHERE id IN (${placeholders})`,
+              now,
+              ...chunk,
+            );
+          }
+
+          for (const item of toInsert) {
+            const newId = uid('voc');
+            ctx.execRun(
+              `INSERT INTO vocab_words (id, lang, lemma, normalized, status, level, meaning, note, created_at, updated_at)
+               VALUES (?, ?, ?, ?, 'known', 5, '', '', ?, ?)`,
+              newId,
+              item.lang,
+              item.lemma,
+              item.normalized,
+              now,
+              now,
+            );
+            touchedIds.push(newId);
+          }
+
+          if (touchedIds.length > 0) {
             const afterRows = captureRowsByColumn(ctx, 'vocab_words', 'id', touchedIds);
             recordUndoAction(ctx, {
               action_type: 'vocab_batch_known',
-              label: `批量标记已掌握 (${count} 词)`,
+              label: `批量标记已掌握 (${touchedIds.length} 词)`,
               entity_type: 'vocab',
               entity_id: touchedIds[0] ?? null,
-              before: {
-                tables: beforeRows.length > 0 ? { vocab_words: beforeRows } : {},
-              },
-              after: {
-                tables: afterRows.length > 0 ? { vocab_words: afterRows } : {},
-              },
+              before: { tables: beforeRows.length > 0 ? { vocab_words: beforeRows } : {} },
+              after: { tables: afterRows.length > 0 ? { vocab_words: afterRows } : {} },
             });
           }
-          return count;
+          return touchedIds.length;
         });
 
   ctx.scheduleVaultSync();
