@@ -296,4 +296,52 @@ describe('Wave H2 Infinite Spatial Whiteboard — Schema v22, Batch API & FSM', 
       .filter(Boolean);
     assert.deepEqual(debounceDeps, ['state.boardId', 'state.dirtyVersion']);
   });
+
+  it('enforces Whiteboard v2 P0 layout, hover, overflow, edge-label, section, and breadcrumb invariants', () => {
+    const read = (rel: string) => fs.readFileSync(new URL(rel, import.meta.url), 'utf8');
+    const css = read('../src/styles/workbench.css');
+    const edgeTsx = read('../src/features/whiteboard/WhiteboardEdgeSvg.tsx');
+    const cardTsx = read('../src/features/whiteboard/WhiteboardCardNode.tsx');
+    const rule = (sel: string) =>
+      [...css.matchAll(new RegExp(`(?:^|[}{\\s,])${sel}\\s*\\{([^}]*)\\}`, 'g'))].map((m) => m[1]).join('\n');
+
+    const ws = rule('\\.wb-workspace');
+    assert.match(ws, /(?:^|;|\s)flex(?:-grow)?\s*:/);
+    assert.match(ws, /min-height\s*:\s*0\b/);
+    assert.doesNotMatch(ws, /height\s*:\s*calc\(\s*100d?vh\s*-\s*var\(--topbar-h/);
+
+    assert.match(css, /\.wb-card-actions[^{]*\{[^}]*opacity\s*:\s*0\b[^}]*pointer-events\s*:\s*none\b/);
+    for (const s of ['.wb-card:hover', '.wb-card:focus-within', '.wb-card.is-selected', '.wb-card.is-connect-src']) {
+      assert.match(css, new RegExp(`${s.replace(/\./g, '\\.')}\\s+\\.wb-card-actions[^{]*\\{[^}]*opacity\\s*:\\s*1\\b`));
+    }
+    assert.match(css, /@media[^{]*pointer\s*:\s*coarse[^{]*\{[\s\S]*?\.wb-card-actions[^{]*\{[^}]*opacity\s*:\s*1\b/);
+
+    const preview = rule('\\.wb-card-preview');
+    for (const p of [/flex\s*:\s*1\s+1\s+auto\b/, /min-height\s*:\s*0\b/, /overflow\s*:\s*hidden\b/]) {
+      assert.match(preview, p);
+    }
+    assert.match(css, /\.wb-card-body\.is-overflowing\s+\.wb-card-preview\s*\{[^}]*mask-image\s*:/);
+    assert.match(css, /\.wb-card-body\.is-overflowing\s+\.wb-card-fade\s*\{[^}]*opacity\s*:\s*1\b/);
+    assert.match(rule('\\.wb-card-resize'), /position\s*:\s*absolute\b/);
+    for (const c of ['wb-card-actions', 'wb-card-preview', 'is-overflowing', 'wb-card-fade', 'wb-card-resize']) {
+      assert.match(cardTsx, new RegExp(c));
+    }
+
+    assert.doesNotMatch(edgeTsx, /<rect\b|wb-edge-label-bg/);
+    assert.doesNotMatch(css, /wb-edge-label-bg/);
+    assert.match(edgeTsx, /wb-edge-label-text/);
+    assert.match(rule('\\.wb-edge-label-text'), /paint-order\s*:\s*stroke\s+fill\b/);
+
+    const sec = rule('\\.wb-section');
+    const mix = sec.match(/background\s*:\s*color-mix\(\s*in\s+srgb\s*,\s*[^;]*?(\d+(?:\.\d+)?)%/);
+    assert.ok(mix && Number(mix[1]) <= 25);
+    assert.match(sec, /border\s*:\s*1px\b/);
+
+    const crumb = rule('\\.wb-crumb-btn');
+    assert.doesNotMatch(css, /\.wb-crumb-btn[^{]*\{[^}]*display\s*:\s*inline-flex\b/);
+    for (const p of [/display\s*:\s*block\b/, /overflow\s*:\s*hidden\b/, /text-overflow\s*:\s*ellipsis\b/, /white-space\s*:\s*nowrap\b/, /max-width\s*:/]) {
+      assert.match(crumb, p);
+    }
+    assert.match(css, /\.wb-crumb-btn\.is-current\s*\{[^}]*max-width\s*:/);
+  });
 });

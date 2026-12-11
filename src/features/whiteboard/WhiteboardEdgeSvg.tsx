@@ -96,7 +96,7 @@ export function WhiteboardEdgeSvg({
       </svg>
 
       <svg className="wb-edge-labels-svg" aria-hidden="true">
-        {computedEdges.map(({ edge, midX, midY, labelW, trimmedLabel }) => {
+        {computedEdges.map(({ edge, midX, midY, trimmedLabel }) => {
           if (!trimmedLabel) return null;
           const selected = selectedEdgeId === edge.id;
           return (
@@ -106,7 +106,6 @@ export function WhiteboardEdgeSvg({
               transform={`translate(${midX.toFixed(1)}, ${midY.toFixed(1)})`}
               onPointerDown={(e) => { e.stopPropagation(); onSelectEdge(edge.id); }}
             >
-              <rect x={-labelW / 2} y={-9} width={labelW} height={18} rx={4} className="wb-edge-label-bg" />
               <text textAnchor="middle" dominantBaseline="central" className="wb-edge-label-text">{trimmedLabel}</text>
             </g>
           );
