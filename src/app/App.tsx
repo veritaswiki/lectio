@@ -43,6 +43,7 @@ import { useAppViewport } from './useAppViewport.ts';
 import { useLayoutConfig } from './useLayoutConfig.ts';
 import { useReadingPrefs } from './useReadingPrefs.ts';
 import { useReviewPrefs } from './useReviewPrefs.ts';
+import { useSplitReadingFlow } from './useSplitReadingFlow.ts';
 import { computeTodayFlowState } from './todayFlowModel.ts';
 import { useStore } from './useStore.ts';
 import type { LexiconSubTab } from './workspaceTypes.ts';
@@ -268,6 +269,13 @@ export function App() {
     () => store.setTheme(isDarkTheme ? 'light' : 'dark'),
     [isDarkTheme, store.setTheme],
   );
+  const openMarginRail = useCallback(() => updateLayout({ marginOpen: true }), [updateLayout]);
+  const { activePane, toggleThemePreservingAnchors } = useSplitReadingFlow({
+    active: store.mode === 'read',
+    marginOpen: layout.marginOpen,
+    onOpenMargin: openMarginRail,
+    onToggleThemeRaw: toggleTheme,
+  });
 
   const showChrome = !zenMode || store.mode !== 'read';
   const drawerPresence = usePresence(showChrome && effectiveDrawerOpen, DURATION_MS.fast);
@@ -383,7 +391,7 @@ export function App() {
 
   return (
     <PinboardProvider value={pinboard}>
-      <div className={shellClassName}>
+      <div className={shellClassName} data-split-pane={store.mode === 'read' ? activePane : undefined}>
         {effectiveDrawerPinned && knowledgeDrawerNode}
 
         <div className="app-main">
@@ -408,7 +416,7 @@ export function App() {
               onReorderDocTabs={store.reorderDocTabs}
               onPrefetchPalette={prefetchCommandPalette}
               onOpenPalette={openCommandsPalette}
-              onToggleTheme={toggleTheme}
+              onToggleTheme={toggleThemePreservingAnchors}
               onPrefetchSystem={prefetchSystem}
               onPrefetchCapture={prefetchQuickCaptureModal}
               onOpenCapture={openCaptureModal}

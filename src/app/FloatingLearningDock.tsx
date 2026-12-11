@@ -1,6 +1,7 @@
 import { memo } from 'react';
 import { GOLDEN_PATH_COPY, useUiLocale } from '../lib/i18n.ts';
 import { fmtCompactCount } from '../ui/Formatters.ts';
+import { MIN_TOUCH_TARGET_PX } from '../ui/mobileErgonomics.ts';
 import { MODULE_BY_ID } from './moduleRegistry.ts';
 import type { WorkspaceMode } from './useStore.ts';
 
@@ -26,7 +27,11 @@ export const FloatingLearningDock = memo(function FloatingLearningDock({
   const topbarCopy = GOLDEN_PATH_COPY[locale].topbar;
 
   return (
-    <nav className="floating-dock" aria-label={GOLDEN_PATH_COPY[locale].topbar.navAria}>
+    <nav
+      className="floating-dock"
+      data-min-touch-px={MIN_TOUCH_TARGET_PX}
+      aria-label={GOLDEN_PATH_COPY[locale].topbar.navAria}
+    >
       <div className="floating-dock-inner">
         <div className="floating-dock-track">
           {FLOW_STAGE_IDS.map((stageId) => {

@@ -1,5 +1,6 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useRef } from 'react';
 import type { WorkspaceSnapshot } from '../../shared/types.ts';
+import { CanvasSnapGuides } from '../ui/CanvasSnapGuides.tsx';
 import { ErrorBoundary } from '../ui/ErrorBoundary.tsx';
 import { useWorkspaceCopy } from '../lib/i18n.ts';
 import { UiSegmentedControl } from '../ui/Primitives.tsx';
@@ -10,6 +11,7 @@ import type { LayoutConfig, LayoutPresetId } from './useLayoutConfig.ts';
 import type { ReadingPrefs } from './useReadingPrefs.ts';
 import type { useStore } from './useStore.ts';
 import type { PaletteTab } from './CommandPalette.tsx';
+import { useWhiteboardErgonomics } from './useWhiteboardErgonomics.ts';
 import type { LexiconSubTab, WorkspaceMode } from './workspaceTypes.ts';
 
 const loadDailyOutlinerView = () =>
@@ -116,6 +118,8 @@ export function AppSecondaryWorkspaces({
   toast,
 }: AppSecondaryWorkspacesProps) {
   const copy = useWorkspaceCopy();
+  const wbHostRef = useRef<HTMLDivElement | null>(null);
+  const wbErgo = useWhiteboardErgonomics(wbHostRef, store.mode === 'whiteboard');
   return (
     <>
       {store.mode === 'daily' && (
@@ -143,28 +147,36 @@ export function AppSecondaryWorkspaces({
 
       {store.mode === 'whiteboard' && (
         <ErrorBoundary label={copy.whiteboard.boardsHeading(0)}>
-          <Suspense fallback={<div className="wb-loading">{copy.whiteboard.loading}</div>}>
-            <WhiteboardView
-              initialBoardId={activeWhiteboardId}
-              guestPreview={store.isGuestPreview}
-              topics={snap.topics}
-              notes={snap.notes}
-              extracts={snap.extracts}
-              cards={store.cards}
-              targetRetention={store.retention}
-              onOpenTopic={openTopicById}
-              onOpenNote={openNoteWithMargin}
-              onOpenDaily={() => store.setMode('daily')}
-              onOpenGraph={openGraphModal}
-              onStartScopedReview={(scope) => {
-                store.setReviewScope(scope);
-                store.setMode('memory');
-                toast(`已锁定白板复习范围：${scope.title}`);
-              }}
-              onRefreshSnapshot={store.refreshSnapshot}
-              toast={toast}
+          <div ref={wbHostRef} className="wb-ergo-host">
+            <Suspense fallback={<div className="wb-loading">{copy.whiteboard.loading}</div>}>
+              <WhiteboardView
+                initialBoardId={activeWhiteboardId}
+                guestPreview={store.isGuestPreview}
+                topics={snap.topics}
+                notes={snap.notes}
+                extracts={snap.extracts}
+                cards={store.cards}
+                targetRetention={store.retention}
+                onOpenTopic={openTopicById}
+                onOpenNote={openNoteWithMargin}
+                onOpenDaily={() => store.setMode('daily')}
+                onOpenGraph={openGraphModal}
+                onStartScopedReview={(scope) => {
+                  store.setReviewScope(scope);
+                  store.setMode('memory');
+                  toast(`已锁定白板复习范围：${scope.title}`);
+                }}
+                onRefreshSnapshot={store.refreshSnapshot}
+                toast={toast}
+              />
+            </Suspense>
+            <CanvasSnapGuides
+              guides={wbErgo.guides}
+              viewport={wbErgo.viewport}
+              width={wbErgo.stageSize.width}
+              height={wbErgo.stageSize.height}
             />
-          </Suspense>
+          </div>
         </ErrorBoundary>
       )}
 
