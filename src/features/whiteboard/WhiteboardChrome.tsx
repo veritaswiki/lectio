@@ -45,12 +45,13 @@ export interface WhiteboardChromeProps {
   onReviewBoard: () => void;
   onOpenGraph?: () => void;
   onFitAll: () => void;
+  onStepZoom?: (delta: number) => void;
 }
 
 export function WhiteboardChrome({
   boards, breadcrumbs, activeBoard, isVirtualPreview = false, saving, state, dispatch, topics, notes,
   onSwitchBoard, onCreateBoard, onAddCard, onAddText, onGroupSection, onCreateSubboard,
-  onPlaceExisting, onReviewBoard, onOpenGraph, onFitAll,
+  onPlaceExisting, onReviewBoard, onOpenGraph, onFitAll, onStepZoom,
 }: WhiteboardChromeProps) {
   const wbCopy = useWorkspaceCopy().whiteboard;
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -59,6 +60,10 @@ export function WhiteboardChrome({
 
   const zoomPct = Math.round(state.viewport.zoom * 100);
   const stepZoom = (delta: number) => {
+    if (onStepZoom) {
+      onStepZoom(delta);
+      return;
+    }
     dispatch({
       type: 'SET_VIEWPORT',
       viewport: { ...state.viewport, zoom: clampZoom(state.viewport.zoom + delta) },

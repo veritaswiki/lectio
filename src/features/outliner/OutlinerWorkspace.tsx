@@ -1,4 +1,3 @@
-import { Link2, Sparkles } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -7,18 +6,22 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
 } from 'react';
 import {
   flattenVisibleOutliner,
   getZoomBreadcrumb,
   parseMarkdownToOutliner,
   serializeOutlinerToMarkdown,
+  type OutlinerTreeItem,
 } from '../../../shared/outliner.ts';
 import { extractWikiLinks } from '../../../shared/parser.ts';
 import type { AtomicNote, Card, OutlinerNode, Topic } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
 import type { ReviewScope } from '../../app/workspaceTypes.ts';
 import { useWorkspaceCopy } from '../../lib/i18n.ts';
+import { ContextMenu, type ContextMenuEntry } from '../../ui/ContextMenu.tsx';
+import { shouldPreserveNativeContextMenuEvent } from '../../ui/contextMenuModel.ts';
 import { errorMessage, truncate } from '../../ui/Formatters.ts';
 import type { ToastFn } from '../../ui/Toast.tsx';
 import { usePinboard } from '../pinboard/PinboardContext.tsx';
@@ -28,9 +31,10 @@ import {
   matchBranchCards,
   outlinerReducer,
 } from './outlinerMachine.ts';
+import { OutlinerPickers, buildOutlinerRowMenuEntries } from './OutlinerPickers.tsx';
 import { OutlinerRow } from './OutlinerRow.tsx';
 import { OutlinerToolbar } from './OutlinerToolbar.tsx';
-import { extractRoamTemplatesFromNotes, filterOutlinerTemplates } from './outlinerTypes.ts';
+import { extractRoamTemplatesFromNotes, filterOutlinerTemplates, isOutlinerAuthError } from './outlinerTypes.ts';
 import { sendOutlinerItemToWhiteboard } from './outlinerWhiteboardSync.ts';
 
 export interface OutlinerWorkspaceProps {
@@ -82,6 +86,7 @@ export function OutlinerWorkspace({
   );
   const [refCounts, setRefCounts] = useState<Record<string, number>>(() => initialRefCounts ?? {});
   const [blockRefHits, setBlockRefHits] = useState<OutlinerNode[]>([]);
+  const [rowMenu, setRowMenu] = useState<{ item: OutlinerTreeItem; x: number; y: number } | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const hydratingRef = useRef(true);
   const ctrlCChordAtRef = useRef<number>(0);
@@ -169,6 +174,10 @@ export function OutlinerWorkspace({
         if (res.synced_cards_count > 0 || isVirtualDoc) void onRefreshSnapshot();
       } catch (err: unknown) {
         if (activeDocIdRef.current === targetDocId) {
+          if (isOutlinerAuthError(err)) {
+            dispatch({ type: 'SET_SAVE_STATE', saveState: 'idle' });
+            return;
+          }
           dispatch({ type: 'SET_SAVE_STATE', saveState: 'error' });
           toast(errorMessage(err, '保存大纲失败'), true);
         }
@@ -196,7 +205,6 @@ export function OutlinerWorkspace({
     };
   }, [persistNodes, state.docId, state.nodes, state.proseDraft, state.saveState, state.viewMode]);
 
-  // Live block search for `((` autocomplete popover
   useEffect(() => {
     if (!state.blockRefPicker) {
       setBlockRefHits([]);
@@ -384,7 +392,6 @@ export function OutlinerWorkspace({
 
   const handleRowKeyCommand = useCallback(
     (e: KeyboardEvent<HTMLTextAreaElement>, nodeId: string, text: string) => {
-      // Roam chord: Ctrl+C followed by Ctrl+L cycles namespace display (a/b/c -> c -> a/…/c)
       if (e.ctrlKey && !e.metaKey && !e.altKey) {
         const keyLower = e.key.toLowerCase();
         if (keyLower === 'c' && e.currentTarget.selectionStart === e.currentTarget.selectionEnd) {
@@ -468,9 +475,32 @@ export function OutlinerWorkspace({
     [blockRefHits, state.blockRefPicker, state.nodes, state.templatePicker, state.zoomRootId, templateMatches, toast],
   );
 
+  const handleRowContextMenu = useCallback(
+    (e: ReactMouseEvent<HTMLDivElement>, item: OutlinerTreeItem) => {
+      if (shouldPreserveNativeContextMenuEvent(e, { container: e.currentTarget })) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dispatch({ type: 'FOCUS_NODE', nodeId: item.node.id });
+      setRowMenu({ item, x: e.clientX, y: e.clientY });
+    },
+    [],
+  );
+
+  const rowMenuEntries = useMemo<ContextMenuEntry[]>(() => {
+    if (!rowMenu) return [];
+    return buildOutlinerRowMenuEntries(rowMenu.item, refCounts[rowMenu.item.node.id] ?? 0, {
+      onStartEdit: (nodeId) => dispatch({ type: 'START_EDIT_NODE', nodeId }),
+      onZoom: (nodeId) => dispatch({ type: 'ZOOM_TO', nodeId }),
+      onToggleCollapse: (nodeId) => dispatch({ type: 'TOGGLE_COLLAPSE', nodeId }),
+      onSendToWhiteboard: (nodeId, text) => void handleSendToWhiteboard(nodeId, text),
+      onShiftPin: handleShiftPin,
+      onOpenBlockRefs: (nodeId) => void handleOpenBlockRefs(nodeId),
+    });
+  }, [handleOpenBlockRefs, handleSendToWhiteboard, handleShiftPin, refCounts, rowMenu]);
+
   return (
     <section
-      className={`ol-workspace${state.focusMode ? ' is-focus-mode' : ''}`}
+      className={`ol-workspace ol-workspace-fluid${state.focusMode ? ' is-focus-mode' : ''}`}
       aria-label="双向大纲工作区"
     >
       <OutlinerToolbar
@@ -534,6 +564,7 @@ export function OutlinerWorkspace({
                 onShiftPin={handleShiftPin}
                 onSendToWhiteboard={(id, txt) => void handleSendToWhiteboard(id, txt)}
                 onOpenBlockRefs={(blockId) => void handleOpenBlockRefs(blockId)}
+                onContextMenuRow={handleRowContextMenu}
                 onLocalBlockUpdated={(blockId, nextText) =>
                   dispatch({ type: 'UPDATE_TEXT', nodeId: blockId, text: nextText })
                 }
@@ -544,79 +575,25 @@ export function OutlinerWorkspace({
         </div>
       )}
 
-      {state.blockRefPicker !== null && (
-        <div className="ol-template-pop" role="listbox" aria-label="块引用实时补全">
-          <div className="ol-template-head">
-            <Link2 size={12} strokeWidth={1.75} />
-            <span>块引用补全（Enter 插入引用 · ⇧Enter 插入活嵌入 · Esc 关闭）</span>
-          </div>
-          {blockRefHits.length === 0 ? (
-            <div className="ol-refs-empty">未找到匹配块，继续输入关键词…</div>
-          ) : (
-            blockRefHits.map((blk) => (
-              <div key={blk.id} className="ol-blockref-opt-row">
-                <button
-                  type="button"
-                  role="option"
-                  className="ol-template-opt"
-                  onClick={() =>
-                    dispatch({
-                      type: 'INSERT_BLOCK_REF',
-                      nodeId: state.blockRefPicker!.nodeId,
-                      targetBlockId: blk.id,
-                    })
-                  }
-                >
-                  <span>{truncate(blk.text, 56)}</span>
-                  <span className="mono ol-template-meta">{blk.id.slice(-8)}</span>
-                </button>
-                <button
-                  type="button"
-                  className="ol-embed-insert-btn mono"
-                  title="以活嵌入形式插入"
-                  onClick={() =>
-                    dispatch({
-                      type: 'INSERT_BLOCK_REF',
-                      nodeId: state.blockRefPicker!.nodeId,
-                      targetBlockId: blk.id,
-                      asEmbed: true,
-                    })
-                  }
-                >
-                  嵌入
-                </button>
-              </div>
-            ))
-          )}
-        </div>
-      )}
+      <OutlinerPickers
+        blockRefPickerNodeId={state.blockRefPicker?.nodeId ?? null}
+        blockRefHits={blockRefHits}
+        templatePickerNodeId={state.templatePicker?.nodeId ?? null}
+        templateMatches={templateMatches}
+        onInsertBlockRef={(nodeId, targetBlockId, asEmbed) =>
+          dispatch({ type: 'INSERT_BLOCK_REF', nodeId, targetBlockId, asEmbed })
+        }
+        onApplyTemplate={(nodeId, template) => dispatch({ type: 'APPLY_TEMPLATE', nodeId, template })}
+      />
 
-      {state.templatePicker !== null && templateMatches.length > 0 && (
-        <div className="ol-template-pop" role="listbox" aria-label="模板选择">
-          <div className="ol-template-head">
-            <Sparkles size={12} strokeWidth={1.75} />
-            <span>模板插槽（Enter 插入 · Esc 关闭）</span>
-          </div>
-          {templateMatches.map((tpl) => (
-            <button
-              key={tpl.id}
-              type="button"
-              role="option"
-              className="ol-template-opt"
-              onClick={() =>
-                dispatch({
-                  type: 'APPLY_TEMPLATE',
-                  nodeId: state.templatePicker!.nodeId,
-                  template: tpl,
-                })
-              }
-            >
-              <span>{tpl.label}</span>
-              <span className="mono ol-template-meta">{tpl.lines.length} 行</span>
-            </button>
-          ))}
-        </div>
-      )}
+      <ContextMenu
+        open={Boolean(rowMenu)}
+        x={rowMenu?.x ?? 0}
+        y={rowMenu?.y ?? 0}
+        entries={rowMenuEntries}
+        ariaLabel="大纲块上下文菜单"
+        onClose={() => setRowMenu(null)}
+      />
 
       <footer className="ol-footer mono">
         <span>{olCopy.footerHint}</span>

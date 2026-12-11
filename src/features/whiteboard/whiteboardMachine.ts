@@ -1,10 +1,3 @@
-/**
- * Lectio Wave H2 — Explicit Finite State Machine for Infinite Spatial Whiteboard
- *
- * States: `idle | panning | selecting_marquee | dragging_items | connecting | editing_inline`
- * Zero boolean explosion · Bounded Undo/Redo · Auto-expanding Sections
- */
-
 import {
   alignItems,
   type WhiteboardAction,
@@ -12,6 +5,7 @@ import {
   type WhiteboardState,
 } from './whiteboardStateTypes.ts';
 import {
+  clampCardSize,
   clampZoom,
   expandSectionsForItems,
   normalizeMarquee,
@@ -150,6 +144,36 @@ export function whiteboardReducer(state: WhiteboardState, action: WhiteboardActi
         ...state,
         mode: 'idle',
         sections: expandSectionsForItems(state.sections, moved),
+        dirtyVersion: state.dirtyVersion + 1,
+      };
+    }
+    case 'BEGIN_RESIZE':
+      return {
+        ...state,
+        mode: 'resizing_item',
+        selectedItemIds: [action.itemId],
+        selectedSectionId: null,
+        selectedEdgeId: null,
+        editingItemId: null,
+        undoStack: pushUndo(state),
+        redoStack: [],
+      };
+    case 'RESIZE_ITEM': {
+      const size = clampCardSize(action.width, action.height);
+      return {
+        ...state,
+        items: state.items.map((it) =>
+          it.id === action.id ? { ...it, width: size.width, height: size.height, updated_at: Date.now() } : it,
+        ),
+      };
+    }
+    case 'END_RESIZE': {
+      const resizedSet = new Set(state.selectedItemIds);
+      const resized = state.items.filter((it) => resizedSet.has(it.id));
+      return {
+        ...state,
+        mode: 'idle',
+        sections: expandSectionsForItems(state.sections, resized),
         dirtyVersion: state.dirtyVersion + 1,
       };
     }

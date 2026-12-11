@@ -12,6 +12,7 @@ export interface DailyLivingDigestProps {
   notes: readonly AtomicNote[];
   cards: readonly Card[];
   topics: readonly Topic[];
+  defaultOpen?: boolean;
   onOpenTopic?: (topicId: string) => void;
   onOpenNote?: (noteId: string) => void;
 }
@@ -23,11 +24,12 @@ export function DailyLivingDigest({
   notes,
   cards,
   topics,
+  defaultOpen = false,
   onOpenTopic,
   onOpenNote,
 }: DailyLivingDigestProps) {
   const olCopy = useWorkspaceCopy().outliner;
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(defaultOpen);
   const digest = useMemo(
     () =>
       aggregateLivingDailyStream({
@@ -50,6 +52,7 @@ export function DailyLivingDigest({
       <button
         type="button"
         className="daily-digest-head"
+        title={olCopy.digestTitle}
         aria-expanded={expanded}
         onClick={() => setExpanded((v) => !v)}
       >
@@ -63,8 +66,7 @@ export function DailyLivingDigest({
         </span>
       </button>
 
-      {expanded && (
-        <div className="daily-digest-body">
+      <div className="daily-digest-body" hidden={!expanded}>
           {digest.totalCount === 0 ? (
             <p className="daily-digest-empty">{olCopy.digestEmpty}</p>
           ) : (
@@ -151,7 +153,6 @@ export function DailyLivingDigest({
             </div>
           )}
         </div>
-      )}
     </section>
   );
 }

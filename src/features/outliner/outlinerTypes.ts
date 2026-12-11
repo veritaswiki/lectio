@@ -139,9 +139,18 @@ export function isOutlinerFeatureEnabled(): boolean {
   return norm !== '0' && norm !== 'false' && norm !== 'off';
 }
 
-/**
- * Extract user-defined `roam/templates` slots from notes titled or tagged `roam/templates`.
- */
+export function isOutlinerAuthError(err: unknown): boolean {
+  if (typeof err === 'object' && err !== null) {
+    const status = (err as { status?: unknown }).status;
+    const code = (err as { code?: unknown }).code;
+    if (status === 401 || code === 'UNAUTHORIZED') return true;
+    const msg = (err as { message?: unknown }).message;
+    if (typeof msg === 'string' && /请先登录|unauthorized/i.test(msg)) return true;
+  }
+  if (typeof err === 'string' && /请先登录|unauthorized/i.test(err)) return true;
+  return false;
+}
+
 export function extractRoamTemplatesFromNotes(notes: readonly AtomicNote[]): OutlinerTemplateItem[] {
   const out: OutlinerTemplateItem[] = [];
   for (const n of notes) {
