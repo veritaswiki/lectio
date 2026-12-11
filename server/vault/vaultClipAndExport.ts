@@ -26,6 +26,10 @@ interface AnkiExportRow extends JoinedCardRow {
 }
 
 const SAFE_ARCHIVE_EXT_RE = /^[a-z0-9]{1,16}$/;
+const MAX_CLIP_REDIRECTS = 5;
+const BLOCKED_HOST_SUFFIXES = ['.localhost', '.local', '.internal'] as const;
+const VAULT_ROOT_FILES = ['AGENTS.md', 'index.md', 'cards-overview.md', 'vocabulary.md', 'log.md'] as const;
+const VAULT_WALK_DIRS = ['inbox', 'reading', 'notes', 'raw', 'assets'] as const;
 
 function sanitizeArchiveExt(rawExt: string): string {
   if (typeof rawExt !== 'string' || rawExt.includes('\0') || rawExt.includes('/') || rawExt.includes('\\')) {
@@ -60,7 +64,9 @@ export function archiveSourceFile(
   return relPath;
 }
 
-const MAX_CLIP_REDIRECTS = 5;
+function ipv4FromHextets(hi: number, lo: number): string {
+  return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+}
 
 function expandIpv6Hextets(raw: string): number[] | null {
   const zoneIdx = raw.indexOf('%');
@@ -90,80 +96,60 @@ function expandIpv6Hextets(raw: string): number[] | null {
   if (!left || !right) return null;
   if (halves.length === 1) return left.length === 8 ? left : null;
   const missing = 8 - left.length - right.length;
-  if (missing < 1) return null;
-  return [...left, ...new Array<number>(missing).fill(0), ...right];
+  return missing < 1 ? null : [...left, ...new Array<number>(missing).fill(0), ...right];
 }
 
-export function isPrivateOrBlockedIp(rawIp: string, allowLoopbackForTest: boolean): boolean {
+function isBlockedIpv4(ip: string, allowLoopbackForTest: boolean): boolean {
+  const [a = 0, b = 0, c = 0] = ip.split('.').map((n) => Number.parseInt(n, 10));
+  if (a === 127) return !allowLoopbackForTest;
+  return (
+    a === 0 ||
+    a === 10 ||
+    a >= 224 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+    (a === 192 && b === 88 && c === 99) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    (a === 198 && b === 51 && c === 100) ||
+    (a === 203 && b === 0 && c === 113)
+  );
+}
+
+export function isPrivateOrBlockedIp(rawIp: string, allowLoopbackForTest = false): boolean {
   let ip = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   const pctIdx = ip.indexOf('%');
   if (pctIdx >= 0) ip = ip.slice(0, pctIdx);
 
-  // Unwrap IPv6-mapped / IPv4-compatible / IPv4-translated / 6to4 / NAT64 / Teredo addresses
-  const hextets = expandIpv6Hextets(ip);
-  if (hextets) {
-    const isAllZeroPrefix = hextets.slice(0, 5).every((h) => h === 0);
-    const isV4Mapped = isAllZeroPrefix && hextets[5] === 0xffff;
-    const isV4Compat = isAllZeroPrefix && hextets[5] === 0 && (hextets[6] !== 0 || hextets[7]! > 1);
-    const isV4Translated =
-      hextets[0] === 0 && hextets[1] === 0 && hextets[2] === 0 && hextets[3] === 0 &&
-      hextets[4] === 0xffff && hextets[5] === 0;
-    const is6to4 = hextets[0] === 0x2002;
-    const isNat64 = hextets[0] === 0x0064 && hextets[1] === 0xff9b && hextets[2] === 0 && hextets[3] === 0;
-    const isNat64Local = hextets[0] === 0x0064 && hextets[1] === 0xff9b && hextets[2] === 0x0001;
-    const isTeredo = hextets[0] === 0x2001 && hextets[1] === 0x0000;
-    if (isV4Mapped || isV4Compat || isV4Translated) {
-      ip = `${(hextets[6]! >> 8) & 0xff}.${hextets[6]! & 0xff}.${(hextets[7]! >> 8) & 0xff}.${hextets[7]! & 0xff}`;
-    } else if (is6to4) {
-      ip = `${(hextets[1]! >> 8) & 0xff}.${hextets[1]! & 0xff}.${(hextets[2]! >> 8) & 0xff}.${hextets[2]! & 0xff}`;
-    } else if (isNat64) {
-      ip = `${(hextets[6]! >> 8) & 0xff}.${hextets[6]! & 0xff}.${(hextets[7]! >> 8) & 0xff}.${hextets[7]! & 0xff}`;
-    } else if (isNat64Local || isTeredo) {
-      return true; // RFC 8215 local-use NAT64 & Teredo tunneling
-    } else if (hextets.every((h) => h === 0)) {
-      return true; // :: unspecified
-    } else if (isAllZeroPrefix && hextets[5] === 0 && hextets[6] === 0 && hextets[7] === 1) {
-      return !allowLoopbackForTest; // ::1 loopback
-    } else if (
-      (hextets[0]! & 0xffc0) === 0xfe80 ||
-      (hextets[0]! & 0xffc0) === 0xfec0 ||
-      (hextets[0]! & 0xfe00) === 0xfc00 ||
-      (hextets[0]! & 0xff00) === 0xff00 ||
-      (hextets[0] === 0x2001 && hextets[1] === 0x0db8)
-    ) {
-      return true; // Link-local fe80::/10, Site-local fec0::/10, ULA fc00::/7, Multicast ff00::/8, Doc 2001:db8::/32
-    } else {
-      return false;
+  const h = expandIpv6Hextets(ip);
+  if (h) {
+    const zeros = (from: number, to: number) => h.slice(from, to).every((v) => v === 0);
+    if (zeros(0, 8)) return true;
+    if (zeros(0, 7) && h[7] === 1) return !allowLoopbackForTest;
+    if (zeros(0, 5) && h[5] === 0xffff) return isBlockedIpv4(ipv4FromHextets(h[6]!, h[7]!), allowLoopbackForTest);
+    if (zeros(0, 4) && h[4] === 0xffff && h[5] === 0) {
+      return isBlockedIpv4(ipv4FromHextets(h[6]!, h[7]!), allowLoopbackForTest);
     }
+    if (zeros(0, 6)) return isBlockedIpv4(ipv4FromHextets(h[6]!, h[7]!), allowLoopbackForTest);
+    if (h[0] === 0x2002) return isBlockedIpv4(ipv4FromHextets(h[1]!, h[2]!), allowLoopbackForTest);
+    if (h[0] === 0x0064 && h[1] === 0xff9b && zeros(2, 6)) {
+      return isBlockedIpv4(ipv4FromHextets(h[6]!, h[7]!), allowLoopbackForTest);
+    }
+    return (
+      (h[0] === 0x0064 && h[1] === 0xff9b && h[2] === 0x0001) ||
+      (h[0] === 0x2001 && h[1] === 0x0000) ||
+      (h[0] === 0x0100 && zeros(1, 4)) ||
+      (h[0] === 0x2001 && ((h[1]! & 0xfff0) === 0x0010 || (h[1]! & 0xfff0) === 0x0020)) ||
+      (h[0] === 0x2001 && h[1] === 0x0db8) ||
+      (h[0]! & 0xffc0) === 0xfe80 ||
+      (h[0]! & 0xffc0) === 0xfec0 ||
+      (h[0]! & 0xfe00) === 0xfc00 ||
+      (h[0]! & 0xff00) === 0xff00
+    );
   }
-
-  const isLoopback = ip === '::1' || /^127\./.test(ip);
-  if (isLoopback) return !allowLoopbackForTest;
-
-  if (net.isIPv4(ip)) {
-    const parts = ip.split('.').map((n) => Number.parseInt(n, 10));
-    const [a = 0, b = 0, c = 0] = parts;
-    if (a === 0) return true; // 0.0.0.0/8
-    if (a === 10) return true; // 10.0.0.0/8
-    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
-    if (a === 169 && b === 254) return true; // Link-local / Cloud metadata 169.254.0.0/16
-    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
-    if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // 192.0.0.0/24 & TEST-NET-1
-    if (a === 192 && b === 168) return true; // 192.168.0.0/16
-    if (a === 198 && (b === 18 || b === 19)) return true; // Benchmarking 198.18.0.0/15
-    if (a === 198 && b === 51 && c === 100) return true; // TEST-NET-2
-    if (a === 203 && b === 0 && c === 113) return true; // TEST-NET-3
-    if (a >= 224) return true; // Multicast / Reserved
-    return false;
-  }
-
-  if (net.isIPv6(ip)) {
-    if (ip === '::' || ip === '0:0:0:0:0:0:0:0') return true;
-    if (/^(fe[89ab]|fc|fd|ff)/i.test(ip)) return true; // Link-local, ULA, Multicast
-    return false;
-  }
-
-  return false;
+  return net.isIPv4(ip) ? isBlockedIpv4(ip, allowLoopbackForTest) : false;
 }
 
 export function assertSafeExternalUrl(rawUrl: string, allowLoopbackForTest = false): URL {
@@ -182,17 +168,15 @@ export function assertSafeExternalUrl(rawUrl: string, allowLoopbackForTest = fal
   const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   const isLoopback = host === 'localhost' || host === '::1' || /^127\./.test(host);
   if (isLoopback && allowLoopbackForTest) return parsed;
-
-  const isPrivateOrBlocked =
+  if (
+    !host ||
     isLoopback ||
-    host.endsWith('.localhost') ||
-    host.endsWith('.local') ||
-    host.endsWith('.internal') ||
+    BLOCKED_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix)) ||
     host === 'metadata.goog' ||
     host === '0.0.0.0' ||
     host === '::' ||
-    isPrivateOrBlockedIp(host, allowLoopbackForTest);
-  if (isPrivateOrBlocked) {
+    isPrivateOrBlockedIp(host, allowLoopbackForTest)
+  ) {
     throw new ValidationError('出于安全限制（SSRF 防护），禁止抓取本地或内网地址');
   }
   return parsed;
@@ -212,10 +196,8 @@ async function assertResolvedHostSafe(parsed: URL, allowLoopbackForTest: boolean
     if (records.length === 0) {
       throw new ValidationError('出于安全限制（SSRF 防护），目标域名未返回有效解析记录');
     }
-    for (const rec of records) {
-      if (isPrivateOrBlockedIp(rec.address, allowLoopbackForTest)) {
-        throw new ValidationError('出于安全限制（SSRF 防护），目标域名解析至内网或本地地址');
-      }
+    if (records.some((rec) => isPrivateOrBlockedIp(rec.address, allowLoopbackForTest))) {
+      throw new ValidationError('出于安全限制（SSRF 防护），目标域名解析至内网或本地地址');
     }
   } catch (err) {
     if (err instanceof ValidationError) throw err;
@@ -224,9 +206,10 @@ async function assertResolvedHostSafe(parsed: URL, allowLoopbackForTest: boolean
 }
 
 async function readCappedText(res: Response, maxBytes: number): Promise<string> {
+  const limitMb = Math.round(maxBytes / 1024 / 1024);
   const contentLen = Number.parseInt(res.headers.get('content-length') ?? '', 10);
   if (Number.isFinite(contentLen) && contentLen > maxBytes) {
-    throw new ValidationError(`网页正文超过上限 ${Math.round(maxBytes / 1024 / 1024)} MiB`);
+    throw new ValidationError(`网页正文超过上限 ${limitMb} MiB`);
   }
   if (!res.body) return '';
   const reader = res.body.getReader();
@@ -240,7 +223,7 @@ async function readCappedText(res: Response, maxBytes: number): Promise<string> 
       total += value.byteLength;
       if (total > maxBytes) {
         await reader.cancel().catch(() => {});
-        throw new ValidationError(`网页正文超过上限 ${Math.round(maxBytes / 1024 / 1024)} MiB`);
+        throw new ValidationError(`网页正文超过上限 ${limitMb} MiB`);
       }
       chunks.push(value);
     }
@@ -273,7 +256,6 @@ export async function importVaultUrl(
         redirect: 'manual',
         signal: AbortSignal.timeout(12000),
       });
-
       if (res.status >= 300 && res.status < 400) {
         const location = res.headers.get('location');
         await res.body?.cancel().catch(() => {});
@@ -281,17 +263,13 @@ export async function importVaultUrl(
         if (hop === MAX_CLIP_REDIRECTS) {
           throw new ValidationError('网页重定向次数过多，已中止抓取');
         }
-        const nextUrl = new URL(location, currentUrl.href);
-        currentUrl = assertSafeExternalUrl(nextUrl.href, allowLoopback);
+        currentUrl = assertSafeExternalUrl(new URL(location, currentUrl.href).href, allowLoopback);
         finalHref = currentUrl.href;
         continue;
       }
       break;
     }
-
-    if (!res) {
-      throw new ValidationError('无法抓取该链接，请稍后重试');
-    }
+    if (!res) throw new ValidationError('无法抓取该链接，请稍后重试');
     if (!res.ok) {
       throw new ValidationError(
         `无法抓取该链接（HTTP ${res.status}），可直接复制网页正文到「粘贴文本」导入`,
@@ -307,10 +285,10 @@ export async function importVaultUrl(
 
   ensureVaultDirs(ctx.vaultDir);
   const conv = htmlToCleanMarkdown(rawHtml, finalHref);
-  const finalTitle =
-    input.title?.trim() || conv.title.trim() || parsedUrl.hostname.replace(/^www\./i, '');
+  const fallbackHost = parsedUrl.hostname.replace(/^www\./i, '');
+  const finalTitle = input.title?.trim() || conv.title.trim() || fallbackHost;
   const snapshotRelPath = archiveSourceFile(ctx.vaultDir, 'clippings', finalTitle, 'html', rawHtml);
-  const siteName = conv.siteName || parsedUrl.hostname.replace(/^www\./i, '');
+  const siteName = conv.siteName || fallbackHost;
   const calloutParts = [`> 来源：[${siteName}](${finalHref})`];
   if (conv.author) calloutParts.push(`作者：${conv.author}`);
   if (conv.publishedAt) calloutParts.push(conv.publishedAt);
@@ -346,20 +324,15 @@ export function exportVaultZipBuffer(ctx: StoreContext): Buffer {
   ctx.flushVaultSync();
   syncVaultPush(ctx);
   const relPaths = [
-    ...(['AGENTS.md', 'index.md', 'cards-overview.md', 'vocabulary.md', 'log.md'] as const).filter((f) =>
-      fs.existsSync(path.join(ctx.vaultDir, f)),
-    ),
-    ...walkVaultFiles(ctx.vaultDir, 'inbox', false),
-    ...walkVaultFiles(ctx.vaultDir, 'reading', false),
-    ...walkVaultFiles(ctx.vaultDir, 'notes', false),
-    ...walkVaultFiles(ctx.vaultDir, 'raw', false),
-    ...walkVaultFiles(ctx.vaultDir, 'assets', false),
+    ...VAULT_ROOT_FILES.filter((f) => fs.existsSync(path.join(ctx.vaultDir, f))),
+    ...VAULT_WALK_DIRS.flatMap((dir) => walkVaultFiles(ctx.vaultDir, dir, false)),
   ];
-  const entries = relPaths.map((rel) => {
-    const full = path.join(ctx.vaultDir, rel);
-    return { path: rel, data: fs.readFileSync(full), mtime: fs.statSync(full).mtime };
-  });
-  return createZipArchive(entries);
+  return createZipArchive(
+    relPaths.map((rel) => {
+      const full = path.join(ctx.vaultDir, rel);
+      return { path: rel, data: fs.readFileSync(full), mtime: fs.statSync(full).mtime };
+    }),
+  );
 }
 
 export function exportTopicMarkdown(

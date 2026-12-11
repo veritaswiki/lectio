@@ -1,6 +1,5 @@
 import { CalendarClock, Moon, Plus, Trash2, Zap } from 'lucide-react';
 import { useState, type CSSProperties, type Dispatch, type SetStateAction } from 'react';
-import { DAY_MS } from '../../../shared/constants.ts';
 import type {
   CircadianProfile,
   ExamScheduleProjection,
@@ -13,6 +12,14 @@ import { ConfirmDialog } from '../../ui/Dialog.tsx';
 import { errorMessage } from '../../ui/Formatters.ts';
 import { Stepper } from '../../ui/Stepper.tsx';
 import type { ToastFn } from '../../ui/Toast.tsx';
+import {
+  buildActivityBars,
+  buildCircadianPoints,
+  buildExamDateMs,
+  clampCefrProgress,
+  computeSleepWindowMs,
+  sortExamsByRemaining,
+} from './plannerRhythmModel.ts';
 
 export interface PlannerRhythmTabProps {
   activity: ReadingActivityPayload | null;
@@ -25,6 +32,31 @@ export interface PlannerRhythmTabProps {
   setSleepLogs: Dispatch<SetStateAction<SleepLog[]>>;
   onRunAutoQueue: () => Promise<void>;
   toast: ToastFn;
+}
+
+function StepperField({
+  fieldLabel,
+  ariaLabel,
+  value,
+  min,
+  max,
+  step,
+  onChange,
+}: {
+  fieldLabel: string;
+  ariaLabel?: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  onChange: (next: number) => void;
+}) {
+  return (
+    <div className="planner-field">
+      <span className="planner-field-lbl">{fieldLabel}</span>
+      <Stepper label={ariaLabel ?? fieldLabel} value={value} min={min} max={max} step={step} onChange={onChange} />
+    </div>
+  );
 }
 
 export function PlannerRhythmTab({
@@ -48,15 +80,16 @@ export function PlannerRhythmTab({
   const [sleepQuality, setSleepQuality] = useState(4);
 
   const handleCreateExam = async () => {
-    if (!examTitle.trim()) return;
+    const trimmed = examTitle.trim();
+    if (!trimmed) return;
     try {
       const proj = await api.createExam({
-        title: examTitle.trim(),
-        exam_date_ms: Date.now() + examDaysAhead * DAY_MS,
+        title: trimmed,
+        exam_date_ms: buildExamDateMs(examDaysAhead),
         scope_topic_id: examScopeId || null,
         target_retention: 0.93,
       });
-      setExams((prev) => [...prev, proj].sort((a, b) => a.days_remaining - b.days_remaining));
+      setExams((prev) => sortExamsByRemaining([...prev, proj]));
       setExamTitle('');
       toast(`已创建考试倒计时「${proj.plan.title}」`);
     } catch (err: unknown) {
@@ -65,13 +98,11 @@ export function PlannerRhythmTab({
   };
 
   const handleLogSleep = async () => {
-    const now = new Date();
-    const wake = new Date(now.getFullYear(), now.getMonth(), now.getDate(), wakeHour, 0, 0).getTime();
-    const sleepStart = wake - sleepHours * 3_600_000;
+    const { sleepStartMs, wakeEndMs } = computeSleepWindowMs(wakeHour, sleepHours);
     try {
       await api.createSleepLog({
-        sleep_start_ms: sleepStart,
-        wake_end_ms: wake,
+        sleep_start_ms: sleepStartMs,
+        wake_end_ms: wakeEndMs,
         quality: sleepQuality,
       });
       const [circ, logs] = await Promise.all([api.getCircadianProfile(), api.listSleepLogs()]);
@@ -83,14 +114,11 @@ export function PlannerRhythmTab({
     }
   };
 
-  const maxActivityScore = Math.max(
-    1,
-    ...(activity?.days.map((d) => d.dwell_minutes + d.reviews_completed * 2 + d.extracts_created * 4) ?? [1]),
-  );
+  const activityBars = activity ? buildActivityBars(activity.days) : [];
+  const circadianChart = circadian ? buildCircadianPoints(circadian) : null;
 
   return (
     <div className="planner-tab-stack">
-      {/* 1. 14-day Reading & Vocab Activity */}
       <section className="planner-flat-section" aria-label="近 14 日渐进阅读与复习活跃度">
         <div className="planner-flat-head">
           <div className="planner-flat-title">
@@ -119,37 +147,23 @@ export function PlannerRhythmTab({
           <>
             <div className="planner-chart-flat" aria-label="14日渐进阅读柱状图">
               <svg viewBox="0 0 560 120" className="planner-svg">
-                {activity.days.map((d, idx) => {
-                  const score = d.dwell_minutes + d.reviews_completed * 2 + d.extracts_created * 4;
-                  const h = Math.max(4, Math.round((score / maxActivityScore) * 84));
-                  const x = idx * 39 + 10;
-                  const y = 94 - h;
-                  return (
-                    <g key={d.date}>
-                      <title>
-                        {`${d.date}: 阅读 ${d.dwell_minutes}m · 推进 ${d.topics_advanced} · 摘录 ${d.extracts_created} · 复习 ${d.reviews_completed}`}
-                      </title>
-                      <rect
-                        x={x}
-                        y={y}
-                        width={24}
-                        height={h}
-                        rx={4}
-                        fill={score > 0 ? 'var(--accent)' : 'var(--border)'}
-                        fillOpacity={score > 0 ? 0.85 : 1}
-                      />
-                      <text
-                        x={x + 12}
-                        y={112}
-                        textAnchor="middle"
-                        fill="var(--ink-3)"
-                        fontSize="9"
-                      >
-                        {d.label}
-                      </text>
-                    </g>
-                  );
-                })}
+                {activityBars.map((bar) => (
+                  <g key={bar.date}>
+                    <title>{bar.tooltip}</title>
+                    <rect
+                      x={bar.x}
+                      y={bar.y}
+                      width={24}
+                      height={bar.height}
+                      rx={4}
+                      fill={bar.active ? 'var(--accent)' : 'var(--border)'}
+                      fillOpacity={bar.active ? 0.85 : 1}
+                    />
+                    <text x={bar.x + 12} y={112} textAnchor="middle" fill="var(--ink-3)" fontSize="9">
+                      {bar.label}
+                    </text>
+                  </g>
+                ))}
               </svg>
             </div>
 
@@ -163,7 +177,7 @@ export function PlannerRhythmTab({
               <div className="planner-progress-track">
                 <div
                   className="planner-progress-fill"
-                  style={{ '--progress': String(Math.max(0.04, activity.cefr_progress)) } as CSSProperties}
+                  style={{ '--progress': String(clampCefrProgress(activity.cefr_progress)) } as CSSProperties}
                 />
               </div>
             </div>
@@ -171,7 +185,6 @@ export function PlannerRhythmTab({
         )}
       </section>
 
-      {/* 2. Exam Countdown Scheduler */}
       <section className="planner-flat-section" aria-label="考试倒计时调度">
         <div className="planner-flat-head">
           <div className="planner-flat-title">
@@ -196,22 +209,8 @@ export function PlannerRhythmTab({
             placeholder="考试名称（如：系统架构师 / 雅思阅读）"
           />
           <div className="adv-control-row">
-            <div className="planner-field">
-              <span className="planner-field-lbl">距今(天)</span>
-              <Stepper
-                label="距今(天)"
-                value={examDaysAhead}
-                min={1}
-                max={365}
-                step={1}
-                onChange={setExamDaysAhead}
-              />
-            </div>
-            <select
-              className="adv-select"
-              value={examScopeId}
-              onChange={(e) => setExamScopeId(e.target.value)}
-            >
+            <StepperField fieldLabel="距今(天)" value={examDaysAhead} min={1} max={365} step={1} onChange={setExamDaysAhead} />
+            <select className="adv-select" value={examScopeId} onChange={(e) => setExamScopeId(e.target.value)}>
               <option value="">全库范围</option>
               {topics
                 .filter((t) => !t.is_folder)
@@ -222,12 +221,7 @@ export function PlannerRhythmTab({
                   </option>
                 ))}
             </select>
-            <button
-              type="button"
-              className="btn btn-sm btn-solid"
-              disabled={!examTitle.trim()}
-              onClick={() => void handleCreateExam()}
-            >
+            <button type="button" className="btn btn-sm btn-solid" disabled={!examTitle.trim()} onClick={() => void handleCreateExam()}>
               <Plus size={13} strokeWidth={1.75} />
               <span>创建计划</span>
             </button>
@@ -256,12 +250,7 @@ export function PlannerRhythmTab({
                     <span>覆盖 {ex.scoped_cards} 卡</span>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="icon-btn is-danger"
-                  aria-label="删除考试计划"
-                  onClick={() => setDeleteExamTarget(ex)}
-                >
+                <button type="button" className="icon-btn is-danger" aria-label="删除考试计划" onClick={() => setDeleteExamTarget(ex)}>
                   <Trash2 size={13} strokeWidth={1.75} />
                 </button>
               </div>
@@ -270,7 +259,6 @@ export function PlannerRhythmTab({
         )}
       </section>
 
-      {/* 3. Circadian Rhythm & SleepChart */}
       <section className="planner-flat-section" aria-label="昼夜节律与最佳学习窗口">
         <div className="planner-flat-head">
           <div className="planner-flat-title">
@@ -294,78 +282,29 @@ export function PlannerRhythmTab({
         </div>
 
         <div className="adv-control-row planner-sleep-form">
-          <div className="planner-field">
-            <span className="planner-field-lbl">睡眠(h)</span>
-            <Stepper
-              label="睡眠(h)"
-              value={sleepHours}
-              min={3}
-              max={12}
-              step={0.5}
-              onChange={setSleepHours}
-            />
-          </div>
-          <div className="planner-field">
-            <span className="planner-field-lbl">起床(时)</span>
-            <Stepper
-              label="起床(时)"
-              value={wakeHour}
-              min={4}
-              max={13}
-              step={1}
-              onChange={setWakeHour}
-            />
-          </div>
-          <div className="planner-field">
-            <span className="planner-field-lbl">质量</span>
-            <Stepper
-              label="质量(1-5)"
-              value={sleepQuality}
-              min={1}
-              max={5}
-              step={1}
-              onChange={setSleepQuality}
-            />
-          </div>
+          <StepperField fieldLabel="睡眠(h)" value={sleepHours} min={3} max={12} step={0.5} onChange={setSleepHours} />
+          <StepperField fieldLabel="起床(时)" value={wakeHour} min={4} max={13} step={1} onChange={setWakeHour} />
+          <StepperField fieldLabel="质量" ariaLabel="质量(1-5)" value={sleepQuality} min={1} max={5} step={1} onChange={setSleepQuality} />
           <button type="button" className="btn btn-sm btn-solid" onClick={() => void handleLogSleep()}>
             记录作息
           </button>
         </div>
 
-        {circadian && (
+        {circadianChart && (
           <div className="planner-chart-flat" aria-label="24小时昼夜节律曲线">
             <svg viewBox="0 0 576 115" className="planner-svg">
-              <polyline
-                fill="none"
-                stroke="var(--accent)"
-                strokeWidth="2"
-                points={circadian.hourly
-                  .map((b, i) => `${i * 24 + 12},${94 - Math.round(b.alertness * 78)}`)
-                  .join(' ')}
-              />
-              {circadian.hourly.map((b, i) => {
-                const cx = i * 24 + 12;
-                const cy = 94 - Math.round(b.alertness * 78);
-                const isPeak = circadian.peak_hours.includes(b.hour);
-                return (
-                  <g key={b.hour}>
-                    <title>
-                      {`${String(b.hour).padStart(2, '0')}:00 警觉度 ${Math.round(b.alertness * 100)}%${b.review_count ? ` · 历史复习 ${b.review_count} 次` : ''}`}
-                    </title>
-                    <circle
-                      cx={cx}
-                      cy={cy}
-                      r={isPeak ? 4 : 2.2}
-                      fill={isPeak ? 'var(--accent)' : 'var(--ink-3)'}
-                    />
-                    {b.hour % 3 === 0 && (
-                      <text x={cx} y={110} textAnchor="middle" fill="var(--ink-2)" fontSize="9">
-                        {`${b.hour}h`}
-                      </text>
-                    )}
-                  </g>
-                );
-              })}
+              <polyline fill="none" stroke="var(--accent)" strokeWidth="2" points={circadianChart.polylinePoints} />
+              {circadianChart.points.map((pt) => (
+                <g key={pt.hour}>
+                  <title>{pt.tooltip}</title>
+                  <circle cx={pt.cx} cy={pt.cy} r={pt.isPeak ? 4 : 2.2} fill={pt.isPeak ? 'var(--accent)' : 'var(--ink-3)'} />
+                  {pt.showLabel && (
+                    <text x={pt.cx} y={110} textAnchor="middle" fill="var(--ink-2)" fontSize="9">
+                      {`${pt.hour}h`}
+                    </text>
+                  )}
+                </g>
+              ))}
             </svg>
           </div>
         )}
