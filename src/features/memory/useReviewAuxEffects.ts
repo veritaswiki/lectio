@@ -18,12 +18,13 @@ export function useReviewAuxEffects(input: {
   activeCard: Card | null;
   nextCard?: Card | null;
   activeTopicItem: Topic | null;
+  guestPreview?: boolean;
   revealed: boolean;
   lastOutcome: ReviewSubmissionResult | null;
   retention: number;
   toast: ToastFn;
 }) {
-  const { activeCard, nextCard = null, activeTopicItem, revealed, lastOutcome, retention, toast } = input;
+  const { activeCard, nextCard = null, activeTopicItem, guestPreview = false, revealed, lastOutcome, retention, toast } = input;
   const curveCacheRef = useRef<Map<string, CurveComparison>>(new Map());
   const previewCacheRef = useRef<Map<string, CardRatingPreview>>(new Map());
 
@@ -38,7 +39,7 @@ export function useReviewAuxEffects(input: {
 
   // Lazy-load active topic body preview when reviewing a topic in mixed stream
   useEffect(() => {
-    if (!activeTopicItem) return;
+    if (guestPreview || !activeTopicItem) return;
     if (activeTopicItem.body_loaded !== false && activeTopicItem.body) return;
     if (topicBodyCache[activeTopicItem.id] !== undefined) return;
     let alive = true;
@@ -53,7 +54,7 @@ export function useReviewAuxEffects(input: {
     return () => {
       alive = false;
     };
-  }, [activeTopicItem, topicBodyCache]);
+  }, [activeTopicItem, guestPreview, topicBodyCache]);
 
   // Focus timer countdown
   useEffect(() => {
@@ -129,6 +130,11 @@ export function useReviewAuxEffects(input: {
   }, [activeCard, autoSpeak, revealed, speakCurrentCard]);
 
   useEffect(() => {
+    if (guestPreview) {
+      setActiveCurve(null);
+      setRatingPreview(null);
+      return;
+    }
     const curveTargetId = lastOutcome?.reviewed_card.id ?? activeCard?.id ?? null;
     const previewTargetId = activeCard?.id ?? null;
     if (!curveTargetId && !previewTargetId) {
@@ -201,7 +207,7 @@ export function useReviewAuxEffects(input: {
       alive = false;
       if (prefetchTimer !== null) window.clearTimeout(prefetchTimer);
     };
-  }, [activeCard?.id, activeCard?.reps, lastOutcome, nextCard, retention]);
+  }, [activeCard?.id, activeCard?.reps, guestPreview, lastOutcome, nextCard, retention]);
 
   return {
     activeCurve,

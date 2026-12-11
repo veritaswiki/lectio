@@ -22,6 +22,7 @@ import { isOutlinerAuthError, isOutlinerFeatureEnabled } from './outlinerTypes.t
 import { OutlinerWorkspace } from './OutlinerWorkspace.tsx';
 
 export interface DailyOutlinerViewProps {
+  guestPreview?: boolean;
   notes: readonly AtomicNote[];
   extracts?: readonly Extract[];
   topics: readonly Topic[];
@@ -87,7 +88,26 @@ function entryFromBundle(bundle: DailyBundlePayload, titlePrefix: string): Daily
   };
 }
 
+function buildVirtualDailyEntry(isoDate: string, titlePrefix: string): DailyStreamEntry {
+  const fallbackTitle = `${titlePrefix} · ${isoDate}`;
+  const fallbackId = `virtual_daily_${isoDate}`;
+  const fallbackMd = '- 今日重点\n- 阅读与摘录\n- 随手记';
+  return {
+    isoDate,
+    docId: fallbackId,
+    title: fallbackTitle,
+    markdown: fallbackMd,
+    isVirtual: true,
+    note: null,
+    initialNodes: parseMarkdownToOutliner(fallbackId, fallbackMd),
+    initialRefCounts: {},
+    initialReferences: { doc_id: fallbackId, doc_title: fallbackTitle, linked: [], unlinked: [] },
+    skipInitialFetch: true,
+  };
+}
+
 export function DailyOutlinerView({
+  guestPreview = false,
   notes,
   extracts = [],
   topics,
@@ -102,6 +122,10 @@ export function DailyOutlinerView({
   const olCopy = useWorkspaceCopy().outliner;
   const pinboard = usePinboard();
   const enabled = isOutlinerFeatureEnabled();
+  const isGuestMode =
+    guestPreview ||
+    topics.some((t) => t.id.startsWith('guest_')) ||
+    notes.some((n) => n.id.startsWith('guest_'));
   const todayIso = useMemo(() => formatIsoDate(new Date()), []);
   const [selectedDate, setSelectedDate] = useState<string>(todayIso);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -117,29 +141,36 @@ export function DailyOutlinerView({
   const openDailyForDate = useCallback(
     async (isoDate: string) => {
       setSelectedDate(isoDate);
+      if (isGuestMode) {
+        const matchedNote = notes.find((n) => extractIsoDateFromTitle(n.title, '') === isoDate);
+        if (matchedNote) {
+          setStreamEntries([
+            {
+              isoDate,
+              docId: matchedNote.id,
+              title: matchedNote.title,
+              markdown: matchedNote.body,
+              isVirtual: false,
+              note: matchedNote,
+              initialNodes: parseMarkdownToOutliner(matchedNote.id, matchedNote.body),
+              initialRefCounts: {},
+              initialReferences: { doc_id: matchedNote.id, doc_title: matchedNote.title, linked: [], unlinked: [] },
+              skipInitialFetch: true,
+            },
+          ]);
+        } else {
+          setStreamEntries([buildVirtualDailyEntry(isoDate, olCopy.dailyTitlePrefix)]);
+        }
+        setLoading(false);
+        return;
+      }
       setLoading(true);
       try {
         const bundle = await api.getDailyBundle(isoDate);
         setBundledRecent(bundle.recent_daily_notes);
         setStreamEntries([entryFromBundle(bundle, olCopy.dailyTitlePrefix)]);
       } catch (err: unknown) {
-        const fallbackTitle = `${olCopy.dailyTitlePrefix} · ${isoDate}`;
-        const fallbackId = `virtual_daily_${isoDate}`;
-        const fallbackMd = '- 今日重点\n- 阅读与摘录\n- 随手记';
-        setStreamEntries([
-          {
-            isoDate,
-            docId: fallbackId,
-            title: fallbackTitle,
-            markdown: fallbackMd,
-            isVirtual: true,
-            note: null,
-            initialNodes: parseMarkdownToOutliner(fallbackId, fallbackMd),
-            initialRefCounts: {},
-            initialReferences: { doc_id: fallbackId, doc_title: fallbackTitle, linked: [], unlinked: [] },
-            skipInitialFetch: true,
-          },
-        ]);
+        setStreamEntries([buildVirtualDailyEntry(isoDate, olCopy.dailyTitlePrefix)]);
         if (!isOutlinerAuthError(err)) {
           toast(errorMessage(err, olCopy.loading), true);
         }
@@ -147,11 +178,12 @@ export function DailyOutlinerView({
         setLoading(false);
       }
     },
-    [olCopy.dailyTitlePrefix, olCopy.loading, toast],
+    [isGuestMode, notes, olCopy.dailyTitlePrefix, olCopy.loading, toast],
   );
 
   const materializeVirtualEntry = useCallback(
     async (isoDate: string): Promise<string | null> => {
+      if (isGuestMode) return null;
       try {
         const res = await api.getOrCreateDailyNote(isoDate);
         setStreamEntries((prev) =>
@@ -180,7 +212,7 @@ export function DailyOutlinerView({
         return null;
       }
     },
-    [toast],
+    [isGuestMode, toast],
   );
 
   const recentDailyNotes = useMemo(() => {
@@ -245,23 +277,42 @@ export function DailyOutlinerView({
 
   const activeEntry = streamEntries[0] ?? null;
 
-  const handleSearchBlocks = useCallback(async (q: string) => {
-    setSearchQuery(q);
-    const clean = q.trim();
-    if (!clean) {
-      setSearchHits([]);
-      return;
-    }
-    setSearching(true);
-    try {
-      const hits = await api.searchOutlinerBlocks(clean);
-      setSearchHits(hits.slice(0, 12));
-    } catch {
-      setSearchHits([]);
-    } finally {
-      setSearching(false);
-    }
-  }, []);
+  const handleSearchBlocks = useCallback(
+    async (q: string) => {
+      setSearchQuery(q);
+      const clean = q.trim();
+      if (!clean) {
+        setSearchHits([]);
+        return;
+      }
+      if (isGuestMode) {
+        const needle = clean.toLowerCase();
+        const localHits: OutlinerNode[] = [];
+        for (const entry of streamEntries) {
+          const nodes = entry.initialNodes ?? parseMarkdownToOutliner(entry.docId, entry.markdown);
+          for (const node of nodes) {
+            if (node.text.toLowerCase().includes(needle)) {
+              localHits.push(node);
+              if (localHits.length >= 12) break;
+            }
+          }
+          if (localHits.length >= 12) break;
+        }
+        setSearchHits(localHits);
+        return;
+      }
+      setSearching(true);
+      try {
+        const hits = await api.searchOutlinerBlocks(clean);
+        setSearchHits(hits.slice(0, 12));
+      } catch {
+        setSearchHits([]);
+      } finally {
+        setSearching(false);
+      }
+    },
+    [isGuestMode, streamEntries],
+  );
 
   const handleOpenSearchHit = useCallback(
     async (hit: OutlinerNode) => {
@@ -442,7 +493,11 @@ export function DailyOutlinerView({
               <article key={entry.isoDate} className="daily-stream-day daily-flow-day">
                 <header className="daily-doc-head daily-flow-day-head">
                   <div className="daily-doc-meta">
-                    <h1 className="daily-doc-title serif">{entry.title}</h1>
+                    {idx === 0 ? (
+                      <h1 className="daily-doc-title serif">{entry.title}</h1>
+                    ) : (
+                      <h2 className="daily-doc-title serif">{entry.title}</h2>
+                    )}
                   </div>
                   {pinboard?.enabled && entry.note && (
                     <button
@@ -464,10 +519,11 @@ export function DailyOutlinerView({
                   docId={entry.docId}
                   docTitle={entry.title}
                   docKind="note"
+                  guestPreview={isGuestMode}
                   initialMarkdown={entry.markdown}
                   initialNodes={entry.initialNodes}
                   initialRefCounts={entry.initialRefCounts}
-                  skipInitialFetch={entry.skipInitialFetch}
+                  skipInitialFetch={entry.skipInitialFetch || isGuestMode}
                   isVirtualDoc={entry.isVirtual}
                   onMaterializeDoc={
                     entry.isVirtual ? () => materializeVirtualEntry(entry.isoDate) : undefined
@@ -498,9 +554,10 @@ export function DailyOutlinerView({
                     <DocReferencesSection
                       docId={entry.docId}
                       docTitle={entry.title}
+                      guestPreview={isGuestMode}
                       defaultOpen={false}
                       initialData={entry.initialReferences ?? null}
-                      skipInitialFetch={entry.skipInitialFetch}
+                      skipInitialFetch={entry.skipInitialFetch || isGuestMode}
                       onRefreshSnapshot={onRefreshSnapshot}
                       toast={toast}
                     />

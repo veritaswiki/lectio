@@ -80,74 +80,77 @@ export function GuestPreviewStrip({
 
   return (
     <div
-      className="guest-preview-strip"
+      className={`guest-preview-strip${previewOpen ? ' is-drawer-open' : ''}`}
       data-guest-preview-strip="true"
       data-active-step={activeStep ?? 'none'}
       role="region"
       aria-label={copy.badge}
     >
-      <div className="guest-preview-steps">
-        <span className="guest-preview-badge">{copy.badge}</span>
-        <nav className="sr-only" aria-label={copy.badge}>
-          {(['read', 'extract', 'whiteboard', 'memory'] as const).map((stepId) => (
+      <div className="guest-preview-row">
+        <div className="guest-preview-steps">
+          <span className="guest-preview-badge">{copy.badge}</span>
+          <nav className="sr-only" aria-label={copy.badge}>
+            {(['read', 'extract', 'whiteboard', 'memory'] as const).map((stepId) => (
+              <button
+                key={stepId}
+                type="button"
+                data-guest-step={stepId}
+                aria-current={activeStep === stepId ? 'page' : undefined}
+                onClick={() => onSelectStep(stepId)}
+              >
+                {stepId}
+              </button>
+            ))}
+          </nav>
+        </div>
+        <div className="guest-preview-actions">
+          {onPreviewTopic && (
             <button
-              key={stepId}
               type="button"
-              data-guest-step={stepId}
-              aria-current={activeStep === stepId ? 'page' : undefined}
-              onClick={() => onSelectStep(stepId)}
+              className={`guest-preview-pill${previewOpen ? ' is-active' : ''}`}
+              data-guest-preview-toggle="true"
+              title={copy.ctaPreview}
+              aria-label={copy.ctaPreview}
+              aria-expanded={previewOpen}
+              onClick={() => setPreviewOpen((v) => !v)}
             >
-              {stepId}
+              <Eye size={12} strokeWidth={1.8} />
+              <span>{copy.ctaPreview}</span>
             </button>
-          ))}
-        </nav>
-      </div>
-      <div className="guest-preview-actions">
-        {onPreviewTopic && (
+          )}
+          <a
+            className="guest-preview-link"
+            href={DESKTOP_RELEASE_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={copy.ctaDownload}
+            aria-label={copy.ctaDownload}
+          >
+            <Download size={12} strokeWidth={1.8} />
+            <span className="guest-preview-link-label">{copy.ctaDownload}</span>
+          </a>
+          {headerAuth.showStripSignIn && (
+            <button
+              type="button"
+              className="guest-preview-cta"
+              title={copy.ctaSignIn}
+              aria-label={copy.ctaSignIn}
+              onClick={onOpenAuth}
+            >
+              <LogIn size={12} strokeWidth={1.8} />
+              <span>{copy.ctaSignIn}</span>
+            </button>
+          )}
           <button
             type="button"
-            className={`guest-preview-pill${previewOpen ? ' is-active' : ''}`}
-            data-guest-preview-toggle="true"
-            title={copy.ctaPreview}
-            aria-label={copy.ctaPreview}
-            aria-expanded={previewOpen}
-            onClick={() => setPreviewOpen((v) => !v)}
+            className="icon-btn guest-preview-dismiss"
+            aria-label={copy.ctaDismiss}
+            title={copy.ctaDismiss}
+            onClick={() => setDismissed(true)}
           >
-            <Eye size={12} strokeWidth={1.8} />
-            <span>{copy.ctaPreview}</span>
+            <X size={13} strokeWidth={1.8} />
           </button>
-        )}
-        <a
-          className="guest-preview-link"
-          href={DESKTOP_RELEASE_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          title={copy.ctaDownload}
-        >
-          <Download size={12} strokeWidth={1.8} />
-          <span>{copy.ctaDownload}</span>
-        </a>
-        {headerAuth.showStripSignIn && (
-          <button
-            type="button"
-            className="guest-preview-cta"
-            title={copy.ctaSignIn}
-            aria-label={copy.ctaSignIn}
-            onClick={onOpenAuth}
-          >
-            <LogIn size={12} strokeWidth={1.8} />
-            <span>{copy.ctaSignIn}</span>
-          </button>
-        )}
-        <button
-          type="button"
-          className="icon-btn guest-preview-dismiss"
-          aria-label={copy.ctaDismiss}
-          title={copy.ctaDismiss}
-          onClick={() => setDismissed(true)}
-        >
-          <X size={13} strokeWidth={1.8} />
-        </button>
+        </div>
       </div>
 
       {previewOpen && onPreviewTopic && (

@@ -248,6 +248,7 @@ export function useReviewSession({
     activeCard,
     nextCard: nextQueueCard,
     activeTopicItem,
+    guestPreview,
     revealed,
     lastOutcome,
     retention,

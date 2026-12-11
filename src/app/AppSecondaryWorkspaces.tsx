@@ -122,6 +122,7 @@ export function AppSecondaryWorkspaces({
         <ErrorBoundary label="日记大纲">
           <Suspense fallback={<CardLibrarySkeleton />}>
             <DailyOutlinerView
+              guestPreview={store.isGuestPreview}
               notes={snap.notes}
               extracts={snap.extracts}
               topics={snap.topics}
