@@ -1,30 +1,20 @@
 import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type MouseEvent as ReactMouseEvent,
-  type RefObject,
+  useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
+  type MouseEvent as ReactMouseEvent, type RefObject,
 } from 'react';
 import {
-  insertAfter,
-  joinBody,
-  mergeWithPrevious,
-  moveBlockTo,
-  setBlock,
-  splitBlockAt,
-  splitBody,
+  insertAfter, joinBody, mergeWithPrevious, moveBlockTo, setBlock, splitBlockAt, splitBody,
 } from '../../../shared/blocks.ts';
 import {
-  INITIAL_BLOCK_INTERACTION_STATE,
-  reduceBlockInteraction,
-  type BlockInteractionState,
+  INITIAL_BLOCK_INTERACTION_STATE, reduceBlockInteraction, type BlockInteractionState,
 } from '../../../shared/editorInteractionState.ts';
 import type { DocBlock, Extract } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
 import { extractSentenceFromBlockRange } from '../../lib/domTextMap.ts';
 import { errorMessage } from '../../ui/Formatters.ts';
+import {
+  captureScrollAnchor, findNearestScrollContainer, restoreScrollAnchor, type ScrollAnchor,
+} from '../../ui/scrollLock.ts';
 import { BlockRow, type OverlaySignal } from './BlockRow.tsx';
 import { caretFromPoint, closestBlock, wordAtRange } from './caret.ts';
 import { applyBlockFormatAction, parseBlock, type BlockFormatAction } from './markdown.ts';
@@ -78,34 +68,13 @@ export interface BlockCanvasProps {
 }
 
 export function BlockCanvas({
-  entityId,
-  body,
-  docBlocks,
-  extracts = [],
-  currentBlock = -1,
-  readPointOffset = -1,
-  readerFocusBlock = null,
-  speakingBlock = null,
-  showSectionNumbers = false,
-  wikiCandidates = [],
-  interactionMode = 'unified',
-  isVocabInteractiveWord,
-  bionicMode,
-  clozeMaskWords,
-  revealedMaskWords,
-  onRevealMaskWord,
-  editRequest = null,
-  controlRef,
-  proseRef: externalProseRef,
-  onChangeBody,
-  onEditingChange,
-  onWordLookup,
-  isKnownWord,
-  onWikiClick,
-  onSetReadPoint,
-  onSplitDocBlock,
-  onSelectionCapture,
-  onUploadError,
+  entityId, body, docBlocks, extracts = [], currentBlock = -1, readPointOffset = -1,
+  readerFocusBlock = null, speakingBlock = null, showSectionNumbers = false,
+  wikiCandidates = [], interactionMode = 'unified', isVocabInteractiveWord,
+  bionicMode, clozeMaskWords, revealedMaskWords, onRevealMaskWord,
+  editRequest = null, controlRef, proseRef: externalProseRef,
+  onChangeBody, onEditingChange, onWordLookup, isKnownWord, onWikiClick,
+  onSetReadPoint, onSplitDocBlock, onSelectionCapture, onUploadError,
 }: BlockCanvasProps) {
   const internalProseRef = useRef<HTMLDivElement | null>(null);
   const proseRef = externalProseRef ?? internalProseRef;
@@ -125,6 +94,28 @@ export function BlockCanvas({
   const caretEdgeRef = useRef<'start' | 'end' | null>(null);
   const slashPickRef = useRef<((cmd: SlashCommandItem) => void) | null>(null);
   const wikiPickRef = useRef<((opt: WikiOption) => void) | null>(null);
+  const scrollAnchorRef = useRef<ScrollAnchor | null>(null);
+  const prevEditingRef = useRef<number | null>(null);
+
+  const setEditingIndexLocked = useCallback((nextIdx: number | null) => {
+    const anchorIdx = nextIdx ?? prevEditingRef.current;
+    if (anchorIdx !== null && proseRef.current) {
+      const scrollEl = findNearestScrollContainer(proseRef.current);
+      const targetEl = proseRef.current.querySelector<HTMLElement>(`.blk[data-block-index="${anchorIdx}"]`);
+      scrollAnchorRef.current = captureScrollAnchor(scrollEl, targetEl, anchorIdx);
+    }
+    setEditingIndex(nextIdx);
+  }, [proseRef]);
+
+  useLayoutEffect(() => {
+    prevEditingRef.current = editingIndex;
+    const anchor = scrollAnchorRef.current;
+    if (!anchor || !proseRef.current) return;
+    scrollAnchorRef.current = null;
+    const scrollEl = findNearestScrollContainer(proseRef.current);
+    const targetEl = proseRef.current.querySelector<HTMLElement>(`.blk[data-block-index="${anchor.blockIndex}"]`);
+    restoreScrollAnchor(scrollEl, targetEl, anchor);
+  }, [editingIndex, proseRef]);
 
   const entityRef = useRef<string>(entityId);
   useEffect(() => {
@@ -149,8 +140,8 @@ export function BlockCanvas({
     lastEditReqSeqRef.current = editRequest.seq;
     caretRef.current = null;
     caretEdgeRef.current = 'end';
-    setEditingIndex(editRequest.blockIndex);
-  }, [editRequest]);
+    setEditingIndexLocked(editRequest.blockIndex);
+  }, [editRequest, setEditingIndexLocked]);
 
   const rawBlocks = useMemo(() => {
     const split = splitBody(history.text);
@@ -252,10 +243,10 @@ export function BlockCanvas({
   );
 
   const handleExitEdit = useCallback(() => {
-    setEditingIndex(null);
+    setEditingIndexLocked(null);
     setInteraction((prev) => reduceBlockInteraction(prev, { type: 'BLUR_COMMIT' }).state);
     setOverlay({ slash: null, wiki: null });
-  }, []);
+  }, [setEditingIndexLocked]);
 
   const commitActiveBlockDom = useCallback(
     (exitAfter: boolean) => {
@@ -348,9 +339,9 @@ export function BlockCanvas({
     (idx: number, edge: 'start' | 'end') => {
       if (idx < 0 || idx >= rawBlocksRef.current.length) return;
       caretEdgeRef.current = edge;
-      setEditingIndex(idx);
+      setEditingIndexLocked(idx);
     },
-    [],
+    [setEditingIndexLocked],
   );
 
   const handleInsertBelow = useCallback(
@@ -422,8 +413,8 @@ export function BlockCanvas({
     setInteraction((prev) =>
       reduceBlockInteraction(prev, { type: 'EXPLICIT_EDIT', blockId: String(idx) }).state,
     );
-    setEditingIndex(idx);
-  }, []);
+    setEditingIndexLocked(idx);
+  }, [setEditingIndexLocked]);
 
   useBlockFocusKey(interaction, editingIndex, handleStartEditBlock, setInteraction);
 

@@ -81,7 +81,7 @@ export function ReviewTopicCard({
     <article className="mem-flashcard mem-topic-card" aria-live="polite">
       <header className="mem-card-meta">
         <div className="mem-card-origin">
-          <span className="mem-topic-badge mono">渐进阅读队列</span>
+          <span className="mem-topic-badge mono">今日阅读</span>
           {parentTitle && (
             <span className="mem-breadcrumb" title={parentTitle}>
               {parentTitle}
@@ -90,8 +90,7 @@ export function ReviewTopicCard({
         </div>
         <div className="mem-card-badges">
           <span className="mem-card-meta-inline mem-micro-desktop-only mono tabular-nums">
-            P{Math.round(topic.priority)} (Top {topPercent}%) · AF {topic.a_factor.toFixed(1)}× · 间隔{' '}
-            {fmtCompactInterval(topic.interval_days)}
+            优先级 Top {topPercent}% · 下次间隔 {fmtCompactInterval(topic.interval_days)}
           </span>
           <div className="mem-card-hover-actions">
             <UiPopover open={cardMenuOpen} onOpenChange={onSetCardMenuOpen}>
@@ -112,7 +111,7 @@ export function ReviewTopicCard({
                   }}
                 >
                   <SlidersHorizontal size={13} strokeWidth={1.75} />
-                  <span>元素参数</span>
+                  <span>调整阅读计划</span>
                   <kbd className="mono mem-kbd-hint">⌃⇧P</kbd>
                 </button>
                 <button
@@ -129,7 +128,7 @@ export function ReviewTopicCard({
                   }}
                 >
                   <FolderTree size={13} strokeWidth={1.75} />
-                  <span>移动主题节点</span>
+                  <span>移动到其他文件夹</span>
                   <kbd className="mono mem-kbd-hint">⇧⌃V</kbd>
                 </button>
                 <hr className="mem-row-menu-sep" />
@@ -179,7 +178,7 @@ export function ReviewTopicCard({
           <span>·</span>
           <span>关联卡片 {topic.card_count}</span>
           <span>·</span>
-          <span>已渐进 {topic.review_count} 轮</span>
+          <span>已阅读 {topic.review_count} 轮</span>
         </div>
       </div>
 
@@ -200,7 +199,7 @@ export function ReviewTopicCard({
             type="button"
             className="mem-ghost-btn"
             disabled={topicActionBusy}
-            title="记录本轮阅读并按 A-Factor 推算下一次渐进阅读间隔"
+            title="标记本轮已读并安排下次阅读时间"
             onClick={() => void onAdvanceStreamTopic(topic)}
           >
             <Check size={12} strokeWidth={1.75} />

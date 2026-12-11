@@ -8,6 +8,7 @@ export interface FloatingLearningDockProps {
   onMode: (mode: WorkspaceMode) => void;
   onPrefetchMode?: (mode: WorkspaceMode) => void;
   dueCount: number;
+  todayQuotaMet?: boolean;
 }
 
 const FLOW_STAGE_IDS: readonly WorkspaceMode[] = ['read', 'daily', 'whiteboard', 'memory', 'lexicon'];
@@ -17,9 +18,11 @@ export function FloatingLearningDock({
   onMode,
   onPrefetchMode,
   dueCount,
+  todayQuotaMet = false,
 }: FloatingLearningDockProps) {
   const locale = useUiLocale();
   const stageCopy = GOLDEN_PATH_COPY[locale].stages;
+  const topbarCopy = GOLDEN_PATH_COPY[locale].topbar;
 
   return (
     <nav className="floating-dock" aria-label={GOLDEN_PATH_COPY[locale].topbar.navAria}>
@@ -45,9 +48,17 @@ export function FloatingLearningDock({
               >
                 <Icon size={15} strokeWidth={1.75} />
                 <span className="floating-dock-label">{label}</span>
-                {cnt !== null && (
+                {cnt !== null ? (
                   <span className="floating-dock-cnt num is-due">{fmtCompactCount(cnt)}</span>
-                )}
+                ) : stageId === 'memory' && todayQuotaMet ? (
+                  <span
+                    className="floating-dock-cnt is-done"
+                    title={topbarCopy.todayGoalDoneAria}
+                    aria-label={topbarCopy.todayGoalDoneAria}
+                  >
+                    ✓
+                  </span>
+                ) : null}
               </button>
             );
           })}

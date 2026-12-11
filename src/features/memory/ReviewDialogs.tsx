@@ -16,6 +16,8 @@ import type {
 } from '../../../shared/miniSystem.ts';
 import type { FinalDrillEntry, Sm18IntervalChoice } from '../../../shared/supermemo18.ts';
 import type { Card, Topic } from '../../../shared/types.ts';
+import { DAILY_QUOTA_PRESETS, type DailyQuotaOption } from '../../app/todayFlowModel.ts';
+import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import { DURATION_MS, usePresence } from '../../ui/motion.ts';
 import { Stepper } from '../../ui/Stepper.tsx';
 import {
@@ -71,7 +73,7 @@ export function ReviewIntervalPicker({
     >
       <div className="sm18-interval-head">
         <span>
-          <strong>您想选哪个复习间隔？</strong>（非破坏性重排，保持记忆稳定度）
+          <strong>选择下次复习时间</strong>（不重置已有进度）
           {activeDrillEntry ? ` · 演练第 ${activeDrillEntry.attempts} 轮` : ''}
         </span>
         <button
@@ -126,6 +128,10 @@ export function ReviewIntervalPicker({
 
 export interface ReviewAdvancedPopoverProps {
   open: boolean;
+  dailyQuota: DailyQuotaOption;
+  continueBeyondQuota: boolean;
+  onChangeDailyQuota: (quota: number) => void;
+  onToggleContinueBeyondQuota: (next: boolean) => void;
   drillMode: DrillMode;
   sessionDrillCount: number;
   horizonSec: number;
@@ -163,6 +169,10 @@ export interface ReviewAdvancedPopoverProps {
 
 export function ReviewAdvancedPopover({
   open,
+  dailyQuota,
+  continueBeyondQuota,
+  onChangeDailyQuota,
+  onToggleContinueBeyondQuota,
   drillMode,
   sessionDrillCount,
   horizonSec,
@@ -197,6 +207,7 @@ export function ReviewAdvancedPopover({
   onOpenEngineSettings,
   onClose,
 }: ReviewAdvancedPopoverProps) {
+  const memCopy = useWorkspaceCopy().memory;
   const presence = usePresence(open, DURATION_MS.exit);
   if (!presence.mounted) return null;
 
@@ -209,9 +220,39 @@ export function ReviewAdvancedPopover({
     >
       <section className="mem-adv-group">
         <div className="mem-adv-group-head">
-          <span className="mem-adv-group-title">队列与时间视野</span>
+          <span className="mem-adv-group-title">今日目标与复习模式</span>
         </div>
-        <div className="mem-adv-seg" role="group" aria-label="训练队列模式">
+
+        <div className="mem-adv-subrow">
+          <span className="mem-adv-sublabel">{memCopy.dailyGoalLabel}</span>
+          <div className="mem-adv-seg is-compact mono tabular-nums" role="group" aria-label={memCopy.dailyGoalLabel}>
+            {DAILY_QUOTA_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                data-quota-preset={preset}
+                className={dailyQuota === preset ? 'is-on' : ''}
+                onClick={() => onChangeDailyQuota(preset)}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          className={`mem-adv-toggle-row${continueBeyondQuota ? ' is-on' : ''}`}
+          aria-pressed={continueBeyondQuota}
+          onClick={() => onToggleContinueBeyondQuota(!continueBeyondQuota)}
+        >
+          <span className="mem-adv-toggle-left">
+            <span>{memCopy.continueToggleLabel}</span>
+          </span>
+          <span className="mono mem-hover-state">{continueBeyondQuota ? '已开启' : '关闭'}</span>
+        </button>
+
+        <div className="mem-adv-seg" role="group" aria-label="复习模式">
           <button
             type="button"
             className={drillMode === 'stream' ? 'is-on' : ''}
@@ -220,7 +261,7 @@ export function ReviewAdvancedPopover({
               onClose();
             }}
           >
-            实时流
+            今日复习
           </button>
           <button
             type="button"
@@ -245,8 +286,8 @@ export function ReviewAdvancedPopover({
         </div>
 
         <div className="mem-adv-subrow">
-          <span className="mem-adv-sublabel">时间推演</span>
-          <div className="mem-adv-seg is-compact mono tabular-nums" role="group" aria-label="时间视野">
+          <span className="mem-adv-sublabel">提前预习</span>
+          <div className="mem-adv-seg is-compact mono tabular-nums" role="group" aria-label="预习时间范围">
             {HORIZONS.map((h) => (
               <button
                 key={h.sec}
@@ -262,8 +303,8 @@ export function ReviewAdvancedPopover({
 
         {drillMode === 'stream' && !isCustomCardScope && (
           <div className="mem-adv-subrow">
-            <span className="mem-adv-sublabel">学习流构成</span>
-            <div className="mem-adv-seg is-compact" role="group" aria-label="学习流构成">
+            <span className="mem-adv-sublabel">复习内容</span>
+            <div className="mem-adv-seg is-compact" role="group" aria-label="复习内容">
               <button
                 type="button"
                 className={streamMixMode === 'cards' ? 'is-on' : ''}
@@ -276,7 +317,7 @@ export function ReviewAdvancedPopover({
                 className={streamMixMode === 'mixed' ? 'is-on' : ''}
                 onClick={() => onChangeMixMode('mixed')}
               >
-                混合流
+                混合复习
               </button>
               <button
                 type="button"
@@ -310,7 +351,7 @@ export function ReviewAdvancedPopover({
 
       <section className="mem-adv-group">
         <div className="mem-adv-group-head">
-          <span className="mem-adv-group-title">本卡与队列干预</span>
+          <span className="mem-adv-group-title">当前卡片与排期</span>
         </div>
         <div className="mem-adv-actions-grid">
           <button
@@ -359,7 +400,7 @@ export function ReviewAdvancedPopover({
             }}
           >
             <RotateCcw size={12} strokeWidth={1.75} />
-            <span>重置履历</span>
+            <span>重置学习记录</span>
           </button>
           <button
             type="button"
@@ -370,7 +411,7 @@ export function ReviewAdvancedPopover({
             }}
           >
             <ListFilter size={12} strokeWidth={1.75} />
-            <span>队列编排与摊平</span>
+            <span>排序与分散排期</span>
           </button>
           <button
             type="button"
@@ -397,14 +438,14 @@ export function ReviewAdvancedPopover({
             className={gradeMode === 'binary' ? 'is-on' : ''}
             onClick={() => onSelectGradeMode('binary')}
           >
-            极简二档
+            简洁二档
           </button>
           <button
             type="button"
             className={gradeMode === 'classic' ? 'is-on' : ''}
             onClick={() => onSelectGradeMode('classic')}
           >
-            四档精细 1–4
+            精细四档 1–4
           </button>
         </div>
 
@@ -485,7 +526,7 @@ export function ReviewAdvancedPopover({
       <section className="mem-adv-group is-footer">
         <div className="mem-adv-retention-row">
           <span className="mem-adv-retention-val mono tabular-nums">
-            目标保留率 R*：<strong>{retentionPct}%</strong>
+            目标记住率：<strong>{retentionPct}%</strong>
           </span>
           {onOpenEngineSettings && (
             <button

@@ -163,12 +163,16 @@ export function ReviewStage(props: ReviewStageProps) {
     isSpeaking: session.isSpeaking,
   });
 
-  const { dualTrack } = session;
+  const { dualTrack, todayFlow } = session;
 
   return (
     <div className={`mem-stream-shell${chrome.focusScreen ? ' is-mini-focus-screen' : ''}`}>
       <ReviewProgressHairline
-        blueCompletedPct={dualTrack.blueCompletedPct}
+        blueCompletedPct={
+          todayFlow.todayFlowActive && !todayFlow.continueBeyondQuota
+            ? todayFlow.quotaProgressPct
+            : dualTrack.blueCompletedPct
+        }
         redDrillPct={dualTrack.redDrillPct}
       />
 
@@ -201,6 +205,11 @@ export function ReviewStage(props: ReviewStageProps) {
               onEnterFocusScreen={chrome.enterFocusScreen}
               onExitFocusScreen={() => chrome.setFocusScreen(false)}
               dualTrackRemaining={dualTrack.totalRemaining}
+              todayFlow={todayFlow}
+              dailyQuota={session.dailyQuota}
+              continueBeyondQuota={session.continueBeyondQuota}
+              onChangeDailyQuota={session.setDailyQuota}
+              onToggleContinueBeyondQuota={session.setContinueBeyondQuota}
               reviewScope={reviewScope}
               onClearScope={onClearScope}
               nonDefaultModePill={nonDefaultModePill}
@@ -294,6 +303,9 @@ export function ReviewStage(props: ReviewStageProps) {
               effectiveMixMode={session.effectiveMixMode}
               sessionReviewed={session.sessionReviewed}
               todayReviewsCompleted={todayReviewsCompleted}
+              todayFlow={todayFlow}
+              viewingHistory={session.viewingHistory}
+              onContinueBeyondQuota={() => session.setContinueBeyondQuota(true)}
               horizonSec={horizonSec}
               reviewScope={reviewScope}
               focusScreen={chrome.focusScreen}
@@ -416,7 +428,7 @@ export function ReviewStage(props: ReviewStageProps) {
         sessionDrillCount={session.sessionDrillEntries.length}
         onChangeStrategy={(next) => {
           session.setFormationStrategy(next);
-          toast('已切换待学习列阵顺序');
+          toast('已调整复习顺序');
         }}
         onJumpToCard={(card) => {
           session.setHistoryStack((prev) => ({ ...prev, cursor: -1 }));

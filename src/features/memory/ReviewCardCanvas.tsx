@@ -20,6 +20,7 @@ import type { Rule20LintReport } from '../../../shared/supermemo18.ts';
 import type { Card, CardRatingPreview, ReviewRating, Topic } from '../../../shared/types.ts';
 import type { ElementParametersTarget } from '../../app/ElementParametersDialog.tsx';
 import type { MoveElementTarget } from '../../app/MoveElementDialog.tsx';
+import type { TodayFlowState } from '../../app/todayFlowModel.ts';
 import type { ReviewScope, WorkspaceMode } from '../../app/useStore.ts';
 import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import type { RecallDiffResult } from '../../lib/moduleEnhancements.ts';
@@ -113,6 +114,9 @@ export interface ReviewCardCanvasProps {
   effectiveMixMode: UnifiedStreamMode;
   sessionReviewed: number;
   todayReviewsCompleted: number;
+  todayFlow: TodayFlowState;
+  viewingHistory: boolean;
+  onContinueBeyondQuota: () => void;
   horizonSec: number;
   reviewScope: ReviewScope | null;
   focusScreen: boolean;
@@ -157,6 +161,63 @@ export interface ReviewCardCanvasProps {
   onNavigate: (mode: WorkspaceMode) => void;
 }
 
+function TodayFlowCompleteCard({ props }: { props: ReviewCardCanvasProps }) {
+  const memCopy = useWorkspaceCopy().memory;
+  const { todayFlow } = props;
+  const showDrillBtn = props.drillMode === 'stream' && props.sessionDrillCount > 0;
+  const hasRemaining = Boolean(props.activeCard || props.activeTopicItem);
+  return (
+    <div className="mem-empty-card mem-today-complete is-card-enter" data-today-flow-complete="true">
+      <EmptyState
+        compact
+        icon={<CompletionCheckmark size={34} />}
+        title={memCopy.todayGoalTitle}
+        description={
+          <>
+            {memCopy.todayGoalDesc(todayFlow.effectiveTodayCompleted)}
+            {todayFlow.backlogHiddenCount > 0 && (
+              <span className="mem-calm-backlog-note">
+                {memCopy.todayGoalBacklogNote(todayFlow.backlogHiddenCount)}
+              </span>
+            )}
+          </>
+        }
+        actions={
+          <>
+            {hasRemaining && (
+              <button
+                type="button"
+                className="btn"
+                data-continue-beyond-quota="true"
+                onClick={props.onContinueBeyondQuota}
+              >
+                {memCopy.continueBeyondQuota}
+              </button>
+            )}
+            {showDrillBtn && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void props.onSelectDrillMode('final_drill')}
+              >
+                <Target size={13} strokeWidth={1.75} />
+                <span>进入错题巩固 ({props.sessionDrillCount})</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-solid"
+              onClick={() => props.onNavigate('read')}
+            >
+              {memCopy.backToRead}
+            </button>
+          </>
+        }
+      />
+    </div>
+  );
+}
+
 function ReviewEmptyCard({ props }: { props: ReviewCardCanvasProps }) {
   const memCopy = useWorkspaceCopy().memory;
   const showDrillBtn = props.drillMode === 'stream' && props.sessionDrillCount > 0;
@@ -182,9 +243,9 @@ function ReviewEmptyCard({ props }: { props: ReviewCardCanvasProps }) {
           <>
             今日已完成{' '}
             <strong className="mono">{Math.max(props.todayReviewsCompleted, props.sessionReviewed)}</strong>{' '}
-            次回忆调度
+            次复习
             {props.horizonSec === 0
-              ? '，可以推演 +1d 提前预习明日曲线，或回到精读台继续渐进蒸馏。'
+              ? '，可以提前预习明天的内容，或回到精读台继续阅读。'
               : '。'}
           </>
         }
@@ -277,7 +338,7 @@ function ReviewCardHeader({ props, card }: { props: ReviewCardCanvasProps; card:
       <div className="mem-card-badges">
         {props.revealed && card.reps > 0 && (
           <span className="mem-card-meta-inline mem-micro-desktop-only mono">
-            稳定度 {fmtCompactInterval(card.stability)} · 难度{' '}
+            已巩固 {fmtCompactInterval(card.stability)} · 难度{' '}
             {card.difficulty !== null ? card.difficulty.toFixed(1) : '-'}
           </span>
         )}
@@ -285,11 +346,11 @@ function ReviewCardHeader({ props, card }: { props: ReviewCardCanvasProps; card:
           <button
             type="button"
             className="btn btn-sm mem-leech-triage-btn"
-            title="启动顽固卡诊疗工作流（拆分 / 重述 / 暂停）"
+            title="优化较难卡片（拆分 / 重写 / 暂停）"
             onClick={() => props.onSetTriageCard(card)}
           >
             <AlertTriangle size={12} strokeWidth={1.75} />
-            <span className="tabular-nums">顽固卡诊疗 ({card.lapses}忘)</span>
+            <span className="tabular-nums">难题优化 ({card.lapses}次遗忘)</span>
           </button>
         )}
         {props.revealed && (
@@ -297,9 +358,9 @@ function ReviewCardHeader({ props, card }: { props: ReviewCardCanvasProps; card:
             className={`mem-recall-readout mono${
               props.currentRecall !== null && props.currentRecall < props.retention ? ' is-low' : ''
             }`}
-            title={props.isRwkv ? 'RWKV 实时回忆概率 R(t)' : 'FSRS-6 实时回忆概率 R(t)'}
+            title="预计记住概率"
           >
-            回忆率 {card.reps === 0 ? '新卡' : pct(props.currentRecall)}
+            记忆度 {card.reps === 0 ? '新卡' : pct(props.currentRecall)}
           </span>
         )}
 
@@ -327,18 +388,18 @@ function ReviewCardHeader({ props, card }: { props: ReviewCardCanvasProps; card:
               {Boolean(card.note_id) &&
                 renderMenuBtn(<FileText size={13} strokeWidth={1.75} />, '查看笔记', () => props.onOpenNote(card.note_id!))}
               {renderMenuBtn(<Pencil size={13} strokeWidth={1.75} />, '编辑卡片', () => props.onSetEditingCard(card), { kbd: 'Q' })}
-              {renderMenuBtn(<SlidersHorizontal size={13} strokeWidth={1.75} />, '元素参数', () => props.onSetParamsTarget({ kind: 'card', card }), { kbd: '⌃⇧P' })}
+              {renderMenuBtn(<SlidersHorizontal size={13} strokeWidth={1.75} />, '调整复习计划', () => props.onSetParamsTarget({ kind: 'card', card }), { kbd: '⌃⇧P' })}
               {renderMenuBtn(
                 <FolderTree size={13} strokeWidth={1.75} />,
-                '移动卡片节点',
+                '移动到其他文件夹',
                 () => props.onSetMoveTarget({ kind: 'card', id: card.id, title: buildCardMoveTitle(card), currentParentId: card.topic_id }),
                 { kbd: '⇧⌃V' },
               )}
               <hr className="mem-row-menu-sep" />
-              {renderMenuBtn(<TrendingUp size={13} strokeWidth={1.75} />, '遗忘曲线与洞察', () => props.onSelectInsightTab('curve'))}
-              {renderMenuBtn(<CalendarClock size={13} strokeWidth={1.75} />, '自选间隔重排', props.onToggleIntervalPicker, { kbd: 'J', disabled: props.submitting })}
+              {renderMenuBtn(<TrendingUp size={13} strokeWidth={1.75} />, '记忆曲线与洞察', () => props.onSelectInsightTab('curve'))}
+              {renderMenuBtn(<CalendarClock size={13} strokeWidth={1.75} />, '自选下次复习时间', props.onToggleIntervalPicker, { kbd: 'J', disabled: props.submitting })}
               {card.reps > 0 &&
-                renderMenuBtn(<RotateCcw size={13} strokeWidth={1.75} />, '重置履历', props.onOpenResetConfirm, { danger: true, disabled: props.submitting || props.scheduling })}
+                renderMenuBtn(<RotateCcw size={13} strokeWidth={1.75} />, '重置学习记录', props.onOpenResetConfirm, { danger: true, disabled: props.submitting || props.scheduling })}
             </UiPopoverContent>
           </UiPopover>
         </div>
@@ -376,11 +437,11 @@ function ReviewCardBack({ props, card }: { props: ReviewCardCanvasProps; card: C
       {firstLintIssue !== null && (
         <div className="sm18-lint-inline">
           <span className="sm18-lint-inline-copy">
-            <strong>制卡优化建议 · 规则 #{firstLintIssue.ruleNumber}</strong>{' '}
+            <strong>卡片优化建议 #{firstLintIssue.ruleNumber}</strong>{' '}
             {firstLintIssue.ruleTitle}：{firstLintIssue.message}
           </span>
           <button type="button" className="btn-link" onClick={() => props.onSetTriageCard(card)}>
-            诊疗拆卡 ↗
+            拆分优化 ↗
           </button>
         </div>
       )}
@@ -391,6 +452,10 @@ function ReviewCardBack({ props, card }: { props: ReviewCardCanvasProps; card: C
 export function ReviewCardCanvas(props: ReviewCardCanvasProps) {
   if (props.streamLoading && !props.activeCard && !props.activeTopicItem) {
     return <FlashcardSkeleton />;
+  }
+
+  if (!props.viewingHistory && !props.pinnedCard && props.todayFlow.showCalmCompletion) {
+    return <TodayFlowCompleteCard props={props} />;
   }
 
   if (props.activeTopicItem) {

@@ -378,6 +378,7 @@
 .guest-preview-drawer-head,.guest-preview-drawer-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .guest-preview-drawer-note{font-size:var(--text-xs);color:var(--ink-3)}
 .guest-preview-textarea{width:100%;min-height:76px;padding:8px 10px;border-radius:var(--r-sm);border:var(--b);background:var(--bg-surface);color:var(--ink-1);font-size:var(--text-sm);resize:vertical}
+.topbar-nav-cnt.is-done,.floating-dock-cnt.is-done{color:var(--jade);font-weight:600}
 @keyframes ui-drawer-in{from{opacity: 0.65;transform: translate3d(-100%, 0, 0)}to{opacity: 1;transform: translate3d(0, 0, 0)}}
 @keyframes ui-drawer-out{from{opacity: 1;transform: translate3d(0, 0, 0)}to{opacity: 0.65;transform: translate3d(-100%, 0, 0)}}
 @media (hover:hover) and (pointer:fine), (hover:none) and (pointer:none) and (min-width:1025px){.topbar.is-quiet-mode :is(.topbar-search-btn,.topbar-quiet-btn,.btn-capture){opacity:0.9}.topbar.is-quiet-mode:hover .topbar-search-btn,.topbar.is-quiet-mode:hover .topbar-quiet-btn,.topbar.is-quiet-mode:hover .btn-capture,.topbar.is-quiet-mode:focus-within .topbar-search-btn,.topbar.is-quiet-mode:focus-within .topbar-quiet-btn,.topbar.is-quiet-mode:focus-within .btn-capture{opacity:1}.app-shell.is-reading-scrolled .topbar{opacity:0.22}.app-shell.is-reading-scrolled .topbar:hover,.app-shell.is-reading-scrolled .topbar:focus-within{opacity:1}}

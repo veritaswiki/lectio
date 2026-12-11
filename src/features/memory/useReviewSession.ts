@@ -16,6 +16,7 @@ import type {
 import { api } from '../../api/client.ts';
 import { isOfflineDegradedError } from '../../api/http.ts';
 import { computeAuthoritativeReviewCount } from '../../app/appRuntimeUtils.ts';
+import { computeTodayFlowState } from '../../app/todayFlowModel.ts';
 import { useReviewPrefs } from '../../app/useReviewPrefs.ts';
 import { getUiLocale, GOLDEN_PATH_COPY } from '../../lib/i18n.ts';
 import { diffRecallAnswer } from '../../lib/moduleEnhancements.ts';
@@ -56,8 +57,18 @@ export function useReviewSession({
   const [subsetQueue, setSubsetQueue] = useState<Card[]>([]);
   const [intervalPickerOpen, setIntervalPickerOpen] = useState(false);
 
-  const { gradeMode, streamMixMode, cardsPerTopic, setGradeMode, setStreamMixMode, setCardsPerTopic } =
-    useReviewPrefs();
+  const {
+    gradeMode,
+    streamMixMode,
+    cardsPerTopic,
+    dailyQuota,
+    continueBeyondQuota,
+    setGradeMode,
+    setStreamMixMode,
+    setCardsPerTopic,
+    setDailyQuota,
+    setContinueBeyondQuota,
+  } = useReviewPrefs();
 
   const [historyStack, setHistoryStack] = useState<ReviewHistoryStack>(() =>
     createReviewHistoryStack(),
@@ -116,7 +127,6 @@ export function useReviewSession({
     if (closePicker) setIntervalPickerOpen(false);
   }, []);
 
-  // Load Saved Smart Subset, 2-hop Neural Review, or Branch Random Test queue
   useEffect(() => {
     const kind = reviewScope?.kind;
     if (!kind || kind === 'branch') {
@@ -576,6 +586,21 @@ export function useReviewSession({
     [authoritativeCounts.cardRemaining, authoritativeCounts.topicRemaining, sessionDrillEntries.length, sessionReviewed],
   );
 
+  const todayFlow = useMemo(
+    () =>
+      computeTodayFlowState({
+        todayCompleted: todayReviewsCompleted,
+        sessionReviewed,
+        rawDueCount: dualTrack.totalRemaining,
+        dailyQuota,
+        continueBeyondQuota,
+        isCustomScope: Boolean(reviewScope),
+        horizonSec,
+        drillMode,
+      }),
+    [continueBeyondQuota, dailyQuota, drillMode, dualTrack.totalRemaining, horizonSec, reviewScope, sessionReviewed, todayReviewsCompleted],
+  );
+
   const sessionTelemetry = useMemo(
     () =>
       buildSessionTelemetry({
@@ -601,7 +626,8 @@ export function useReviewSession({
     drillMode, setDrillMode, setDrillQueue, sessionDrillEntries, baseQueue,
     activeTopicItem, activeCard, viewingHistory, effectiveMixMode, isCustomCardScope,
     topicTitleById, topicBodyCache, topicActionBusy, sourceTopicTitle, currentRecall,
-    isRwkv, insightCards, dualTrack, sessionTelemetry, activeDrillEntry,
+    isRwkv, insightCards, dualTrack, todayFlow, dailyQuota, continueBeyondQuota,
+    setDailyQuota, setContinueBeyondQuota, sessionTelemetry, activeDrillEntry,
     activeCard20Rules, activeIntervalChoices, recallDiff, effectiveCanUndo, pressedRating,
     gradeMode, streamMixMode, cardsPerTopic, historyStack, setHistoryStack,
     formationStrategy, setFormationStrategy, autoSpeak, setAutoSpeak, isSpeaking,

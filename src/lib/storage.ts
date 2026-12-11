@@ -31,6 +31,8 @@ export const STORAGE_KEYS = {
   ffWhiteboard: 'lectio:ff:whiteboard',
   activeWhiteboardId: 'symbiote.v2.activeWhiteboardId',
   uiLocale: 'lectio.v1.locale',
+  dailyReviewQuota: 'lectio.v1.dailyReviewQuota',
+  todayFlowExtraDate: 'lectio.v1.todayFlowExtraDate',
   ffOutliner: 'lectio:ff:outliner',
   ffTagDb: 'lectio:ff:tagdb',
 } as const;
