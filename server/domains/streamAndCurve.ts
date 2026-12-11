@@ -1,9 +1,13 @@
 import { DAY_MS } from '../../shared/constants.ts';
 import type { Card, CurveComparison, StreamQueuePayload } from '../../shared/types.ts';
 import type { StoreContext } from '../db/context.ts';
-import type { CardRow, TopicPriorityRow } from '../db/rows.ts';
+import { mapJoinedCardRow, type CardRow } from '../db/rows.ts';
 import { NotFoundError } from '../errors.ts';
 import { getFsrsKernel } from '../scheduler/fsrsAdapter.ts';
+import {
+  selectJoinedCardsByIdMap,
+  selectTopicPriorityMap,
+} from './cardsQueryService.ts';
 import {
   effectiveRecall,
   listCardsWithLiveRecall,
@@ -48,19 +52,10 @@ export async function buildCompactFsrsStreamFast(
   const includeUnseen = opts?.includeUnseen ?? true;
   const scopeIds = opts?.scopeTopicId ? topicScopeIds(ctx, opts.scopeTopicId) : null;
 
-  const compactCards = selectCompactCards(ctx);
+  const revision = ctx.cacheRevision();
+  const compactCards = selectCompactCards(ctx, revision);
   const totalCards = compactCards.length;
-
-  let topicPriority: ReadonlyMap<string, number>;
-  if (opts?.topicPriorityMap) {
-    topicPriority = opts.topicPriorityMap;
-  } else {
-    const map = new Map<string, number>();
-    for (const row of ctx.queryAll<TopicPriorityRow>('SELECT id, priority FROM topics')) {
-      map.set(String(row.id), Number(row.priority));
-    }
-    topicPriority = map;
-  }
+  const topicPriority = opts?.topicPriorityMap ?? selectTopicPriorityMap(ctx, revision);
 
   const kernel = getFsrsKernel(ctx.engine.fsrsEngine);
   const invDayMs = 1 / DAY_MS;
@@ -146,6 +141,119 @@ export async function buildCompactFsrsStreamFast(
  * Bit-for-bit identical scores, counts, and cognitive-flow ordering to `buildStreamPayload`
  * with `streamLimit`, at ~250× lower CPU and ~600× smaller memory/wire footprint.
  */
+interface RecallCand {
+  id: string;
+  sortRecall: number;
+  actualRecall: number | null;
+  numId: number;
+}
+
+interface UnseenCand {
+  id: string;
+  prio: number;
+  created: number;
+  numId: number;
+}
+
+function isBetterRecall(a: RecallCand, b: RecallCand): boolean {
+  return a.sortRecall !== b.sortRecall ? a.sortRecall < b.sortRecall : a.numId < b.numId;
+}
+
+function isBetterUnseen(a: UnseenCand, b: UnseenCand): boolean {
+  return a.prio !== b.prio
+    ? a.prio > b.prio
+    : a.created !== b.created
+      ? a.created < b.created
+      : a.numId < b.numId;
+}
+
+function pushTopKRecall(
+  heap: RecallCand[],
+  id: string,
+  sortRecall: number,
+  actualRecall: number | null,
+  numId: number,
+  k: number,
+): void {
+  const n = heap.length;
+  if (n >= k) {
+    const root = heap[0]!;
+    if (sortRecall > root.sortRecall || (sortRecall === root.sortRecall && numId >= root.numId)) {
+      return;
+    }
+    heap[0] = { id, sortRecall, actualRecall, numId };
+    let idx = 0;
+    while (true) {
+      const left = idx * 2 + 1;
+      const right = left + 1;
+      let worst = idx;
+      if (left < n && isBetterRecall(heap[worst]!, heap[left]!)) worst = left;
+      if (right < n && isBetterRecall(heap[worst]!, heap[right]!)) worst = right;
+      if (worst === idx) break;
+      const tmp = heap[idx]!;
+      heap[idx] = heap[worst]!;
+      heap[worst] = tmp;
+      idx = worst;
+    }
+    return;
+  }
+  heap.push({ id, sortRecall, actualRecall, numId });
+  let idx = n;
+  while (idx > 0) {
+    const parent = (idx - 1) >> 1;
+    if (!isBetterRecall(heap[parent]!, heap[idx]!)) break;
+    const tmp = heap[parent]!;
+    heap[parent] = heap[idx]!;
+    heap[idx] = tmp;
+    idx = parent;
+  }
+}
+
+function pushTopKUnseen(
+  heap: UnseenCand[],
+  id: string,
+  prio: number,
+  created: number,
+  numId: number,
+  k: number,
+): void {
+  const n = heap.length;
+  if (n >= k) {
+    const root = heap[0]!;
+    if (
+      prio < root.prio ||
+      (prio === root.prio && (created > root.created || (created === root.created && numId >= root.numId)))
+    ) {
+      return;
+    }
+    heap[0] = { id, prio, created, numId };
+    let idx = 0;
+    while (true) {
+      const left = idx * 2 + 1;
+      const right = left + 1;
+      let worst = idx;
+      if (left < n && isBetterUnseen(heap[worst]!, heap[left]!)) worst = left;
+      if (right < n && isBetterUnseen(heap[worst]!, heap[right]!)) worst = right;
+      if (worst === idx) break;
+      const tmp = heap[idx]!;
+      heap[idx] = heap[worst]!;
+      heap[worst] = tmp;
+      idx = worst;
+    }
+    return;
+  }
+  heap.push({ id, prio, created, numId });
+  let idx = n;
+  while (idx > 0) {
+    const parent = (idx - 1) >> 1;
+    if (!isBetterUnseen(heap[parent]!, heap[idx]!)) break;
+    const tmp = heap[parent]!;
+    heap[parent] = heap[idx]!;
+    heap[idx] = tmp;
+    idx = parent;
+  }
+}
+
 export async function buildWindowedFsrsStreamFast(
   ctx: StoreContext,
   queryTimestampMs: number,
@@ -166,79 +274,13 @@ export async function buildWindowedFsrsStreamFast(
   const stableLimit = Math.min(60, limit);
   const scopeIds = opts.scopeTopicId ? topicScopeIds(ctx, opts.scopeTopicId) : null;
 
-  const compactCards = selectCompactCards(ctx);
+  const revision = ctx.cacheRevision();
+  const compactCards = selectCompactCards(ctx, revision);
   const totalCards = compactCards.length;
-
-  let topicPriority: ReadonlyMap<string, number>;
-  if (opts.topicPriorityMap) {
-    topicPriority = opts.topicPriorityMap;
-  } else {
-    const map = new Map<string, number>();
-    for (const row of ctx.queryAll<TopicPriorityRow>('SELECT id, priority FROM topics')) {
-      map.set(String(row.id), Number(row.priority));
-    }
-    topicPriority = map;
-  }
+  const topicPriority = opts.topicPriorityMap ?? selectTopicPriorityMap(ctx, revision);
 
   const kernel = getFsrsKernel(ctx.engine.fsrsEngine);
   const invDayMs = 1 / DAY_MS;
-
-  // Bounded max-heap helper: keeps the K smallest items according to `isBetter(a, b)`
-  // (meaning root = worst item in the heap, evicted whenever a better candidate arrives).
-  const pushTopK = <T>(heap: T[], item: T, k: number, isBetter: (a: T, b: T) => boolean) => {
-    if (heap.length < k) {
-      heap.push(item);
-      let idx = heap.length - 1;
-      while (idx > 0) {
-        const parent = (idx - 1) >> 1;
-        // Max-heap on "worse": parent must be worse than child
-        if (!isBetter(heap[parent]!, heap[idx]!)) break;
-        const tmp = heap[parent]!;
-        heap[parent] = heap[idx]!;
-        heap[idx] = tmp;
-        idx = parent;
-      }
-      return;
-    }
-    // Only replace root if `item` is strictly better than the worst element at heap[0]
-    if (!isBetter(item, heap[0]!)) return;
-    heap[0] = item;
-    let idx = 0;
-    const n = heap.length;
-    while (true) {
-      const left = idx * 2 + 1;
-      const right = left + 1;
-      let worst = idx;
-      if (left < n && isBetter(heap[worst]!, heap[left]!)) worst = left;
-      if (right < n && isBetter(heap[worst]!, heap[right]!)) worst = right;
-      if (worst === idx) break;
-      const tmp = heap[idx]!;
-      heap[idx] = heap[worst]!;
-      heap[worst] = tmp;
-      idx = worst;
-    }
-  };
-
-  interface RecallCand {
-    id: string;
-    recall: number;
-    numId: number;
-  }
-  interface UnseenCand {
-    id: string;
-    prio: number;
-    created: number;
-    numId: number;
-  }
-
-  const isBetterRecall = (a: RecallCand, b: RecallCand): boolean =>
-    a.recall !== b.recall ? a.recall < b.recall : a.numId < b.numId;
-  const isBetterUnseen = (a: UnseenCand, b: UnseenCand): boolean =>
-    a.prio !== b.prio
-      ? a.prio > b.prio
-      : a.created !== b.created
-        ? a.created < b.created
-        : a.numId < b.numId;
 
   const urgentHeap: RecallCand[] = [];
   const unseenHeap: UnseenCand[] = [];
@@ -255,12 +297,7 @@ export async function buildWindowedFsrsStreamFast(
     if (r.reps === 0) {
       unseenCount += 1;
       const prio = r.topic_id ? (topicPriority.get(r.topic_id) ?? 50) : 50;
-      pushTopK(
-        unseenHeap,
-        { id: r.id, prio, created: r.created_at, numId: r.numeric_id },
-        limit,
-        isBetterUnseen,
-      );
+      pushTopKUnseen(unseenHeap, r.id, prio, r.created_at, r.numeric_id, limit);
       continue;
     }
 
@@ -273,19 +310,16 @@ export async function buildWindowedFsrsStreamFast(
 
     if (recall !== null && recall < targetRetention) {
       urgentCount += 1;
-      pushTopK(urgentHeap, { id: r.id, recall, numId: r.numeric_id }, limit, isBetterRecall);
+      pushTopKRecall(urgentHeap, r.id, recall, recall, r.numeric_id, limit);
     } else {
       stableCount += 1;
-      pushTopK(
-        stableHeap,
-        { id: r.id, recall: recall ?? 1, numId: r.numeric_id },
-        stableLimit,
-        isBetterRecall,
-      );
+      pushTopKRecall(stableHeap, r.id, recall ?? 1, recall, r.numeric_id, stableLimit);
     }
   }
 
-  urgentHeap.sort((a, b) => (a.recall !== b.recall ? a.recall - b.recall : a.numId - b.numId));
+  urgentHeap.sort((a, b) =>
+    a.sortRecall !== b.sortRecall ? a.sortRecall - b.sortRecall : a.numId - b.numId,
+  );
   unseenHeap.sort((a, b) =>
     a.prio !== b.prio
       ? b.prio - a.prio
@@ -293,35 +327,33 @@ export async function buildWindowedFsrsStreamFast(
         ? a.created - b.created
         : a.numId - b.numId,
   );
-  stableHeap.sort((a, b) => (a.recall !== b.recall ? a.recall - b.recall : a.numId - b.numId));
+  stableHeap.sort((a, b) =>
+    a.sortRecall !== b.sortRecall ? a.sortRecall - b.sortRecall : a.numId - b.numId,
+  );
 
   const neededIds: string[] = [];
   for (let i = 0; i < urgentHeap.length; i += 1) neededIds.push(urgentHeap[i]!.id);
   for (let i = 0; i < unseenHeap.length; i += 1) neededIds.push(unseenHeap[i]!.id);
   for (let i = 0; i < stableHeap.length; i += 1) neededIds.push(stableHeap[i]!.id);
 
-  const hydrated =
-    neededIds.length > 0 ? await listCardsWithLiveRecall(ctx, queryTimestampMs, neededIds) : [];
-  const byId = new Map<string, Card>();
-  for (let i = 0; i < hydrated.length; i += 1) {
-    const c = hydrated[i]!;
-    byId.set(c.id, c);
-  }
+  const joinedById = selectJoinedCardsByIdMap(ctx, neededIds, revision);
 
   const urgentCards: Card[] = [];
   for (let i = 0; i < urgentHeap.length; i += 1) {
-    const card = byId.get(urgentHeap[i]!.id);
-    if (card) urgentCards.push(card);
+    const cand = urgentHeap[i]!;
+    const row = joinedById.get(cand.id);
+    if (row) urgentCards.push(mapJoinedCardRow(row, cand.actualRecall, undefined));
   }
   const unseenCards: Card[] = [];
   for (let i = 0; i < unseenHeap.length; i += 1) {
-    const card = byId.get(unseenHeap[i]!.id);
-    if (card) unseenCards.push(card);
+    const row = joinedById.get(unseenHeap[i]!.id);
+    if (row) unseenCards.push(mapJoinedCardRow(row, null, undefined));
   }
   const stableCards: Card[] = [];
   for (let i = 0; i < stableHeap.length; i += 1) {
-    const card = byId.get(stableHeap[i]!.id);
-    if (card) stableCards.push(card);
+    const cand = stableHeap[i]!;
+    const row = joinedById.get(cand.id);
+    if (row) stableCards.push(mapJoinedCardRow(row, cand.actualRecall, undefined));
   }
 
   const streamQueue = sortDueCardsForCognitiveFlow({
@@ -331,7 +363,8 @@ export async function buildWindowedFsrsStreamFast(
     targetRetention,
     topicPriorityMap: topicPriority,
     queryTimestampMs,
-  }).slice(0, limit);
+    resultLimit: limit,
+  });
 
   return {
     totalCards,
@@ -378,16 +411,7 @@ export function buildStreamPayload(
 
   const scopeIds = opts?.scopeTopicId ? topicScopeIds(ctx, opts.scopeTopicId) : null;
 
-  let topicPriority: ReadonlyMap<string, number>;
-  if (opts?.topicPriorityMap) {
-    topicPriority = opts.topicPriorityMap;
-  } else {
-    const map = new Map<string, number>();
-    for (const row of ctx.queryAll<TopicPriorityRow>('SELECT id, priority FROM topics')) {
-      map.set(String(row.id), Number(row.priority));
-    }
-    topicPriority = map;
-  }
+  const topicPriority = opts?.topicPriorityMap ?? selectTopicPriorityMap(ctx);
 
   const isFsrsOnly = ctx.engine.getEffectiveMode() === 'fsrs-6';
   const unseenCards: Card[] = [];
@@ -448,6 +472,7 @@ export function buildStreamPayload(
     targetRetention,
     topicPriorityMap: topicPriority,
     queryTimestampMs,
+    resultLimit: streamLimit,
   });
 
   return {
