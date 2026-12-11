@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type RefObject } from 'react';
 import { deriveChildExtractTitle } from '../../../shared/knowledgeTree.ts';
 import { plainText } from '../../../shared/parser.ts';
 import { formatClozeToken } from '../../../shared/syntaxBuilders.ts';
+import { buildInstantClozePayload } from '../../../shared/todayFlow.ts';
 import type { Extract, Topic } from '../../../shared/types.ts';
 import { api, type TopicPatch } from '../../api/client.ts';
 import { extractSentenceFromBlockRange } from '../../lib/domTextMap.ts';
@@ -26,6 +27,9 @@ export interface UseReadingOverlaysOptions {
   onEditTopic?: (topicId: string) => void;
   onPatchTopic: (topicId: string, patch: TopicPatch, opts?: { keepalive?: boolean; reload?: boolean }) => Promise<Topic>;
   onRefreshSnapshot: () => Promise<unknown>;
+  isGuestPreview?: boolean;
+  onGuestCreateCard?: (input: { topicId: string; front: string; back: string; kind: 'cloze' | 'qa'; blockUid?: string | null }) => unknown;
+  onUndo?: () => Promise<void> | void;
   toast: ToastFn;
 }
 
@@ -58,6 +62,7 @@ export interface ReadingOverlaysController {
     blockUid: string | null,
     opts?: { openNoteAfter?: boolean; asChildTopic?: boolean; openChildAfter?: boolean },
   ) => Promise<void>;
+  instantClozeFromSelection: () => Promise<void>;
   startClozeFromSelection: () => void;
   startQaFromSelection: () => void;
   synthesizeNoteFromSelection: () => void;
@@ -83,6 +88,9 @@ export function useReadingOverlays({
   onEditTopic,
   onPatchTopic,
   onRefreshSnapshot,
+  isGuestPreview = false,
+  onGuestCreateCard,
+  onUndo,
   toast,
 }: UseReadingOverlaysOptions): ReadingOverlaysController {
   const [busy, setBusy] = useState(false);
@@ -215,6 +223,55 @@ export function useReadingOverlays({
     },
     [blocks, onOpenMargin, onOpenTopic, onPatchTopic, onRefreshSnapshot, onSelectMarginTab, toast, topic],
   );
+
+  const instantClozeFromSelection = useCallback(async () => {
+    if (!topic || !selection) return;
+    const snap = selection;
+    setSelection(null);
+    window.getSelection()?.removeAllRanges();
+    const rawBlock = blocks[snap.blockIndex] ?? snap.sentence ?? snap.text;
+    const payload = buildInstantClozePayload({
+      selectedText: snap.text,
+      blockText: rawBlock,
+      sentence: snap.sentence,
+    });
+    if (!payload) return;
+    const resolvedBlockUid =
+      snap.blockUid ?? topic.blocks?.find((b) => b.ord === snap.blockIndex)?.uid ?? null;
+    if (isGuestPreview && onGuestCreateCard) {
+      onGuestCreateCard({
+        topicId: topic.id,
+        front: payload.front,
+        back: payload.back,
+        kind: 'cloze',
+        blockUid: resolvedBlockUid,
+      });
+      toast('已生成体验挖空卡（未写入云端）');
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api.createCard({
+        topic_id: topic.id,
+        extract_id: null,
+        kind: 'cloze',
+        front: payload.front,
+        back: payload.back,
+        block_uid: resolvedBlockUid,
+      });
+      void onRefreshSnapshot();
+      toast(
+        res.cards.length > 1
+          ? `已闪电制卡 · ${res.cards.length} 张挖空卡`
+          : '已闪电制卡 · 挖空卡已入队',
+        onUndo ? { action: { label: '撤销', onClick: () => void onUndo() } } : undefined,
+      );
+    } catch (err: unknown) {
+      toast(errorMessage(err, '闪电制卡失败'), true);
+    } finally {
+      setBusy(false);
+    }
+  }, [blocks, isGuestPreview, onGuestCreateCard, onRefreshSnapshot, onUndo, selection, toast, topic]);
 
   const startClozeFromSelection = useCallback(() => {
     if (!selection) return;
@@ -410,6 +467,7 @@ export function useReadingOverlays({
     confirmDoneOpen,
     setConfirmDoneOpen,
     createExtractFromText,
+    instantClozeFromSelection,
     startClozeFromSelection,
     startQaFromSelection,
     synthesizeNoteFromSelection,

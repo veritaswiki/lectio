@@ -1,11 +1,13 @@
 import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
 import { requiresHostedSignIn } from '../../shared/runtimeMode.ts';
+import { computeDailySoftQuota, DEFAULT_DAILY_SOFT_QUOTA } from '../../shared/todayFlow.ts';
 import type { AtomicNote, Extract, RevisionEntityType, Topic } from '../../shared/types.ts';
 import { api } from '../api/client.ts';
 import { PinboardProvider } from '../features/pinboard/PinboardContext.tsx';
 import { PinnedCardLayer } from '../features/pinboard/PinnedCardLayer.tsx';
 import { usePinnedCards } from '../features/pinboard/usePinnedCards.ts';
 import { ReadingAtelier } from '../features/reading/ReadingAtelier.tsx';
+import { TodayFlowStage } from '../features/today/TodayFlowStage.tsx';
 import { flushOfflineReviewQueue } from '../lib/offlineReviewQueue.ts';
 import { ErrorBoundary } from '../ui/ErrorBoundary.tsx';
 import { DURATION_MS, usePresence } from '../ui/motion.ts';
@@ -55,6 +57,9 @@ const OfflineIndicator = lazy(() =>
 const loadAuthModal = () =>
   import('../features/auth/AuthModal.tsx').then((m) => ({ default: m.AuthModal }));
 const AuthModal = lazy(loadAuthModal);
+const GuestTryoutModal = lazy(() =>
+  import('./GuestTryoutModal.tsx').then((m) => ({ default: m.GuestTryoutModal })),
+);
 
 export function App() {
   const { toast, toastMounted, handleToastReady, warmToast } = useAppToast();
@@ -69,6 +74,7 @@ export function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteTab, setPaletteTab] = useState<PaletteTab>('commands');
   const [captureOpen, setCaptureOpen] = useState(false);
+  const [guestTryoutOpen, setGuestTryoutOpen] = useState(false);
   const [customizerOpen, setCustomizerOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
   const [graphOpen, setGraphOpen] = useState(false);
@@ -286,6 +292,13 @@ export function App() {
   if (!snap) return null;
 
   const dueCardsCount = computeDueCardsCount(snap.stream);
+  const isGuestPreview = requiresHostedSignIn(store.authStatus);
+  const dailySoftQuota = DEFAULT_DAILY_SOFT_QUOTA;
+  const quotaStatus = computeDailySoftQuota({
+    completedToday: snap.telemetry.today_reviews_completed,
+    pendingCount: dueCardsCount,
+    softGoal: dailySoftQuota,
+  });
 
   const knowledgeDrawerNode = supportsLibraryDrawer && (
     <KnowledgeDrawer
@@ -345,6 +358,8 @@ export function App() {
               drawerOpen={effectiveDrawerOpen}
               showDrawerToggle={supportsLibraryDrawer}
               dueCount={dueCardsCount}
+              calmBadgeCount={quotaStatus.calmBadgeCount}
+              goalMet={quotaStatus.goalMet}
               showDocTabs={layout.showDocTabs}
               openDocs={store.openDocs}
               activeTopicId={store.activeTopic?.id ?? null}
@@ -374,6 +389,7 @@ export function App() {
               activeMode={store.mode}
               marginOpen={layout.marginOpen}
               onSelectStep={handleGuestStepSelect}
+              onOpenTryout={() => setGuestTryoutOpen(true)}
               onOpenAuth={store.openAuthModal}
             />
           )}
@@ -385,6 +401,25 @@ export function App() {
           )}
 
           <main key={store.mode} className="workspace-stage ui-view-enter">
+            {store.mode === 'today' && (
+              <ErrorBoundary label="今日">
+                <TodayFlowStage
+                  snapshot={snap}
+                  activeTopic={store.activeTopic}
+                  dueCount={dueCardsCount}
+                  todayReviewsCompleted={snap.telemetry.today_reviews_completed}
+                  dailySoftQuota={dailySoftQuota}
+                  isGuestPreview={isGuestPreview}
+                  onOpenTopic={openTopicById}
+                  onStartReview={() => store.setMode('memory')}
+                  onNavigate={store.setMode}
+                  onOpenLibrary={() => setDrawerOpen(true)}
+                  onOpenCapture={openCaptureModal}
+                  onOpenGuestTryout={() => setGuestTryoutOpen(true)}
+                />
+              </ErrorBoundary>
+            )}
+
             {store.mode === 'read' && (
               <ErrorBoundary label="精读工作台">
                 <ReadingAtelier
@@ -439,6 +474,8 @@ export function App() {
                   onOpenFontSettings={() => openSystemSection('appearance')}
                   onUndo={store.triggerUndo}
                   onGoMemory={() => store.setMode('memory')}
+                  isGuestPreview={isGuestPreview}
+                  onGuestCreateCard={store.addGuestPreviewCard}
                   onRefreshSnapshot={store.refreshSnapshot}
                   onRefreshVocab={store.refreshVocab}
                   toast={toast}
@@ -478,6 +515,8 @@ export function App() {
               onMode={store.setMode}
               onPrefetchMode={prefetchWorkspace}
               dueCount={dueCardsCount}
+              calmBadgeCount={quotaStatus.calmBadgeCount}
+              goalMet={quotaStatus.goalMet}
             />
           )}
         </div>
@@ -492,7 +531,7 @@ export function App() {
             aria-live="polite"
           >
             <kbd>G</kbd>
-            <span>R 精读 · D 日记 · W 白板 · M 复习 · L 词库 · S 设置</span>
+            <span>T 今日 · R 精读 · D 日记 · W 白板 · M 复习 · L 词库 · S 设置</span>
           </div>
         )}
 
@@ -544,6 +583,19 @@ export function App() {
           onRefreshSnapshot={store.refreshSnapshot}
           toast={toast}
         />
+
+        {guestTryoutOpen && isGuestPreview && (
+          <Suspense fallback={null}>
+            <GuestTryoutModal
+              open={guestTryoutOpen}
+              onClose={() => setGuestTryoutOpen(false)}
+              onPreviewReady={(result) => {
+                store.injectGuestPreviewTopic(result);
+                toast(`已载入只读试读：${result.topic.title}`);
+              }}
+            />
+          </Suspense>
+        )}
 
         {store.authModalOpen && store.authStatus && requiresHostedSignIn(store.authStatus) && (
           <Suspense fallback={null}>

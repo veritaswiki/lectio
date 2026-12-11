@@ -1,5 +1,6 @@
-import { History, Scissors, Target } from 'lucide-react';
+import { CheckCircle2, History, Scissors, Target } from 'lucide-react';
 import type { CSSProperties } from 'react';
+import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import { clampProgressRatio } from './reviewStageChromeUtils.ts';
 
 export function ReviewProgressHairline(props: {
@@ -101,6 +102,37 @@ export function ReviewFlowNudgeBanner(props: {
       >
         稍后再说
       </button>
+    </div>
+  );
+}
+
+export function ReviewSoftQuotaBanner(props: {
+  completedToday: number;
+  softGoal: number;
+  onFinishToday: () => void;
+  onContinueBonus: () => void;
+}) {
+  const memCopy = useWorkspaceCopy().memory;
+  return (
+    <div className="mem-quota-banner" data-quota-banner="true" role="status" aria-live="polite">
+      <div className="mem-quota-banner-copy">
+        <CheckCircle2 size={15} strokeWidth={1.8} />
+        <span>
+          <strong>{memCopy.quotaCelebrationTitle}</strong> ·{' '}
+          <span className="mono tabular-nums">
+            {props.completedToday} / {props.softGoal}
+          </span>{' '}
+          · {memCopy.quotaCelebrationBody(props.completedToday)}
+        </span>
+      </div>
+      <div className="mem-quota-banner-actions">
+        <button type="button" className="btn btn-sm btn-solid" onClick={props.onFinishToday}>
+          {memCopy.quotaFinishToday}
+        </button>
+        <button type="button" className="btn btn-sm" onClick={props.onContinueBonus}>
+          {memCopy.quotaContinueBonus}
+        </button>
+      </div>
     </div>
   );
 }

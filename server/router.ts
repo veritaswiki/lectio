@@ -21,7 +21,11 @@ import {
 } from './auth/quotaGuard.ts';
 import type { StorePool } from './auth/storePool.ts';
 import { getRuntimeMetadata, isTrustProxyEnabled } from './config.ts';
-import { getGuestPreviewSnapshot } from './domains/guestPreviewService.ts';
+import {
+  getGuestPreviewSnapshot,
+  GuestPreviewRateLimiter,
+  previewGuestContent,
+} from './domains/guestPreviewService.ts';
 import { PROJECT_ROOT } from './scheduler/types.ts';
 import {
   assertSchedulerMode,
@@ -34,6 +38,7 @@ import { handleAdvancedRoutes } from './http/advancedRoutes.ts';
 import { handleBootstrapGuest, handleBootstrapStore, sendCachedStoreJson } from './http/bootstrapRoute.ts';
 import {
   AuthRateLimiter,
+  extractClientIp,
   handleAuthRoutes,
   resolveRequestAuth,
   type AuthRateLimitOptions,
@@ -414,6 +419,7 @@ export interface MultiUserApiOptions {
 export function createMultiUserApiHandler(options: MultiUserApiOptions) {
   const { authStore, storePool, authMode, rwkvPolicy } = options;
   const rateLimiter = new AuthRateLimiter(options.rateLimit);
+  const guestPreviewLimiter = new GuestPreviewRateLimiter();
   const authCtx = { authStore, authMode, rwkvPolicy, rateLimiter };
   const adminCtx = { authStore, storePool, authMode, rwkvPolicy };
 
@@ -477,6 +483,18 @@ export function createMultiUserApiHandler(options: MultiUserApiOptions) {
           ok: true,
           data: getGuestPreviewSnapshot(),
         });
+        return true;
+      }
+
+      if (method === 'POST' && pathname === ROUTE_PATHS.guestPreview && !auth.user) {
+        guestPreviewLimiter.consume(extractClientIp(req));
+        const body = assertJsonObject(await readJsonBody(req));
+        const data = await previewGuestContent({
+          url: optionalString(body, 'url', 'url'),
+          text: optionalString(body, 'text', 'text'),
+          title: optionalString(body, 'title', 'title'),
+        });
+        sendJson(res, 200, { ok: true, data });
         return true;
       }
 

@@ -4,6 +4,7 @@ import type {
   AuthRole,
   AuthStatusPayload,
   AuthUser,
+  GuestPreviewContentResult,
   LicenseCodeItem,
   RedeemLicenseResult,
   UserQuotaUsage,
@@ -17,6 +18,9 @@ export const authAdminApi = {
   getAuthMe: () => request<AuthStatusPayload>('/api/auth/me'),
 
   getGuestSnapshot: () => request<WorkspaceSnapshot>('/api/guest/snapshot'),
+
+  previewGuestContent: (input: { url?: string; text?: string; title?: string }) =>
+    postJson<GuestPreviewContentResult>('/api/guest/preview', input),
 
   registerAuth: (input: {
     username: string;

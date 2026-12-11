@@ -2,6 +2,7 @@ import {
   BookOpen,
   BrainCircuit,
   CalendarDays,
+  Compass,
   Languages,
   LayoutGrid,
   Settings,
@@ -23,6 +24,19 @@ export interface WorkspaceModuleSpec {
 }
 
 export const WORKSPACE_MODULES: readonly WorkspaceModuleSpec[] = [
+  {
+    id: 'today',
+    label: '今日心流',
+    navLabel: '今日',
+    englishHint: 'Today',
+    chordKey: 't',
+    chordLabel: 'G T',
+    hashAliases: ['today', 'home'],
+    summary: '每日温和目标、续读入口、无压复习与随手收入',
+    benchmarks: ['今日轻目标', '秒建挖空', '访客试读'],
+    migratedCapabilities: ['每日心流', '零焦虑软配额', '一键续读'],
+    Icon: Compass,
+  },
   {
     id: 'read',
     label: '阅读工作台',

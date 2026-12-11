@@ -1,4 +1,4 @@
-import { Download, LogIn, X } from 'lucide-react';
+import { Download, LogIn, Sparkles, X } from 'lucide-react';
 import { useState } from 'react';
 import { isGuestPreviewMode } from '../../shared/runtimeMode.ts';
 import type { AuthStatusPayload } from '../../shared/types.ts';
@@ -12,6 +12,7 @@ export interface GuestPreviewStripProps {
   activeMode: WorkspaceMode;
   marginOpen: boolean;
   onSelectStep: (step: GuestPreviewStep) => void;
+  onOpenTryout?: () => void;
   onOpenAuth: () => void;
 }
 
@@ -22,6 +23,7 @@ export function GuestPreviewStrip({
   activeMode,
   marginOpen,
   onSelectStep,
+  onOpenTryout,
   onOpenAuth,
 }: GuestPreviewStripProps) {
   const [dismissed, setDismissed] = useState(false);
@@ -74,6 +76,17 @@ export function GuestPreviewStrip({
         })}
       </div>
       <div className="guest-preview-actions">
+        {onOpenTryout && (
+          <button
+            type="button"
+            className="guest-preview-pill"
+            data-guest-tryout-trigger="true"
+            onClick={onOpenTryout}
+          >
+            <Sparkles size={12} strokeWidth={1.8} />
+            <span>{copy.ctaTryout}</span>
+          </button>
+        )}
         <a
           className="guest-preview-link"
           href={DESKTOP_RELEASE_URL}

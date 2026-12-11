@@ -48,6 +48,7 @@ interface PaletteRow {
 }
 
 const MODE_KEYWORDS: Record<WorkspaceMode, string> = {
+  today: 'today home flow start 今日 心流 首页 目标',
   read: 'read reading 精读 阅读 文档 正文',
   daily: 'daily journal outliner 日记 大纲 块编辑 缩放 模板',
   whiteboard: 'whiteboard board canvas 白板 空间 画布 卡片',
