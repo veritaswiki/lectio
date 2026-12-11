@@ -10,9 +10,11 @@ import {
   X,
 } from 'lucide-react';
 import { memo, type DragEvent, useState } from 'react';
+import type { AuthStatusPayload } from '../../shared/types.ts';
 import { usePinboard } from '../features/pinboard/PinboardContext.tsx';
 import { GOLDEN_PATH_COPY, toggleUiLocale, useUiLocale } from '../lib/i18n.ts';
 import { fmtCompactCount } from '../ui/Formatters.ts';
+import { resolveHeaderAuthState } from '../ui/headerAuthModel.ts';
 import { AnimatedIconSwap } from '../ui/motion.ts';
 import { MODULE_BY_ID } from './moduleRegistry.ts';
 import type { OpenDocTab, WorkspaceMode } from './useStore.ts';
@@ -43,6 +45,7 @@ export interface AppTopbarProps {
   onPrefetchSystem: () => void;
   onPrefetchCapture: () => void;
   onOpenCapture: () => void;
+  authStatus?: AuthStatusPayload | null;
   showGuestAuthAction?: boolean;
   onOpenAuth?: () => void;
 }
@@ -71,12 +74,15 @@ export const AppTopbar = memo(function AppTopbar({
   onPrefetchSystem,
   onPrefetchCapture,
   onOpenCapture,
+  authStatus,
   showGuestAuthAction = false,
   onOpenAuth,
 }: AppTopbarProps) {
   const locale = useUiLocale();
   const stageCopy = GOLDEN_PATH_COPY[locale].stages;
   const topbarCopy = GOLDEN_PATH_COPY[locale].topbar;
+  const headerAuth = authStatus !== undefined ? resolveHeaderAuthState(authStatus) : null;
+  const showSingleSignInAffordance = headerAuth ? headerAuth.showTopbarSignIn : showGuestAuthAction;
   const pinboard = usePinboard();
   const pinCount = pinboard?.state.items.length ?? 0;
   const [dragTabId, setDragTabId] = useState<string | null>(null);
@@ -297,10 +303,10 @@ export const AppTopbar = memo(function AppTopbar({
           <Settings size={15} strokeWidth={1.75} />
         </button>
 
-        {showGuestAuthAction && onOpenAuth && (
+        {showSingleSignInAffordance && onOpenAuth && (
           <button
             type="button"
-            className="btn topbar-drawer-btn"
+            className="topbar-quiet-btn topbar-guest-signin"
             data-guest-auth-trigger="true"
             title={topbarCopy.signInTitle}
             aria-label={topbarCopy.signInAria}

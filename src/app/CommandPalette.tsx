@@ -2,33 +2,32 @@ import { Command } from 'cmdk';
 import { Keyboard, Search } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import type { SearchResults } from '../../shared/types.ts';
+import type { AtomicNote, Card, SearchResults, Topic } from '../../shared/types.ts';
 import { api } from '../api/client.ts';
 import type { RecentVisitItem } from '../lib/moduleEnhancements.ts';
+import { stepPaletteSelection } from '../ui/commandPaletteScoring.ts';
 import {
   captureFocusTarget,
   cycleFocusInContainer,
+  enforceFocusWithinContainer,
   restoreFocusTarget,
   type FocusableElementLike,
 } from '../ui/focusRestore.ts';
 import { DURATION_MS, usePresence } from '../ui/motion.ts';
 import { UiSegmentedControl } from '../ui/Primitives.tsx';
+import {
+  buildCommandPaletteActionRows,
+  buildContentPaletteRows,
+  buildRecentPaletteRows,
+  type PaletteCommand,
+  type PaletteCommandScope,
+  type PaletteRow,
+  type PaletteTab,
+} from './commandPaletteModel.ts';
 import { filterShortcutGroups } from './shortcuts.ts';
 import type { WorkspaceMode } from './useStore.ts';
 
-export type PaletteTab = 'commands' | 'shortcuts';
-
-export type PaletteCommandScope = WorkspaceMode | 'capture' | 'global';
-
-export interface PaletteCommand {
-  id: string;
-  label: string;
-  hint?: string;
-  keywords?: string;
-  scope?: PaletteCommandScope;
-  transfersFocus?: boolean;
-  run: () => void | Promise<void>;
-}
+export type { PaletteCommand, PaletteCommandScope, PaletteTab };
 
 export interface CommandPaletteProps {
   open: boolean;
@@ -38,45 +37,12 @@ export interface CommandPaletteProps {
   onNavigate: (mode: WorkspaceMode) => void;
   commands: PaletteCommand[];
   recentVisits?: readonly RecentVisitItem[];
+  topics?: readonly Topic[];
+  notes?: readonly AtomicNote[];
+  cards?: readonly Card[];
   onOpenTopic: (topicId: string) => void;
   onOpenNote: (noteId: string) => void;
   onOpenCard: (cardId: string) => void;
-}
-
-interface PaletteRow {
-  key: string;
-  group: '最近访问' | '内容命中' | '当前上下文与快捷动作' | '导航与动作';
-  label: string;
-  badge?: string;
-  tone?: 'topic' | 'note' | 'card';
-  snippet?: string;
-  hint?: string;
-  keywords?: string;
-  needle?: string;
-  keepOpen?: boolean;
-  transfersFocus?: boolean;
-  run: () => void | Promise<void>;
-}
-
-function getScopePriority(scope: PaletteCommandScope, activeMode: WorkspaceMode): number {
-  if (scope === activeMode) return 0;
-  if (scope === 'capture') return 1;
-  return 2;
-}
-
-function cleanSnippetMarkdown(raw?: string): string | undefined {
-  if (!raw) return raw;
-  return raw
-    .replace(/\{\{c\d+::([^}:]+)(?:::[^}]+)?\}\}/g, '$1')
-    .replace(/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]+))?\]\]/g, (_m, target: string, alias?: string) => alias ?? target)
-    .replace(/\[\[|\]\]/g, '')
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/(?:^|\s)#{1,6}\s+/g, ' ')
-    .replace(/(?:^|\s)[-*+]\s+/g, ' ')
-    .replace(/\*\*|__|~~|`/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
 }
 
 function HighlightMatch({ text, needle }: { text: string; needle?: string }) {
@@ -107,6 +73,9 @@ export function CommandPalette({
   onNavigate,
   commands,
   recentVisits = [],
+  topics = [],
+  notes = [],
+  cards = [],
   onOpenTopic,
   onOpenNote,
   onOpenCard,
@@ -115,6 +84,7 @@ export function CommandPalette({
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResults | null>(null);
   const [searching, setSearching] = useState(false);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const prevFocusRef = useRef<FocusableElementLike | null>(null);
@@ -162,6 +132,7 @@ export function CommandPalette({
       setQuery('');
       setResults(null);
       setSearching(false);
+      setSelectedKey(null);
     } else if (wasOpen && !open) {
       scheduleFocusRestore();
     }
@@ -179,7 +150,7 @@ export function CommandPalette({
   useEffect(() => {
     if (!open) return;
     const raf = window.requestAnimationFrame(() => {
-      inputRef.current?.focus();
+      inputRef.current?.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(raf);
   }, [open, activeTab]);
@@ -211,135 +182,73 @@ export function CommandPalette({
     };
   }, [open, activeTab, hasQuery, needle]);
 
-  const { contextualRows, commandRows } = useMemo(() => {
-    const sorted = [...commands].sort(
-      (a, b) =>
-        getScopePriority(a.scope ?? 'global', activeMode) -
-        getScopePriority(b.scope ?? 'global', activeMode),
-    );
-    const contextual: PaletteRow[] = [];
-    const general: PaletteRow[] = [
-      {
-        key: 'builtin:shortcuts',
-        group: '导航与动作',
-        label: '查看键盘快捷键清单',
-        hint: '⌘/',
-        keywords: 'shortcuts keyboard 快捷键 键位',
-        keepOpen: true,
-        run: () => {
-          setActiveTab('shortcuts');
-          setQuery('');
-        },
-      },
-    ];
-    for (const c of sorted) {
-      const scope = c.scope ?? 'global';
-      const isContextual = scope === activeMode || scope === 'capture';
-      const row: PaletteRow = {
-        key: `cmd:${c.id}`,
-        group: isContextual ? '当前上下文与快捷动作' : '导航与动作',
-        label: c.label,
-        hint: c.hint,
-        keywords: c.keywords,
-        transfersFocus: c.transfersFocus,
-        run: c.run,
-      };
-      if (isContextual) contextual.push(row);
-      else general.push(row);
-    }
-    const matches = (r: PaletteRow) =>
-      r.label.toLowerCase().includes(needle) ||
-      (r.hint ?? '').toLowerCase().includes(needle) ||
-      (r.keywords ?? '').toLowerCase().includes(needle);
-    if (!hasQuery) return { contextualRows: contextual, commandRows: general };
-    return {
-      contextualRows: contextual.filter(matches),
-      commandRows: general.filter(matches),
-    };
-  }, [activeMode, commands, hasQuery, needle]);
+  const handleOpenShortcuts = useCallback(() => {
+    setActiveTab('shortcuts');
+    setQuery('');
+  }, []);
 
-  const contentRows = useMemo<PaletteRow[]>(() => {
-    if (!hasQuery || !results) return [];
-    const list: PaletteRow[] = [];
-    for (const hit of results.topics) {
-      list.push({
-        key: `t:${hit.id}`,
-        group: '内容命中',
-        label: hit.title,
-        badge: '主题',
-        tone: 'topic',
-        snippet: cleanSnippetMarkdown(hit.snippet),
-        needle,
-        transfersFocus: true,
-        run: () => onOpenTopic(hit.id),
-      });
-    }
-    for (const hit of results.notes) {
-      list.push({
-        key: `n:${hit.id}`,
-        group: '内容命中',
-        label: hit.title,
-        badge: '笔记',
-        tone: 'note',
-        snippet: cleanSnippetMarkdown(hit.snippet),
-        needle,
-        transfersFocus: true,
-        run: () => onOpenNote(hit.id),
-      });
-    }
-    for (const hit of results.cards) {
-      list.push({
-        key: `c:${hit.id}`,
-        group: '内容命中',
-        label: hit.title,
-        badge: '卡片',
-        tone: 'card',
-        snippet: cleanSnippetMarkdown(hit.snippet),
-        needle,
-        transfersFocus: true,
-        run: () => onOpenCard(hit.id),
-      });
-    }
-    return list;
-  }, [hasQuery, needle, onOpenCard, onOpenNote, onOpenTopic, results]);
+  const { contextualRows, commandRows } = useMemo(
+    () =>
+      buildCommandPaletteActionRows({
+        commands,
+        activeMode,
+        query,
+        hasQuery,
+        onOpenShortcuts: handleOpenShortcuts,
+      }),
+    [activeMode, commands, handleOpenShortcuts, hasQuery, query],
+  );
 
-  const recentRows = useMemo<PaletteRow[]>(() => {
-    if (hasQuery || recentVisits.length === 0) return [];
-    return recentVisits.slice(0, 6).map((item) => ({
-      key: `recent:${item.kind}:${item.id}`,
-      group: '最近访问',
-      label: item.title,
-      badge: item.kind === 'topic' ? '文档' : '笔记',
-      tone: item.kind,
-      hint: '最近',
-      transfersFocus: true,
-      run: () => (item.kind === 'topic' ? onOpenTopic(item.id) : onOpenNote(item.id)),
-    }));
-  }, [hasQuery, onOpenNote, onOpenTopic, recentVisits]);
+  const recentRows = useMemo(
+    () =>
+      buildRecentPaletteRows({
+        recentVisits,
+        query,
+        needle,
+        hasQuery,
+        onOpenTopic,
+        onOpenNote,
+      }),
+    [hasQuery, needle, onOpenNote, onOpenTopic, query, recentVisits],
+  );
+
+  const contentRows = useMemo(
+    () =>
+      buildContentPaletteRows({
+        hasQuery,
+        query,
+        needle,
+        topics,
+        notes,
+        cards,
+        results,
+        recentRows,
+        onOpenTopic,
+        onOpenNote,
+        onOpenCard,
+      }),
+    [cards, hasQuery, needle, notes, onOpenCard, onOpenNote, onOpenTopic, query, recentRows, results, topics],
+  );
+
+  const flatRows = useMemo<PaletteRow[]>(
+    () => [...recentRows, ...contentRows, ...contextualRows, ...commandRows],
+    [commandRows, contentRows, contextualRows, recentRows],
+  );
+  const flatRowKeys = useMemo(() => flatRows.map((r) => r.key), [flatRows]);
+  const rowByKey = useMemo(() => new Map(flatRows.map((r) => [r.key, r])), [flatRows]);
+
+  useEffect(() => {
+    if (!open || activeTab !== 'commands') return;
+    setSelectedKey((prev) => {
+      if (prev && rowByKey.has(prev) && !hasQuery) return prev;
+      return flatRowKeys[0] ?? null;
+    });
+  }, [activeTab, flatRowKeys, hasQuery, needle, open, rowByKey]);
 
   const shortcutGroups = useMemo(() => filterShortcutGroups(query), [query]);
 
   const titleId = useId();
   const { mounted, state } = usePresence(open, DURATION_MS.exit);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-        return;
-      }
-      if (e.key === 'Tab' && dialogRef.current) {
-        if (cycleFocusInContainer(dialogRef.current, document.activeElement, e.shiftKey)) {
-          e.preventDefault();
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [open, onClose]);
 
   const execRow = useCallback(
     (row: PaletteRow) => {
@@ -352,9 +261,115 @@ export function CommandPalette({
     [onClose],
   );
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const isPaletteToggle =
+        (e.metaKey || e.ctrlKey) &&
+        !e.altKey &&
+        (e.code === 'KeyK' || e.code === 'Slash' || e.key === '/');
+      if (isPaletteToggle) return;
+
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation?.();
+        onClose();
+        return;
+      }
+      if (e.key === 'Tab' && dialogRef.current) {
+        e.preventDefault();
+        e.stopPropagation();
+        cycleFocusInContainer(dialogRef.current, document.activeElement, e.shiftKey);
+        return;
+      }
+      if (activeTab === 'commands' && !e.isComposing) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          e.stopPropagation();
+          setSelectedKey((cur) => stepPaletteSelection(cur, flatRowKeys, 'next'));
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          e.stopPropagation();
+          setSelectedKey((cur) => stepPaletteSelection(cur, flatRowKeys, 'prev'));
+          return;
+        }
+        if (e.key === 'Home' && e.metaKey) {
+          e.preventDefault();
+          e.stopPropagation();
+          setSelectedKey((cur) => stepPaletteSelection(cur, flatRowKeys, 'first'));
+          return;
+        }
+        if (e.key === 'End' && e.metaKey) {
+          e.preventDefault();
+          e.stopPropagation();
+          setSelectedKey((cur) => stepPaletteSelection(cur, flatRowKeys, 'last'));
+          return;
+        }
+        if (e.key === 'Enter' && !e.shiftKey && !e.altKey) {
+          const activeRow =
+            (selectedKey ? rowByKey.get(selectedKey) : undefined) ?? flatRows[0];
+          if (activeRow) {
+            e.preventDefault();
+            e.stopPropagation();
+            execRow(activeRow);
+            return;
+          }
+        }
+      }
+
+      if (dialogRef.current && !dialogRef.current.contains(e.target as Node | null)) {
+        e.preventDefault();
+        e.stopPropagation();
+        enforceFocusWithinContainer(dialogRef.current, document.activeElement, inputRef.current);
+      } else {
+        e.stopPropagation();
+      }
+    };
+
+    const onFocusIn = (e: FocusEvent) => {
+      enforceFocusWithinContainer(dialogRef.current, e.target, inputRef.current);
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('focusin', onFocusIn, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('focusin', onFocusIn, true);
+    };
+  }, [activeTab, execRow, flatRowKeys, flatRows, onClose, open, rowByKey, selectedKey]);
+
   void onNavigate;
 
   if (!mounted || typeof document === 'undefined') return null;
+
+  const renderGroupRows = (rows: readonly PaletteRow[], withSnippet: boolean) =>
+    rows.map((row) => (
+      <Command.Item
+        key={row.key}
+        value={row.key}
+        className="palette-item"
+        data-selected={selectedKey === row.key ? 'true' : undefined}
+        onSelect={() => execRow(row)}
+      >
+        {row.badge && (
+          <span className={`palette-kind tone-${row.tone ?? 'topic'}`}>{row.badge}</span>
+        )}
+        <span className="palette-item-main">
+          <span className="palette-item-title">
+            <HighlightMatch text={row.label} needle={hasQuery ? (row.needle ?? needle) : undefined} />
+          </span>
+          {withSnippet && row.snippet && (
+            <span className="palette-item-snip">
+              <HighlightMatch text={row.snippet} needle={row.needle} />
+            </span>
+          )}
+        </span>
+        {!withSnippet && row.hint && <span className="palette-item-hint mono">{row.hint}</span>}
+      </Command.Item>
+    ));
 
   return createPortal(
     <>
@@ -413,6 +428,8 @@ export function CommandPalette({
               className="palette"
               shouldFilter={false}
               loop
+              value={selectedKey ?? undefined}
+              onValueChange={setSelectedKey}
               label="全局命令与全文检索"
             >
               <div className="palette-input-row">
@@ -427,7 +444,7 @@ export function CommandPalette({
                   className="palette-input"
                   value={query}
                   onValueChange={setQuery}
-                  placeholder="检索主题、笔记、卡片，或输入命令…"
+                  placeholder="检索主题、日记、挖空卡片，或输入首字母缩写与命令…"
                   aria-label="全局检索与命令"
                   autoFocus
                 />
@@ -441,97 +458,29 @@ export function CommandPalette({
 
                 {recentRows.length > 0 && (
                   <Command.Group heading="最近访问" className="palette-group-wrap">
-                    {recentRows.map((row) => (
-                      <Command.Item
-                        key={row.key}
-                        value={row.key}
-                        className="palette-item"
-                        onSelect={() => execRow(row)}
-                      >
-                        {row.badge && (
-                          <span className={`palette-kind tone-${row.tone ?? 'topic'}`}>
-                            {row.badge}
-                          </span>
-                        )}
-                        <span className="palette-item-main">
-                          <span className="palette-item-title">{row.label}</span>
-                        </span>
-                        {row.hint && <span className="palette-item-hint mono">{row.hint}</span>}
-                      </Command.Item>
-                    ))}
+                    {renderGroupRows(recentRows, false)}
                   </Command.Group>
                 )}
 
                 {contentRows.length > 0 && (
                   <Command.Group heading="内容命中" className="palette-group-wrap">
-                    {contentRows.map((row) => (
-                      <Command.Item
-                        key={row.key}
-                        value={row.key}
-                        className="palette-item"
-                        onSelect={() => execRow(row)}
-                      >
-                        {row.badge && (
-                          <span className={`palette-kind tone-${row.tone ?? 'topic'}`}>
-                            {row.badge}
-                          </span>
-                        )}
-                        <span className="palette-item-main">
-                          <span className="palette-item-title">
-                            <HighlightMatch text={row.label} needle={row.needle} />
-                          </span>
-                          {row.snippet && (
-                            <span className="palette-item-snip">
-                              <HighlightMatch text={row.snippet} needle={row.needle} />
-                            </span>
-                          )}
-                        </span>
-                      </Command.Item>
-                    ))}
+                    {renderGroupRows(contentRows, true)}
                   </Command.Group>
                 )}
 
                 {contextualRows.length > 0 && (
                   <Command.Group heading="当前上下文与快捷动作" className="palette-group-wrap">
-                    {contextualRows.map((row) => (
-                      <Command.Item
-                        key={row.key}
-                        value={row.key}
-                        className="palette-item"
-                        onSelect={() => execRow(row)}
-                      >
-                        <span className="palette-item-main">
-                          <span className="palette-item-title">
-                            <HighlightMatch text={row.label} needle={hasQuery ? needle : undefined} />
-                          </span>
-                        </span>
-                        {row.hint && <span className="palette-item-hint mono">{row.hint}</span>}
-                      </Command.Item>
-                    ))}
+                    {renderGroupRows(contextualRows, false)}
                   </Command.Group>
                 )}
 
                 {commandRows.length > 0 && (
                   <Command.Group heading="导航与动作" className="palette-group-wrap">
-                    {commandRows.map((row) => (
-                      <Command.Item
-                        key={row.key}
-                        value={row.key}
-                        className="palette-item"
-                        onSelect={() => execRow(row)}
-                      >
-                        <span className="palette-item-main">
-                          <span className="palette-item-title">
-                            <HighlightMatch text={row.label} needle={hasQuery ? needle : undefined} />
-                          </span>
-                        </span>
-                        {row.hint && <span className="palette-item-hint mono">{row.hint}</span>}
-                      </Command.Item>
-                    ))}
+                    {renderGroupRows(commandRows, false)}
                   </Command.Group>
                 )}
 
-                {!searching && contentRows.length === 0 && contextualRows.length === 0 && commandRows.length === 0 && (
+                {!searching && flatRows.length === 0 && (
                   <Command.Empty className="palette-empty">
                     未找到相关文档、卡片或命令
                   </Command.Empty>

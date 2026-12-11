@@ -209,6 +209,18 @@ export const SYMBIOTE_SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         description: '在日记大纲中将当前节点缩放为聚焦视图',
       },
       {
+        id: 'outliner-reorder',
+        keys: ['⌥', '↑', '/', '↓'],
+        label: '大纲块上下重排（保持光标与滚动）',
+        description: '同级上下移动当前大纲块及子树，无损保留光标偏移与撤销历史',
+      },
+      {
+        id: 'outliner-indent',
+        keys: ['Tab', '/', '⇧Tab'],
+        label: '大纲块缩进 / 反缩进嵌套',
+        description: '按 Tab 挂入上一同级子节点，⇧Tab 升回父级同层，零跳版保光标',
+      },
+      {
         id: 'whiteboard-fit',
         keys: ['G', 'W'],
         label: '切换空间白板与画布漫游',

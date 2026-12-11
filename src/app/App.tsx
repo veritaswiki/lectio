@@ -41,6 +41,7 @@ import type { UseAppCommandsOptions } from './useAppCommands.ts';
 import { useAppShortcuts } from './useAppShortcuts.ts';
 import { useAppViewport } from './useAppViewport.ts';
 import { useLayoutConfig } from './useLayoutConfig.ts';
+import { useOutlinerErgonomics } from './useOutlinerErgonomics.ts';
 import { useReadingPrefs } from './useReadingPrefs.ts';
 import { useReviewPrefs } from './useReviewPrefs.ts';
 import { computeTodayFlowState } from './todayFlowModel.ts';
@@ -170,6 +171,8 @@ export function App() {
     triggerUndo: store.triggerUndo,
     triggerRedo: store.triggerRedo,
   });
+
+  useOutlinerErgonomics({ enabled: store.mode === 'daily' && !paletteOpen });
 
   const prefersDarkSystem =
     typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -412,6 +415,7 @@ export function App() {
               onPrefetchSystem={prefetchSystem}
               onPrefetchCapture={prefetchQuickCaptureModal}
               onOpenCapture={openCaptureModal}
+              authStatus={store.authStatus}
               showGuestAuthAction={requiresHostedSignIn(store.authStatus)}
               onOpenAuth={store.openAuthModal}
             />

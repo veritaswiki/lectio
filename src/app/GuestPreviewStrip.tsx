@@ -1,10 +1,10 @@
 import { Download, Eye, Globe, LogIn, PenLine, X } from 'lucide-react';
 import { useState } from 'react';
-import { isGuestPreviewMode } from '../../shared/runtimeMode.ts';
 import type { AuthStatusPayload, Topic } from '../../shared/types.ts';
 import { api } from '../api/client.ts';
 import { GOLDEN_PATH_COPY, useUiLocale } from '../lib/i18n.ts';
 import { errorMessage } from '../ui/Formatters.ts';
+import { resolveHeaderAuthState } from '../ui/headerAuthModel.ts';
 import type { ToastFn } from '../ui/Toast.tsx';
 import type { WorkspaceMode } from './workspaceTypes.ts';
 
@@ -37,8 +37,9 @@ export function GuestPreviewStrip({
   const [previewInput, setPreviewInput] = useState('');
   const [previewBusy, setPreviewBusy] = useState(false);
   const locale = useUiLocale();
+  const headerAuth = resolveHeaderAuthState(authStatus, { stripDismissed: dismissed });
 
-  if (dismissed || !isGuestPreviewMode(authStatus)) {
+  if (!headerAuth.showGuestStrip) {
     return null;
   }
 
@@ -127,14 +128,16 @@ export function GuestPreviewStrip({
           <Download size={12} strokeWidth={1.8} />
           <span>{copy.ctaDownload}</span>
         </a>
-        <button
-          type="button"
-          className="guest-preview-cta"
-          onClick={onOpenAuth}
-        >
-          <LogIn size={12} strokeWidth={1.8} />
-          <span>{copy.ctaSignIn}</span>
-        </button>
+        {headerAuth.showStripSignIn && (
+          <button
+            type="button"
+            className="guest-preview-cta"
+            onClick={onOpenAuth}
+          >
+            <LogIn size={12} strokeWidth={1.8} />
+            <span>{copy.ctaSignIn}</span>
+          </button>
+        )}
         <button
           type="button"
           className="icon-btn guest-preview-dismiss"

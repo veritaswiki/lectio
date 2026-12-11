@@ -16,6 +16,9 @@ interface ConnectedCommandPaletteProps {
   onNavigate: (mode: WorkspaceMode) => void;
   commandOptions: UseAppCommandsOptions;
   recentVisits: readonly RecentVisitItem[];
+  topics: readonly Topic[];
+  notes: readonly AtomicNote[];
+  cards: readonly Card[];
   onOpenTopic: (id: string) => void;
   onOpenNote: (id: string) => void;
   onOpenCard: (id: string) => void;
@@ -269,6 +272,9 @@ export function AppModals({
             onNavigate={onNavigate}
             commandOptions={commandOptions}
             recentVisits={recentVisits}
+            topics={topics}
+            notes={notes}
+            cards={cards}
             onOpenTopic={onOpenTopic}
             onOpenNote={onOpenNote}
             onOpenCard={onOpenCard}
