@@ -115,25 +115,25 @@ export const SYMBIOTE_SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
       {
         id: 'dismiss-topic',
         keys: ['⌃', 'D'],
-        label: '移出 / 恢复阅读队列（Dismiss）',
+        label: '移出 / 恢复阅读队列',
         description: '标记精读完成并移出渐进阅读队列，保留文档与已制卡片',
       },
       {
         id: 'done-topic',
         keys: ['⌃', '⇧', 'Enter'],
-        label: '完成清文并保留子卡（Done!）',
+        label: '完成清文并保留子卡',
         description: '移出阅读队列并清空已消化正文，完整保留所有下级摘录与卡片',
       },
       {
         id: 'element-parameters',
         keys: ['⌃', '⇧', 'P'],
-        label: '打开元素参数面板（Element Parameters）',
-        description: '精准调整 Priority / Top%、A-Factor、间隔天数、状态与无限树归属',
+        label: '打开元素参数面板',
+        description: '精准调整优先级、扩张倍数、间隔天数、状态与无限树归属',
       },
       {
         id: 'move-element',
         keys: ['⇧', '⌃', 'V'],
-        label: '移动元素至任意层级（Move Element）',
+        label: '移动元素至任意层级',
         description: '在知识树或复习台中快速检索并重挂节点或卡片的父级位置',
       },
       {
@@ -164,7 +164,7 @@ export const SYMBIOTE_SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         id: 'doc-find',
         keys: ['⌘', 'F'],
         label: '当前文档内即时检索',
-        description: '统计全文命中段数并支持上下跳转定位（Readwise Reader 风格）',
+        description: '统计全文命中段数并支持上下跳转定位',
       },
       {
         id: 'focus-dim',
@@ -218,7 +218,7 @@ export const SYMBIOTE_SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         id: 'rate-card',
         keys: ['1', '2', '3', '4', '或', 'Enter'],
         label: '评分推进（四档 1–4 / 极简 Enter=知道）',
-        description: '实时推进 RWKV 神经状态或 FSRS-6 记忆曲线',
+        description: '实时更新长期记忆曲线与下次复习间隔',
       },
       {
         id: 'undo-review',
@@ -248,7 +248,7 @@ export const SYMBIOTE_SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         id: 'toggle-type-recall',
         keys: ['T'],
         label: '开启 / 关闭默写核对模式',
-        description: '揭示答案前默写核心内容，揭示后展示词级 Diff 与匹配度',
+        description: '揭示答案前默写核心内容，揭示后展示逐词对比与匹配度',
       },
       {
         id: 'quick-edit-card',

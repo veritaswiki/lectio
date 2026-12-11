@@ -127,6 +127,7 @@ export function LibraryTreeToolbar({
 export interface LibraryTreeExtractMenuProps {
   extractMenu: { node: LibraryNode; x: number; y: number } | null;
   onClose: () => void;
+  onEditExtractInline?: (node: LibraryNode) => void;
   onOpenParentTopic: (topicId: string) => void;
   onPromoteExtract: (node: LibraryNode) => void;
   onDeleteExtract: (node: LibraryNode) => void;
@@ -135,6 +136,7 @@ export interface LibraryTreeExtractMenuProps {
 export function LibraryTreeExtractMenu({
   extractMenu,
   onClose,
+  onEditExtractInline,
   onOpenParentTopic,
   onPromoteExtract,
   onDeleteExtract,
@@ -170,6 +172,11 @@ export function LibraryTreeExtractMenu({
         '--pop-y': `${Math.max(8, Math.min(extractMenu.y, window.innerHeight - 160))}px`,
       } as CSSProperties}
     >
+      {onEditExtractInline ? (
+        <button type="button" role="menuitem" onClick={() => { onEditExtractInline(extractMenu.node); onClose(); }}>
+          就地编辑批注
+        </button>
+      ) : null}
       <button type="button" role="menuitem" onClick={() => { onOpenParentTopic(extractMenu.node.parentTopicId ?? extractMenu.node.topic.id); onClose(); }}>
         打开所属文档
       </button>

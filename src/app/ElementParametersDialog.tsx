@@ -65,7 +65,6 @@ export function ElementParametersDialog({
   const [busy, setBusy] = useState(false);
   const [confirmAction, setConfirmAction] = useState<'done-topic' | 'forget-card' | null>(null);
 
-  // Topic fields
   const [priority, setPriority] = useState(75);
   const [aFactor, setAFactor] = useState(1.8);
   const [intervalDays, setIntervalDays] = useState(1);
@@ -74,7 +73,6 @@ export function ElementParametersDialog({
   const [isConcept, setIsConcept] = useState(false);
   const [parentId, setParentId] = useState<string>('');
 
-  // Card fields
   const [cardScheduleDays, setCardScheduleDays] = useState(1);
   const [cardSuspended, setCardSuspended] = useState(false);
 
@@ -218,9 +216,9 @@ export function ElementParametersDialog({
             <div className="sm-params-grid">
               <div className="sm-params-field">
                 <label className="sm-params-lbl">
-                  <span>优先级 Priority</span>
+                  <span>优先级</span>
                   <span className="mono tabular-nums">
-                    P{priority} · Top {topPercent}%
+                    P{priority} · 前 {topPercent}%
                   </span>
                 </label>
                 <Stepper
@@ -229,18 +227,18 @@ export function ElementParametersDialog({
                   min={0}
                   max={100}
                   step={5}
-                  format={(v) => `P${v} (Top ${100 - v}%)`}
+                  format={(v) => `P${v} (前 ${100 - v}%)`}
                   onChange={setPriority}
                 />
               </div>
 
               <div className="sm-params-field">
                 <label className="sm-params-lbl">
-                  <span>A-Factor 扩张乘子</span>
+                  <span>间隔扩张倍数</span>
                   <span className="mono tabular-nums">{aFactor.toFixed(1)}×</span>
                 </label>
                 <Stepper
-                  label="A-Factor"
+                  label="间隔扩张倍数"
                   value={Math.round(aFactor * 10)}
                   min={12}
                   max={50}
@@ -268,16 +266,16 @@ export function ElementParametersDialog({
 
               <div className="sm-params-field">
                 <label className="sm-params-lbl">
-                  <span>队列状态 Status</span>
+                  <span>队列状态</span>
                 </label>
                 <select
                   className="text-in"
                   value={status}
                   onChange={(e) => setStatus(e.target.value as TopicStatus)}
                 >
-                  <option value="open">活跃队列 (Active)</option>
-                  <option value="done">已移出队列 (Dismissed / Done)</option>
-                  <option value="archived">归档 (Archived)</option>
+                  <option value="open">活跃队列</option>
+                  <option value="done">已移出队列</option>
+                  <option value="archived">已归档</option>
                 </select>
               </div>
             </div>
@@ -293,7 +291,7 @@ export function ElementParametersDialog({
                 value={parentId}
                 onChange={(e) => setParentId(e.target.value)}
               >
-                <option value="">知识树根目录 (Root)</option>
+                <option value="">知识树根目录</option>
                 {parentOptions.map((opt) => (
                   <option key={opt.id} value={opt.id}>
                     {opt.label}
@@ -304,7 +302,7 @@ export function ElementParametersDialog({
 
             <div className="sm-params-field">
               <label className="sm-params-lbl">
-                <span>出处引用 Reference (Alt+Q)</span>
+                <span>出处引用 (Alt+Q)</span>
               </label>
               <input
                 type="text"
@@ -357,17 +355,17 @@ export function ElementParametersDialog({
           <div className="sm-params-body">
             <div className="sm-params-stats mono tabular-nums">
               <div>
-                <small>稳定度 S</small>
+                <small>记忆稳定度</small>
                 <strong>{fmtIntervalDays(activeTarget.card.stability)}</strong>
               </div>
               <div>
-                <small>难度 D</small>
+                <small>卡片难度</small>
                 <strong>
                   {activeTarget.card.difficulty !== null ? activeTarget.card.difficulty.toFixed(2) : '-'}
                 </strong>
               </div>
               <div>
-                <small>实时提取率 R</small>
+                <small>当前提取率</small>
                 <strong>
                   {activeTarget.card.reps === 0
                     ? '新卡'
@@ -404,7 +402,7 @@ export function ElementParametersDialog({
 
             <div className="sm-params-field">
               <label className="sm-params-lbl">
-                <span>非破坏性重排间隔（Schedule · 天）</span>
+                <span>非破坏性重排间隔（天）</span>
                 <span className="mono tabular-nums">{cardScheduleDays} 天</span>
               </label>
               <Stepper
@@ -424,7 +422,7 @@ export function ElementParametersDialog({
                 checked={cardSuspended}
                 onChange={(e) => setCardSuspended(e.target.checked)}
               />
-              <span>搁置 / 暂停此卡片（Dismiss · 移出复习流但保留卡片）</span>
+              <span>搁置 / 暂停此卡片（移出复习流但保留卡片）</span>
             </label>
 
             <div className="sm-params-foot">
@@ -432,11 +430,11 @@ export function ElementParametersDialog({
                 type="button"
                 className="btn btn-sm btn-danger is-danger-ghost is-danger"
                 disabled={busy}
-                title="Forget / 重置：清空复习履历并保留正反面，当新卡重学"
+                title="重置履历：清空复习记录并保留正反面，当新卡重学"
                 onClick={() => setConfirmAction('forget-card')}
               >
                 <RotateCcw size={12} strokeWidth={1.75} />
-                <span>重置履历 (Forget)</span>
+                <span>重置履历</span>
               </button>
               <div className="sm-params-foot-right">
                 <button type="button" className="btn btn-sm" onClick={onClose}>

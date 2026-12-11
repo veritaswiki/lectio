@@ -9,9 +9,10 @@ import {
   SquareDashed,
   TextQuote,
 } from 'lucide-react';
-import type { CSSProperties, KeyboardEvent } from 'react';
+import { useEffect, useRef, type CSSProperties, type KeyboardEvent } from 'react';
 import { errorMessage } from '../ui/Formatters.ts';
 import type { ToastFn } from '../ui/Toast.tsx';
+import { useScrollPreservingTransition } from '../ui/useScrollPreservingTransition.ts';
 import {
   buildTreeRowClassName,
   isTopicBackedNode,
@@ -47,6 +48,11 @@ export interface LibraryTreeRowProps {
   effectiveExpanded: ReadonlySet<string>;
   renamingId: string | null;
   renameDraft: string;
+  editingExtractId?: string | null;
+  extractNoteDraft?: string;
+  onExtractNoteDraftChange?: (value: string) => void;
+  onCommitEditExtract?: (extractId: string) => Promise<void>;
+  onCancelEditExtract?: () => void;
   dragId: string | null;
   dropTarget: DropTargetState;
   onSetDragId: (id: string | null) => void;
@@ -85,6 +91,11 @@ export function LibraryTreeRow({
   effectiveExpanded,
   renamingId,
   renameDraft,
+  editingExtractId,
+  extractNoteDraft,
+  onExtractNoteDraftChange,
+  onCommitEditExtract,
+  onCancelEditExtract,
   dragId,
   dropTarget,
   onSetDragId,
@@ -113,9 +124,29 @@ export function LibraryTreeRow({
     ? Boolean(node.card?.suspended)
     : isTopicBacked && !isFolder && node.topic.status !== 'open';
   const isRenaming = isTopicBacked && renamingId === node.id;
+  const extractId = node.kind === 'extract' && node.extract ? node.extract.id : null;
+  const isEditingExtract = extractId !== null && editingExtractId === extractId;
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const inlineExtractInputRef = useRef<HTMLInputElement | null>(null);
+  const skipExtractBlurRef = useRef(false);
+  const { captureAnchor } = useScrollPreservingTransition(rowRef, isEditingExtract);
+
+  useEffect(() => {
+    if (!isEditingExtract) {
+      skipExtractBlurRef.current = false;
+      return;
+    }
+    captureAnchor();
+    const input = inlineExtractInputRef.current;
+    if (input) {
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(input.value.length, input.value.length);
+    }
+  }, [captureAnchor, isEditingExtract]);
 
   return (
     <div
+      ref={rowRef}
       role="treeitem"
       tabIndex={isActive || (!activeTargetId && rowIdx === 0) ? 0 : -1}
       data-tree-row={node.id}
@@ -222,19 +253,54 @@ export function LibraryTreeRow({
             if (e.key === 'Escape') onCancelRename();
           }}
         />
+      ) : isEditingExtract && extractId !== null ? (
+        <input
+          ref={inlineExtractInputRef}
+          type="text"
+          className="tree-extract-inline-edit"
+          aria-label="编辑摘录批注"
+          placeholder="输入摘录批注…"
+          value={extractNoteDraft ?? ''}
+          onClick={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onChange={(e) => onExtractNoteDraftChange?.(e.target.value)}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              skipExtractBlurRef.current = true;
+              captureAnchor();
+              void onCommitEditExtract?.(extractId);
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              skipExtractBlurRef.current = true;
+              captureAnchor();
+              onCancelEditExtract?.();
+            }
+          }}
+          onBlur={() => {
+            if (skipExtractBlurRef.current) {
+              skipExtractBlurRef.current = false;
+              return;
+            }
+            captureAnchor();
+            void onCommitEditExtract?.(extractId);
+          }}
+        />
       ) : (
         <span className="tree-label" title={treeNodeTitleTooltip(node)}>
           {node.title}
         </span>
       )}
 
-      {!isRenaming && hasChildren && !isExpanded && (
+      {!isRenaming && !isEditingExtract && hasChildren && !isExpanded && (
         <span className="tree-child-count num" aria-hidden="true">
           {node.children.length}
         </span>
       )}
 
-      {!isRenaming && (
+      {!isRenaming && !isEditingExtract && (
         <span className="tree-row-actions">
           <button
             type="button"

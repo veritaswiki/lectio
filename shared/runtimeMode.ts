@@ -59,3 +59,26 @@ export function shouldShowHostedAdminUi(
 ): boolean {
   return isHostedOwnerAdmin(authStatus);
 }
+
+export type TodayFlowCapability = 'local' | 'hosted-authed' | 'guest-preview';
+
+export function canPersistWorkspaceMutations(
+  authStatus: AuthStatusPayload | null | undefined,
+): boolean {
+  if (!authStatus) {
+    return true;
+  }
+  return isLocalSingleUserMode(authStatus.auth_mode) || hasHostedAccountSession(authStatus);
+}
+
+export function resolveTodayFlowCapability(
+  authStatus: AuthStatusPayload | null | undefined,
+): TodayFlowCapability {
+  if (requiresHostedSignIn(authStatus)) {
+    return 'guest-preview';
+  }
+  if (hasHostedAccountSession(authStatus)) {
+    return 'hosted-authed';
+  }
+  return 'local';
+}

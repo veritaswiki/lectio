@@ -21,7 +21,6 @@ export interface WorkspaceLayoutPanelProps {
   onReorderMarginTabs: (from: MarginTab, to: MarginTab) => void;
   onApplyPreset: (preset: LayoutPresetId) => void;
   compact?: boolean;
-  /** Hide typography/appearance controls already owned by Appearance settings (deduplication). */
   hideTypographyDuplicates?: boolean;
 }
 

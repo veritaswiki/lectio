@@ -85,7 +85,7 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
       title="将 Lectio 安装到本地桌面，支持离线优先复习"
     >
       <Download size={13} strokeWidth={1.75} />
-      <span>{compact ? '安装' : '安装离线桌面应用 (PWA)'}</span>
+      <span>{compact ? '安装' : '安装到本地桌面'}</span>
     </button>
   );
 }
@@ -145,9 +145,7 @@ export function OfflineIndicator({
     lastFlushAtRef.current = now;
     setSyncing(true);
     void Promise.resolve(flush())
-      .catch(() => {
-        /* retry scheduled below if items remain pending */
-      })
+      .catch(() => {})
       .finally(() => {
         flushingRef.current = false;
         if (!mountedRef.current) return;

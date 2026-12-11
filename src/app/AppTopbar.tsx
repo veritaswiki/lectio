@@ -24,6 +24,7 @@ export interface AppTopbarProps {
   drawerOpen: boolean;
   showDrawerToggle: boolean;
   dueCount: number;
+  quotaMet?: boolean;
   showDocTabs: boolean;
   openDocs: OpenDocTab[];
   activeTopicId: string | null;
@@ -51,6 +52,7 @@ export function AppTopbar({
   drawerOpen,
   showDrawerToggle,
   dueCount,
+  quotaMet = false,
   showDocTabs,
   openDocs,
   activeTopicId,
@@ -205,9 +207,17 @@ export function AppTopbar({
               onClick={() => onModeChange(stageId)}
             >
               <span>{label}</span>
-              {stageId === 'memory' && dueCount > 0 && (
+              {stageId === 'memory' && dueCount > 0 ? (
                 <span className="topbar-nav-cnt num">{fmtCompactCount(dueCount)}</span>
-              )}
+              ) : stageId === 'memory' && quotaMet ? (
+                <span
+                  className="topbar-nav-cnt is-quota-met"
+                  aria-label="今日柔和目标已达成"
+                  title="今日柔和目标已达成"
+                >
+                  ✓
+                </span>
+              ) : null}
             </button>
           );
         })}
@@ -233,7 +243,7 @@ export function AppTopbar({
             type="button"
             className={`icon-btn topbar-quiet-btn pin-topbar-btn${pinCount > 0 ? ' is-on' : ''}`}
             data-pin-topbar-trigger="true"
-            title={pinCount > 0 ? `已置顶 ${pinCount} 项 · 点击置顶今日日记` : '置顶今日日记（Quick-Look Pin）'}
+            title={pinCount > 0 ? `已置顶 ${pinCount} 项 · 点击置顶今日日记` : '置顶今日日记'}
             aria-label={pinCount > 0 ? `已置顶 ${pinCount} 张卡片，点击打开今日日记` : '置顶今日日记'}
             onClick={() => {
               if (pinboard.state.mode === 'collapsed_mobile' && pinCount > 0) {

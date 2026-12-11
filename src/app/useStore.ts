@@ -130,7 +130,7 @@ export function useStore(toast: ToastFn) {
           }
           setError(null);
           setLoading(false);
-          toast('已加载本地离线快照（只读降级）');
+          toast('离线模式，已载入本地缓存内容');
           return fallback;
         }
       }
@@ -467,9 +467,9 @@ export function useStore(toast: ToastFn) {
         await api.updateSettings({ active_hook_topic_id: topicId });
         if (topicId) {
           const target = snapshot?.topics.find((t) => t.id === topicId);
-          toast(`已将「${target?.title ?? '该节点'}」设为默认挂接点 (Hook)`);
+          toast(`已将「${target?.title ?? '该节点'}」设为默认收纳位置`);
         } else {
-          toast('已取消默认挂接点 (Hook)');
+          toast('已取消默认收纳位置');
         }
       } catch (err: unknown) {
         toast(errorMessage(err, '更新默认挂接点失败'), true);

@@ -52,10 +52,10 @@ export type AppCommandBuilderInput = Omit<UseAppCommandsOptions, 'store' | 'layo
 const TTS_RATES = [1, 1.25, 1.5] as const;
 
 const MODE_NAV_SPECS = [
-  ['open-reading-atelier', '切换到精读工作台（Reading Atelier）', 'G R', 'read reading atelier 精读 阅读 文档 摘录', 'read'],
+  ['open-reading-atelier', '切换到精读工作台', 'G R', 'read reading atelier 精读 阅读 文档 摘录', 'read'],
   ['open-daily-outliner', '打开今日日记与嵌套大纲', 'G D', 'daily journal outliner 日记 大纲 缩放 模板', 'daily'],
-  ['open-spatial-whiteboard', '打开空间白板（Whiteboard）', 'G W', 'whiteboard canvas spatial 白板 画布 卡片 空间', 'whiteboard'],
-  ['open-memory-workspace', '切换到复习记忆（FSRS / RWKV）', 'G M', 'memory review fsrs rwkv 复习 记忆 闪卡', 'memory'],
+  ['open-spatial-whiteboard', '打开空间白板', 'G W', 'whiteboard canvas spatial 白板 画布 卡片 空间', 'whiteboard'],
+  ['open-memory-workspace', '切换到复习记忆', 'G M', 'memory review fsrs rwkv 复习 记忆 闪卡', 'memory'],
 ] as const;
 
 const THEME_PRESET_SPECS = [
@@ -74,8 +74,8 @@ const MEMORY_SUBMODE_SPECS = [
 const SETTINGS_TAB_SPECS = [
   ['settings-appearance', '设置 · 外观与排版（主题 / 字体 / 版心 / 行高 / 密度）', 'Appearance', 'settings appearance font theme measure typography 设置 外观 字体 排版 版心 行高 主题', 'appearance'],
   ['settings-reading', '设置 · 阅读与习词（交互策略 / 生词 / 词性 / 朗读 / 布局）', 'Reading', 'settings reading vocab pos tts layout margin 设置 阅读 习词 词性 朗读 停靠 布局', 'reading'],
-  ['settings-engine', '设置 · 记忆调度与引擎（保留率 / 评分模式 / RWKV & FSRS）', 'Engine', 'settings engine rwkv fsrs retention rating 设置 记忆 调度 引擎 保留率 评分', 'engine'],
-  ['settings-data', '设置 · 数据与同步（Vault / 导出 / 教科书 / 垃圾箱 / PWA）', 'Data', 'settings data vault sync export backup pwa 设置 数据 同步 导出 备份 教科书', 'data'],
+  ['settings-engine', '设置 · 记忆调度与节律（保留率 / 评分模式 / 遗忘曲线）', 'Engine', 'settings engine rwkv fsrs retention rating 设置 记忆 调度 引擎 保留率 评分', 'engine'],
+  ['settings-data', '设置 · 数据与同步（本地知识库 / 导出 / 教科书 / 垃圾箱 / 离线应用）', 'Data', 'settings data vault sync export backup pwa 设置 数据 同步 导出 备份 教科书', 'data'],
 ] as const;
 
 export function buildAppCommands(
@@ -139,7 +139,7 @@ export function buildAppCommands(
     ...MODE_NAV_SPECS.map(([id, label, hint, keywords, mode]) => ({ id, label, hint, keywords, run: () => setMode(mode) })),
     {
       id: 'open-lexicon-studio',
-      label: '打开多语词库工作台（Lexicon）',
+      label: '打开多语词库工作台',
       hint: 'G L',
       keywords: 'lexicon vocab word 词库 生词 词汇',
       run: () => {
@@ -150,7 +150,7 @@ export function buildAppCommands(
     ...(onOpenGraph
       ? [{
           id: 'open-knowledge-graph',
-          label: '打开知识星图（Graph Overview · FSRS 热色图谱）',
+          label: '打开知识星图（记忆热色图谱）',
           hint: 'Graph',
           keywords: 'graph overview canvas star map 星图 图谱 关系 知识网络',
           run: () => onOpenGraph(),
@@ -158,10 +158,10 @@ export function buildAppCommands(
       : []),
     {
       id: 'export-roam-json',
-      label: '导出 Roam Research JSON（无损保留双链、块引与白板坐标）',
+      label: '导出双链 JSON 备份（无损保留双链、块引与白板坐标）',
       hint: 'Export',
       keywords: 'export roam json backup 导出 无损 双链 块引 白板',
-      run: () => triggerDownload(apiClient.getExportRoamJsonUrl(), 'lectio-roam-export.json', '正在下载 Roam JSON 无损导出文件'),
+      run: () => triggerDownload(apiClient.getExportRoamJsonUrl(), 'lectio-roam-export.json', '正在下载双链 JSON 无损导出文件'),
     },
     {
       id: 'export-markdown-bundle',
@@ -172,8 +172,8 @@ export function buildAppCommands(
     },
     {
       id: 'open-tag-database',
-      label: '打开标签属性库（Table / Kanban / 一键生闪卡）',
-      hint: 'TagDB',
+      label: '打开标签属性库（表格 / 看板 / 一键生闪卡）',
+      hint: '标签库',
       keywords: 'tag schema database table kanban 标签 属性 看板 闪卡',
       run: () => {
         setLexiconSubTab?.('tagdb');
@@ -243,7 +243,7 @@ export function buildAppCommands(
     },
     {
       id: 'toggle-zen',
-      label: zenMode ? '退出沉浸专注模式 (Zen)' : '进入沉浸专注模式 (Zen)',
+      label: zenMode ? '退出沉浸专注模式' : '进入沉浸专注模式',
       hint: 'Z',
       keywords: 'zen focus distraction free 专注 沉浸 隐藏 全屏',
       run: () => {
@@ -330,10 +330,10 @@ export function buildAppCommands(
     },
     {
       id: 'sync-vault',
-      label: '双向同步本地 Markdown Vault',
-      hint: 'Vault',
-      keywords: 'vault markdown sync 同步 本地',
-      run: () => runAsyncCommand(async () => `已同步 Vault：写入 ${(await apiClient.syncVault(true)).written_files} 个文件`, 'Vault 同步失败'),
+      label: '双向同步本地 Markdown 知识库',
+      hint: 'Sync',
+      keywords: 'vault markdown sync 同步 本地 知识库',
+      run: () => runAsyncCommand(async () => `已同步本地知识库：写入 ${(await apiClient.syncVault(true)).written_files} 个文件`, '本地知识库同步失败'),
     },
     {
       id: 'mercy',
@@ -360,7 +360,7 @@ export function buildAppCommands(
           ...(shouldShowHostedAdminUi(authStatus)
             ? [{
                 id: 'open-admin',
-                label: '管理员控制台（用户等级限定、RWKV 权限与授权码发放）',
+                label: '管理员控制台（用户等级限定、模型权限与授权码发放）',
                 hint: 'Admin',
                 keywords: 'admin owner console 管理员 控制台',
                 run: () => {
@@ -374,7 +374,7 @@ export function buildAppCommands(
     ...(authStatus?.capabilities.rwkv_enabled !== false
       ? [{
           id: 'checkpoint',
-          label: '保存 RWKV 状态检查点',
+          label: '保存记忆状态检查点',
           hint: 'Engine',
           keywords: 'rwkv checkpoint save 检查点 状态',
           run: () => runAsyncCommand(async () => `已保存检查点（${Math.round((await apiClient.saveCheckpoint()).checkpoint_bytes / 1024)} KB）`, '检查点保存失败'),
