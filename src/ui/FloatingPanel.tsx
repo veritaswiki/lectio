@@ -233,6 +233,7 @@ export function FloatingPanel({
   const panelRef = useRef<HTMLElement | null>(null);
   const liveRectRef = useRef<FloatRect>(rect);
   const rafRef = useRef<number | null>(null);
+  const pendingPointerRef = useRef<{ x: number; y: number } | null>(null);
   const dragStartRef = useRef<{ clientX: number; clientY: number; rect: FloatRect } | null>(null);
   const resizeStartRef = useRef<{
     dir: ResizeDirection;
@@ -319,13 +320,16 @@ export function FloatingPanel({
     if (!s) return;
     const clientX = e.clientX;
     const clientY = e.clientY;
+    pendingPointerRef.current = { x: clientX, y: clientY };
     const next = clampRect({ ...s.rect, x: s.rect.x + (clientX - s.clientX), y: s.rect.y + (clientY - s.clientY) });
     liveRectRef.current = next;
     if (rafRef.current === null) {
       rafRef.current = requestAnimationFrame(() => {
         rafRef.current = null;
         applyLiveRectDom(liveRectRef.current);
-        const zone = hitTestDockZone(clientX, clientY, window.innerWidth, window.innerHeight, {
+        const pt = pendingPointerRef.current;
+        if (!pt) return;
+        const zone = hitTestDockZone(pt.x, pt.y, window.innerWidth, window.innerHeight, {
           allowBottom: allowBottomDock,
           allowSidebar: allowSidebarDock,
           sidebarDock,
@@ -435,6 +439,7 @@ export function FloatingPanel({
             '--flt-w': `${activeRect.w}px`,
             '--flt-h': `${activeRect.h}px`,
             '--flt-z': String(zIndex),
+            contain: 'layout style',
           } as CSSProperties
         }
         onPointerDown={bringToFront}
