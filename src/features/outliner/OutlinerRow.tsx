@@ -50,6 +50,7 @@ export interface OutlinerRowProps {
   onShiftPin: (nodeId: string, text: string) => void;
   onSendToWhiteboard?: (nodeId: string, text: string) => void;
   onOpenBlockRefs: (nodeId: string) => void;
+  onContextMenuRow?: (e: MouseEvent<HTMLDivElement>, item: OutlinerTreeItem) => void;
   onLocalBlockUpdated?: (blockId: string, text: string) => void;
   toast?: ToastFn;
 }
@@ -76,6 +77,7 @@ export function OutlinerRow({
   onShiftPin,
   onSendToWhiteboard,
   onOpenBlockRefs,
+  onContextMenuRow,
   onLocalBlockUpdated,
   toast,
 }: OutlinerRowProps) {
@@ -307,6 +309,7 @@ export function OutlinerRow({
         .filter(Boolean)
         .join(' ')}
       data-node-id={node.id}
+      onContextMenu={onContextMenuRow ? (e) => onContextMenuRow(e, item) : undefined}
     >
       {depth > 0 && (
         <div className="ol-guides" aria-hidden="true">

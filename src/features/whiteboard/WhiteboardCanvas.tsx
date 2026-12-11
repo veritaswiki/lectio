@@ -35,6 +35,7 @@ import {
 import { WhiteboardCardNode } from './WhiteboardCardNode.tsx';
 import { WhiteboardEdgeSvg } from './WhiteboardEdgeSvg.tsx';
 import { WhiteboardSectionLayer } from './WhiteboardSectionLayer.tsx';
+import { gpuTranslate3d } from '../../ui/frameScheduler.ts';
 
 export interface WhiteboardCanvasProps {
   state: WhiteboardState;
@@ -366,7 +367,7 @@ export function WhiteboardCanvas({
     >
       <div
         className="wb-world"
-        style={{ transform: `translate3d(${state.viewport.x}px, ${state.viewport.y}px, 0) scale(${state.viewport.zoom})` }}
+        style={{ transform: gpuTranslate3d(state.viewport.x, state.viewport.y, state.viewport.zoom) }}
       >
         <WhiteboardSectionLayer
           sections={visibleSections}

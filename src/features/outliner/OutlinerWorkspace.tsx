@@ -1,4 +1,3 @@
-import { Link2, Sparkles } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -32,6 +31,7 @@ import {
   matchBranchCards,
   outlinerReducer,
 } from './outlinerMachine.ts';
+import { OutlinerPickers, buildOutlinerRowMenuEntries } from './OutlinerPickers.tsx';
 import { OutlinerRow } from './OutlinerRow.tsx';
 import { OutlinerToolbar } from './OutlinerToolbar.tsx';
 import { extractRoamTemplatesFromNotes, filterOutlinerTemplates, isOutlinerAuthError } from './outlinerTypes.ts';
@@ -488,37 +488,14 @@ export function OutlinerWorkspace({
 
   const rowMenuEntries = useMemo<ContextMenuEntry[]>(() => {
     if (!rowMenu) return [];
-    const { item } = rowMenu;
-    const node = item.node;
-    const refCount = refCounts[node.id] ?? 0;
-    const entries: ContextMenuEntry[] = [
-      { kind: 'group', id: 'ol-edit-g', label: '编辑与聚焦' },
-      { kind: 'item', id: 'ol-edit', label: '编辑此块', shortcut: 'E', action: () => dispatch({ type: 'START_EDIT_NODE', nodeId: node.id }) },
-      { kind: 'item', id: 'ol-zoom', label: '聚焦此分支', action: () => dispatch({ type: 'ZOOM_TO', nodeId: node.id }) },
-    ];
-    if (item.hasChildren) {
-      entries.push({
-        kind: 'item',
-        id: 'ol-collapse',
-        label: node.collapsed ? '展开子节点' : '折叠子节点',
-        action: () => dispatch({ type: 'TOGGLE_COLLAPSE', nodeId: node.id }),
-      });
-    }
-    entries.push(
-      { kind: 'sep', id: 'ol-sep-collab' },
-      { kind: 'group', id: 'ol-collab-g', label: '协作与引用' },
-      { kind: 'item', id: 'ol-wb', label: '发送到空间白板', action: () => void handleSendToWhiteboard(node.id, node.text) },
-      { kind: 'item', id: 'ol-pin', label: '置顶到右侧分屏', action: () => handleShiftPin(node.id, node.text) },
-    );
-    if (refCount > 0) {
-      entries.push({
-        kind: 'item',
-        id: 'ol-refs',
-        label: `查看 ${refCount} 处块引用`,
-        action: () => void handleOpenBlockRefs(node.id),
-      });
-    }
-    return entries;
+    return buildOutlinerRowMenuEntries(rowMenu.item, refCounts[rowMenu.item.node.id] ?? 0, {
+      onStartEdit: (nodeId) => dispatch({ type: 'START_EDIT_NODE', nodeId }),
+      onZoom: (nodeId) => dispatch({ type: 'ZOOM_TO', nodeId }),
+      onToggleCollapse: (nodeId) => dispatch({ type: 'TOGGLE_COLLAPSE', nodeId }),
+      onSendToWhiteboard: (nodeId, text) => void handleSendToWhiteboard(nodeId, text),
+      onShiftPin: handleShiftPin,
+      onOpenBlockRefs: (nodeId) => void handleOpenBlockRefs(nodeId),
+    });
   }, [handleOpenBlockRefs, handleSendToWhiteboard, handleShiftPin, refCounts, rowMenu]);
 
   return (
@@ -598,79 +575,16 @@ export function OutlinerWorkspace({
         </div>
       )}
 
-      {state.blockRefPicker !== null && (
-        <div className="ol-template-pop" role="listbox" aria-label="块引用实时补全">
-          <div className="ol-template-head">
-            <Link2 size={12} strokeWidth={1.75} />
-            <span>块引用补全（Enter 插入引用 · ⇧Enter 插入活嵌入 · Esc 关闭）</span>
-          </div>
-          {blockRefHits.length === 0 ? (
-            <div className="ol-refs-empty">未找到匹配块，继续输入关键词…</div>
-          ) : (
-            blockRefHits.map((blk) => (
-              <div key={blk.id} className="ol-blockref-opt-row">
-                <button
-                  type="button"
-                  role="option"
-                  className="ol-template-opt"
-                  onClick={() =>
-                    dispatch({
-                      type: 'INSERT_BLOCK_REF',
-                      nodeId: state.blockRefPicker!.nodeId,
-                      targetBlockId: blk.id,
-                    })
-                  }
-                >
-                  <span>{truncate(blk.text, 56)}</span>
-                  <span className="mono ol-template-meta">{blk.id.slice(-8)}</span>
-                </button>
-                <button
-                  type="button"
-                  className="ol-embed-insert-btn mono"
-                  title="以活嵌入形式插入"
-                  onClick={() =>
-                    dispatch({
-                      type: 'INSERT_BLOCK_REF',
-                      nodeId: state.blockRefPicker!.nodeId,
-                      targetBlockId: blk.id,
-                      asEmbed: true,
-                    })
-                  }
-                >
-                  嵌入
-                </button>
-              </div>
-            ))
-          )}
-        </div>
-      )}
-
-      {state.templatePicker !== null && templateMatches.length > 0 && (
-        <div className="ol-template-pop" role="listbox" aria-label="模板选择">
-          <div className="ol-template-head">
-            <Sparkles size={12} strokeWidth={1.75} />
-            <span>模板插槽（Enter 插入 · Esc 关闭）</span>
-          </div>
-          {templateMatches.map((tpl) => (
-            <button
-              key={tpl.id}
-              type="button"
-              role="option"
-              className="ol-template-opt"
-              onClick={() =>
-                dispatch({
-                  type: 'APPLY_TEMPLATE',
-                  nodeId: state.templatePicker!.nodeId,
-                  template: tpl,
-                })
-              }
-            >
-              <span>{tpl.label}</span>
-              <span className="mono ol-template-meta">{tpl.lines.length} 行</span>
-            </button>
-          ))}
-        </div>
-      )}
+      <OutlinerPickers
+        blockRefPickerNodeId={state.blockRefPicker?.nodeId ?? null}
+        blockRefHits={blockRefHits}
+        templatePickerNodeId={state.templatePicker?.nodeId ?? null}
+        templateMatches={templateMatches}
+        onInsertBlockRef={(nodeId, targetBlockId, asEmbed) =>
+          dispatch({ type: 'INSERT_BLOCK_REF', nodeId, targetBlockId, asEmbed })
+        }
+        onApplyTemplate={(nodeId, template) => dispatch({ type: 'APPLY_TEMPLATE', nodeId, template })}
+      />
 
       <ContextMenu
         open={Boolean(rowMenu)}
