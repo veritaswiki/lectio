@@ -17,12 +17,7 @@ import type { ProgressiveHint } from '../../../shared/cognitiveScheduler.ts';
 import { LEECH_LAPSE_THRESHOLD } from '../../../shared/constants.ts';
 import type { MiniGradeMode, UnifiedStreamMode } from '../../../shared/miniSystem.ts';
 import type { Rule20LintReport } from '../../../shared/supermemo18.ts';
-import type {
-  Card,
-  CardRatingPreview,
-  ReviewRating,
-  Topic,
-} from '../../../shared/types.ts';
+import type { Card, CardRatingPreview, ReviewRating, Topic } from '../../../shared/types.ts';
 import type { ElementParametersTarget } from '../../app/ElementParametersDialog.tsx';
 import type { MoveElementTarget } from '../../app/MoveElementDialog.tsx';
 import type { ReviewScope, WorkspaceMode } from '../../app/useStore.ts';
@@ -38,7 +33,9 @@ import type { InsightTab } from './ReviewInsightDrawer.tsx';
 import {
   buildCardMoveTitle,
   buildOcclusionStage,
+  formatCardBreadcrumb,
   formatClozeMaskText,
+  formatHintDisplayText,
   getCardBackLabel,
   getClozeRenderSegments,
   KIND_LABELS,
@@ -47,10 +44,9 @@ import {
 } from './reviewUtils.ts';
 
 function renderInlineRich(text: string): ReactNode {
-  const tokens = tokenizeInlineRich(text);
   return (
     <>
-      {tokens.map((tok, k) => {
+      {tokenizeInlineRich(text).map((tok, k) => {
         switch (tok.kind) {
           case 'text':
             return <Fragment key={`it-${k}`}>{tok.value}</Fragment>;
@@ -61,20 +57,9 @@ function renderInlineRich(text: string): ReactNode {
           case 'math':
             return <MathInline key={`im-${k}`} tex={tok.tex} />;
           case 'audio':
-            return (
-              <AudioClipPlayer
-                key={`ia-${k}`}
-                url={tok.url}
-                startSec={tok.startSec}
-                endSec={tok.endSec}
-              />
-            );
+            return <AudioClipPlayer key={`ia-${k}`} url={tok.url} startSec={tok.startSec} endSec={tok.endSec} />;
           case 'wikilink':
-            return (
-              <span key={`iw-${k}`} className="mem-wikilink">
-                {tok.label}
-              </span>
-            );
+            return <span key={`iw-${k}`} className="mem-wikilink">{tok.label}</span>;
         }
       })}
     </>
@@ -82,8 +67,7 @@ function renderInlineRich(text: string): ReactNode {
 }
 
 function renderLinesRich(text: string): ReactNode {
-  const lines = text.split('\n');
-  return lines.map((line, i) => (
+  return text.split('\n').map((line, i) => (
     <Fragment key={`ln-${i}`}>
       {i > 0 && <br />}
       {renderInlineRich(line)}
@@ -91,39 +75,18 @@ function renderLinesRich(text: string): ReactNode {
   ));
 }
 
-function formatHintDisplayText(raw: string): string {
-  const [skeletonPart, ...rest] = raw.split(' · 语境：');
-  const collapsed = skeletonPart!
-    .replace(/(?:_\s+){8,}_/g, '_ _ _ … _ _ _')
-    .replace(/([^\s_…]) (?=[^\s_…（(])/g, (m, prev: string) => (prev === '·' ? m : prev))
-    .replace(/([^\s_…]) (?=[（(])/g, '$1');
-  return rest.length > 0 ? `${collapsed} · 语境：${rest.join(' · 语境：')}` : collapsed;
-}
-
 function renderClozeFront(template: string, activeIndex: number, revealed: boolean): ReactNode {
-  const segments = getClozeRenderSegments(template, activeIndex);
   return (
     <>
-      {segments.map((seg, idx) => {
-        if (seg.type === 'text') {
-          return <Fragment key={`txt-${idx}`}>{renderLinesRich(seg.text)}</Fragment>;
-        }
+      {getClozeRenderSegments(template, activeIndex).map((seg, idx) => {
+        if (seg.type === 'text') return <Fragment key={`txt-${idx}`}>{renderLinesRich(seg.text)}</Fragment>;
         const ans = seg.answer.trim();
-        if (seg.isTarget) {
-          if (revealed) {
-            return (
-              <span key={`clz-${idx}-r`} className="mem-cloze is-revealed">
-                {ans}
-              </span>
-            );
-          }
-          return (
-            <span key={`clz-${idx}-m`} className="mem-cloze is-masked">
-              {formatClozeMaskText(seg.hint)}
-            </span>
-          );
-        }
-        return <Fragment key={`oth-${idx}`}>{ans}</Fragment>;
+        if (!seg.isTarget) return <Fragment key={`oth-${idx}`}>{ans}</Fragment>;
+        return revealed ? (
+          <span key={`clz-${idx}-r`} className="mem-cloze is-revealed">{ans}</span>
+        ) : (
+          <span key={`clz-${idx}-m`} className="mem-cloze is-masked">{formatClozeMaskText(seg.hint)}</span>
+        );
       })}
     </>
   );
@@ -194,169 +157,82 @@ export interface ReviewCardCanvasProps {
   onNavigate: (mode: WorkspaceMode) => void;
 }
 
-export function ReviewCardCanvas({
-  streamLoading,
-  activeTopicItem,
-  activeCard,
-  pinnedCard,
-  topicBodyCache,
-  topicTitleById,
-  sourceTopicTitle,
-  topicActionBusy,
-  revealed,
-  submitting,
-  scheduling,
-  retention,
-  currentRecall,
-  isRwkv,
-  gradeMode,
-  drillMode,
-  sessionDrillCount,
-  effectiveMixMode,
-  sessionReviewed,
-  todayReviewsCompleted,
-  horizonSec,
-  reviewScope,
-  focusScreen,
-  ratingPreview,
-  pressedRating,
-  typeCheckEnabled,
-  typedAnswer,
-  recallDiff,
-  typeInputRef,
-  activeCard20Rules,
-  cardMenuOpen,
-  intervalPickerOpen,
-  effectiveCanUndo,
-  hintLevel,
-  activeHint,
-  intervalPickerNode,
-  onSetCardMenuOpen,
-  onReveal,
-  onAdvanceHint,
-  onSubmitRating,
-  onToggleTypeCheck,
-  onTypedAnswerChange,
-  onSkipCard,
-  onToggleIntervalPicker,
-  onRunUndo,
-  onOpenTopic,
-  onOpenNote,
-  onSelectInsightTab,
-  onSetParamsTarget,
-  onSetMoveTarget,
-  onSetEditingCard,
-  onSetTriageCard,
-  onOpenResetConfirm,
-  onAdvanceStreamTopic,
-  onDismissStreamTopic,
-  onSkipStreamTopic,
-  onSetConfirmDoneTopic,
-  onSelectDrillMode,
-  onHorizonSecChange,
-  onClearScope,
-  onNavigate,
-}: ReviewCardCanvasProps) {
+function ReviewEmptyCard({ props }: { props: ReviewCardCanvasProps }) {
   const memCopy = useWorkspaceCopy().memory;
-  if (streamLoading && !activeCard && !activeTopicItem) {
-    return <FlashcardSkeleton />;
-  }
-
-  if (activeTopicItem) {
-    return (
-      <ReviewTopicCard
-        topic={activeTopicItem}
-        topicBodyCache={topicBodyCache}
-        topicTitleById={topicTitleById}
-        topicActionBusy={topicActionBusy}
-        cardMenuOpen={cardMenuOpen}
-        onSetCardMenuOpen={onSetCardMenuOpen}
-        onSetParamsTarget={onSetParamsTarget}
-        onSetMoveTarget={onSetMoveTarget}
-        onDismissStreamTopic={onDismissStreamTopic}
-        onSetConfirmDoneTopic={onSetConfirmDoneTopic}
-        onOpenTopic={onOpenTopic}
-        onAdvanceStreamTopic={onAdvanceStreamTopic}
-        onSkipStreamTopic={onSkipStreamTopic}
-      />
-    );
-  }
-
-  if (!activeCard) {
-    return (
-      <div className="mem-empty-card is-card-enter">
-        <EmptyState
-          compact
-          icon={
-            sessionReviewed > 0 ? (
-              <CompletionCheckmark size={34} />
-            ) : (
-              <CheckCircle2 size={20} strokeWidth={1.75} />
-            )
-          }
-          title={
-            effectiveMixMode === 'topics'
-              ? memCopy.emptyClear
-              : sessionReviewed > 0
-                ? memCopy.emptyDone
-                : memCopy.emptyClear
-          }
-          description={
-            <>
-              今日已完成{' '}
-              <strong className="mono">{Math.max(todayReviewsCompleted, sessionReviewed)}</strong>{' '}
-              次回忆调度
-              {horizonSec === 0
-                ? '，可以推演 +1d 提前预习明日曲线，或回到精读台继续渐进蒸馏。'
-                : '。'}
-            </>
-          }
-          actions={
-            <>
-              {drillMode === 'stream' && sessionDrillCount > 0 && (
-                <button
-                  type="button"
-                  className="btn btn-solid"
-                  onClick={() => void onSelectDrillMode('final_drill')}
-                >
-                  <Target size={13} strokeWidth={1.75} />
-                  <span>进入错题巩固 ({sessionDrillCount})</span>
-                </button>
-              )}
-              {horizonSec < 86400 && (
-                <button type="button" className="btn" onClick={() => onHorizonSecChange(86400)}>
-                  {memCopy.advance1d}
-                </button>
-              )}
-              {horizonSec > 0 && (
-                <button type="button" className="btn" onClick={() => onHorizonSecChange(0)}>
-                  {memCopy.backToNow}
-                </button>
-              )}
-              {reviewScope && (
-                <button type="button" className="btn" onClick={onClearScope}>
-                  {memCopy.subStream}
-                </button>
-              )}
+  const showDrillBtn = props.drillMode === 'stream' && props.sessionDrillCount > 0;
+  return (
+    <div className="mem-empty-card is-card-enter">
+      <EmptyState
+        compact
+        icon={
+          props.sessionReviewed > 0 ? (
+            <CompletionCheckmark size={34} />
+          ) : (
+            <CheckCircle2 size={20} strokeWidth={1.75} />
+          )
+        }
+        title={
+          props.effectiveMixMode === 'topics'
+            ? memCopy.emptyClear
+            : props.sessionReviewed > 0
+              ? memCopy.emptyDone
+              : memCopy.emptyClear
+        }
+        description={
+          <>
+            今日已完成{' '}
+            <strong className="mono">{Math.max(props.todayReviewsCompleted, props.sessionReviewed)}</strong>{' '}
+            次回忆调度
+            {props.horizonSec === 0
+              ? '，可以推演 +1d 提前预习明日曲线，或回到精读台继续渐进蒸馏。'
+              : '。'}
+          </>
+        }
+        actions={
+          <>
+            {showDrillBtn && (
               <button
                 type="button"
-                className={drillMode === 'stream' && sessionDrillCount > 0 ? 'btn' : 'btn btn-solid'}
-                onClick={() => onNavigate('read')}
+                className="btn btn-solid"
+                onClick={() => void props.onSelectDrillMode('final_drill')}
               >
-                {memCopy.backToRead}
+                <Target size={13} strokeWidth={1.75} />
+                <span>进入错题巩固 ({props.sessionDrillCount})</span>
               </button>
-            </>
-          }
-        />
-      </div>
-    );
-  }
+            )}
+            {props.horizonSec < 86400 && (
+              <button type="button" className="btn" onClick={() => props.onHorizonSecChange(86400)}>
+                {memCopy.advance1d}
+              </button>
+            )}
+            {props.horizonSec > 0 && (
+              <button type="button" className="btn" onClick={() => props.onHorizonSecChange(0)}>
+                {memCopy.backToNow}
+              </button>
+            )}
+            {Boolean(props.reviewScope) && (
+              <button type="button" className="btn" onClick={props.onClearScope}>
+                {memCopy.subStream}
+              </button>
+            )}
+            <button
+              type="button"
+              className={showDrillBtn ? 'btn' : 'btn btn-solid'}
+              onClick={() => props.onNavigate('read')}
+            >
+              {memCopy.backToRead}
+            </button>
+          </>
+        }
+      />
+    </div>
+  );
+}
 
-  const occlusionStage =
-    activeCard.kind === 'occlusion' ? buildOcclusionStage(activeCard.front, revealed) : null;
-  const breadcrumbText = (
-    activeCard.context_breadcrumb || sourceTopicTitle || activeCard.deck_name
-  ).replace(/\s*[▸›]\s*/g, ' › ');
+function ReviewCardHeader({ props, card }: { props: ReviewCardCanvasProps; card: Card }) {
+  const memCopy = useWorkspaceCopy().memory;
+  const breadcrumbText = formatCardBreadcrumb(card.context_breadcrumb, props.sourceTopicTitle, card.deck_name);
+  const originLabel = `${breadcrumbText} · ${props.pinnedCard ? '★ ' : ''}${KIND_LABELS[card.kind]}`;
 
   const renderMenuBtn = (
     icon: ReactNode,
@@ -369,130 +245,192 @@ export function ReviewCardCanvas({
       className={`mem-card-menu-item${opts?.danger ? ' is-danger' : ''}`}
       disabled={opts?.disabled}
       onClick={() => {
-        onSetCardMenuOpen(false);
+        props.onSetCardMenuOpen(false);
         action();
       }}
     >
       {icon}
       <span>{label}</span>
-      {opts?.kbd && <kbd className="mono mem-kbd-hint">{opts.kbd}</kbd>}
+      {Boolean(opts?.kbd) && <kbd className="mono mem-kbd-hint">{opts?.kbd}</kbd>}
     </button>
   );
 
   return (
-    <article className="mem-flashcard" aria-live="polite">
-      <header className="mem-card-meta">
-        <div className="mem-card-origin">
-          {activeCard.topic_id ? (
-            <button
-              type="button"
-              className="mem-breadcrumb mem-breadcrumb-link"
-              title={`${breadcrumbText} · ${memCopy.openSource}`}
-              onClick={() => onOpenTopic(activeCard.topic_id!)}
+    <header className="mem-card-meta">
+      <div className="mem-card-origin">
+        {card.topic_id ? (
+          <button
+            type="button"
+            className="mem-breadcrumb mem-breadcrumb-link"
+            title={`${breadcrumbText} · ${memCopy.openSource}`}
+            onClick={() => props.onOpenTopic(card.topic_id!)}
+          >
+            {originLabel}
+          </button>
+        ) : (
+          <span className="mem-breadcrumb" title={`${breadcrumbText} · ${KIND_LABELS[card.kind]}`}>
+            {originLabel}
+          </span>
+        )}
+      </div>
+
+      <div className="mem-card-badges">
+        {props.revealed && card.reps > 0 && (
+          <span className="mem-card-meta-inline mem-micro-desktop-only mono">
+            稳定度 {fmtCompactInterval(card.stability)} · 难度{' '}
+            {card.difficulty !== null ? card.difficulty.toFixed(1) : '-'}
+          </span>
+        )}
+        {props.revealed && card.lapses >= LEECH_LAPSE_THRESHOLD && (
+          <button
+            type="button"
+            className="btn btn-sm mem-leech-triage-btn"
+            title="启动顽固卡诊疗工作流（拆分 / 重述 / 暂停）"
+            onClick={() => props.onSetTriageCard(card)}
+          >
+            <AlertTriangle size={12} strokeWidth={1.75} />
+            <span className="tabular-nums">顽固卡诊疗 ({card.lapses}忘)</span>
+          </button>
+        )}
+        {props.revealed && (
+          <span
+            className={`mem-recall-readout mono${
+              props.currentRecall !== null && props.currentRecall < props.retention ? ' is-low' : ''
+            }`}
+            title={props.isRwkv ? 'RWKV 实时回忆概率 R(t)' : 'FSRS-6 实时回忆概率 R(t)'}
+          >
+            回忆率 {card.reps === 0 ? '新卡' : pct(props.currentRecall)}
+          </span>
+        )}
+
+        <div className={`mem-card-hover-actions${props.cardMenuOpen ? ' is-open' : ''}`}>
+          <button
+            type="button"
+            className="mem-card-icon-btn mem-micro-desktop-only"
+            title="就地编辑 / 精简卡片 (Q)"
+            aria-label="编辑卡片"
+            onClick={() => props.onSetEditingCard(card)}
+          >
+            <Pencil size={12} strokeWidth={1.75} />
+          </button>
+          <UiPopover open={props.cardMenuOpen} onOpenChange={props.onSetCardMenuOpen}>
+            <UiPopoverTrigger
+              className="mem-card-icon-btn mem-card-more-trigger"
+              aria-label="卡片更多操作"
+              title="卡片操作与来源"
             >
-              {breadcrumbText}
-              {' · '}
-              {pinnedCard ? '★ ' : ''}
-              {KIND_LABELS[activeCard.kind]}
-            </button>
-          ) : (
-            <span
-              className="mem-breadcrumb"
-              title={`${breadcrumbText} · ${KIND_LABELS[activeCard.kind]}`}
-            >
-              {breadcrumbText}
-              {' · '}
-              {pinnedCard ? '★ ' : ''}
-              {KIND_LABELS[activeCard.kind]}
-            </span>
-          )}
+              <MoreHorizontal size={14} strokeWidth={1.75} />
+            </UiPopoverTrigger>
+            <UiPopoverContent align="end" sideOffset={6} className="mem-card-menu">
+              {Boolean(card.topic_id) &&
+                renderMenuBtn(<BookOpen size={13} strokeWidth={1.75} />, '查看原文', () => props.onOpenTopic(card.topic_id!), { kbd: '⌃↑' })}
+              {Boolean(card.note_id) &&
+                renderMenuBtn(<FileText size={13} strokeWidth={1.75} />, '查看笔记', () => props.onOpenNote(card.note_id!))}
+              {renderMenuBtn(<Pencil size={13} strokeWidth={1.75} />, '编辑卡片', () => props.onSetEditingCard(card), { kbd: 'Q' })}
+              {renderMenuBtn(<SlidersHorizontal size={13} strokeWidth={1.75} />, '元素参数', () => props.onSetParamsTarget({ kind: 'card', card }), { kbd: '⌃⇧P' })}
+              {renderMenuBtn(
+                <FolderTree size={13} strokeWidth={1.75} />,
+                '移动卡片节点',
+                () => props.onSetMoveTarget({ kind: 'card', id: card.id, title: buildCardMoveTitle(card), currentParentId: card.topic_id }),
+                { kbd: '⇧⌃V' },
+              )}
+              <hr className="mem-row-menu-sep" />
+              {renderMenuBtn(<TrendingUp size={13} strokeWidth={1.75} />, '遗忘曲线与洞察', () => props.onSelectInsightTab('curve'))}
+              {renderMenuBtn(<CalendarClock size={13} strokeWidth={1.75} />, '自选间隔重排', props.onToggleIntervalPicker, { kbd: 'J', disabled: props.submitting })}
+              {card.reps > 0 &&
+                renderMenuBtn(<RotateCcw size={13} strokeWidth={1.75} />, '重置履历', props.onOpenResetConfirm, { danger: true, disabled: props.submitting || props.scheduling })}
+            </UiPopoverContent>
+          </UiPopover>
         </div>
+      </div>
+    </header>
+  );
+}
 
-        <div className="mem-card-badges">
-          {revealed && activeCard.reps > 0 && (
-            <span className="mem-card-meta-inline mem-micro-desktop-only mono">
-              稳定度 {fmtCompactInterval(activeCard.stability)} · 难度{' '}
-              {activeCard.difficulty !== null ? activeCard.difficulty.toFixed(1) : '-'}
-            </span>
-          )}
-          {revealed && activeCard.lapses >= LEECH_LAPSE_THRESHOLD && (
-            <button
-              type="button"
-              className="btn btn-sm mem-leech-triage-btn"
-              title="启动顽固卡诊疗工作流（拆分 / 重述 / 暂停）"
-              onClick={() => onSetTriageCard(activeCard)}
-            >
-              <AlertTriangle size={12} strokeWidth={1.75} />
-              <span className="tabular-nums">顽固卡诊疗 ({activeCard.lapses}忘)</span>
-            </button>
-          )}
-          {revealed && (
-            <span
-              className={`mem-recall-readout mono${
-                currentRecall !== null && currentRecall < retention ? ' is-low' : ''
-              }`}
-              title={isRwkv ? 'RWKV 实时回忆概率 R(t)' : 'FSRS-6 实时回忆概率 R(t)'}
-            >
-              回忆率 {activeCard.reps === 0 ? '新卡' : pct(currentRecall)}
-            </span>
-          )}
-
-          <div className={`mem-card-hover-actions${cardMenuOpen ? ' is-open' : ''}`}>
-            <button
-              type="button"
-              className="mem-card-icon-btn mem-micro-desktop-only"
-              title="就地编辑 / 精简卡片 (Q)"
-              aria-label="编辑卡片"
-              onClick={() => onSetEditingCard(activeCard)}
-            >
-              <Pencil size={12} strokeWidth={1.75} />
-            </button>
-            <UiPopover open={cardMenuOpen} onOpenChange={onSetCardMenuOpen}>
-              <UiPopoverTrigger
-                className="mem-card-icon-btn mem-card-more-trigger"
-                aria-label="卡片更多操作"
-                title="卡片操作与来源"
-              >
-                <MoreHorizontal size={14} strokeWidth={1.75} />
-              </UiPopoverTrigger>
-              <UiPopoverContent align="end" sideOffset={6} className="mem-card-menu">
-                {activeCard.topic_id &&
-                  renderMenuBtn(<BookOpen size={13} strokeWidth={1.75} />, '查看原文', () => onOpenTopic(activeCard.topic_id!), { kbd: '⌃↑' })}
-                {activeCard.note_id &&
-                  renderMenuBtn(<FileText size={13} strokeWidth={1.75} />, '查看笔记', () => onOpenNote(activeCard.note_id!))}
-                {renderMenuBtn(<Pencil size={13} strokeWidth={1.75} />, '编辑卡片', () => onSetEditingCard(activeCard), { kbd: 'Q' })}
-                {renderMenuBtn(<SlidersHorizontal size={13} strokeWidth={1.75} />, '元素参数', () => onSetParamsTarget({ kind: 'card', card: activeCard }), { kbd: '⌃⇧P' })}
-                {renderMenuBtn(
-                  <FolderTree size={13} strokeWidth={1.75} />,
-                  '移动卡片节点',
-                  () => onSetMoveTarget({ kind: 'card', id: activeCard.id, title: buildCardMoveTitle(activeCard), currentParentId: activeCard.topic_id }),
-                  { kbd: '⇧⌃V' },
-                )}
-                <hr className="mem-row-menu-sep" />
-                {renderMenuBtn(<TrendingUp size={13} strokeWidth={1.75} />, '遗忘曲线与洞察', () => onSelectInsightTab('curve'))}
-                {renderMenuBtn(<CalendarClock size={13} strokeWidth={1.75} />, '自选间隔重排', onToggleIntervalPicker, { kbd: 'J', disabled: submitting })}
-                {activeCard.reps > 0 &&
-                  renderMenuBtn(<RotateCcw size={13} strokeWidth={1.75} />, '重置履历', onOpenResetConfirm, { danger: true, disabled: submitting || scheduling })}
-              </UiPopoverContent>
-            </UiPopover>
+function ReviewCardBack({ props, card }: { props: ReviewCardCanvasProps; card: Card }) {
+  const firstLintIssue = props.activeCard20Rules?.issues[0] ?? null;
+  return (
+    <div className="mem-card-back">
+      {props.recallDiff !== null && (
+        <div className="mem-diff-box" aria-label="默写比对结果">
+          <div className="mem-diff-head mono tabular-nums">
+            <span>默写比对</span>
+            <strong className={props.recallDiff.exact ? 'is-jade' : ''}>
+              {props.recallDiff.exact
+                ? '完全一致 · 100%'
+                : `匹配度 ${Math.round(props.recallDiff.accuracy * 100)}%`}
+            </strong>
+          </div>
+          <div className="mem-diff-tokens">
+            {props.recallDiff.tokens.map((tok, i) => (
+              <span key={`${tok.kind}-${i}`} className={`mem-diff-tok is-${tok.kind}`}>
+                {tok.text}
+              </span>
+            ))}
           </div>
         </div>
-      </header>
+      )}
+      <div className="mem-back-label mono">{getCardBackLabel(card.kind)}</div>
+      <div className="mem-back-text">{renderLinesRich(card.back)}</div>
+      {Boolean(card.reference) && <div className="mem-card-ref">出处：{card.reference}</div>}
+      {firstLintIssue !== null && (
+        <div className="sm18-lint-inline">
+          <span className="sm18-lint-inline-copy">
+            <strong>制卡优化建议 · 规则 #{firstLintIssue.ruleNumber}</strong>{' '}
+            {firstLintIssue.ruleTitle}：{firstLintIssue.message}
+          </span>
+          <button type="button" className="btn-link" onClick={() => props.onSetTriageCard(card)}>
+            诊疗拆卡 ↗
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
-      <div key={activeCard.id} className="mem-card-body is-card-enter">
-        {activeCard.kind === 'occlusion' && occlusionStage ? (
+export function ReviewCardCanvas(props: ReviewCardCanvasProps) {
+  if (props.streamLoading && !props.activeCard && !props.activeTopicItem) {
+    return <FlashcardSkeleton />;
+  }
+
+  if (props.activeTopicItem) {
+    return (
+      <ReviewTopicCard
+        topic={props.activeTopicItem}
+        topicBodyCache={props.topicBodyCache}
+        topicTitleById={props.topicTitleById}
+        topicActionBusy={props.topicActionBusy}
+        cardMenuOpen={props.cardMenuOpen}
+        onSetCardMenuOpen={props.onSetCardMenuOpen}
+        onSetParamsTarget={props.onSetParamsTarget}
+        onSetMoveTarget={props.onSetMoveTarget}
+        onDismissStreamTopic={props.onDismissStreamTopic}
+        onSetConfirmDoneTopic={props.onSetConfirmDoneTopic}
+        onOpenTopic={props.onOpenTopic}
+        onAdvanceStreamTopic={props.onAdvanceStreamTopic}
+        onSkipStreamTopic={props.onSkipStreamTopic}
+      />
+    );
+  }
+
+  if (!props.activeCard) return <ReviewEmptyCard props={props} />;
+
+  const card = props.activeCard;
+  const occlusionStage = card.kind === 'occlusion' ? buildOcclusionStage(card.front, props.revealed) : null;
+
+  return (
+    <article className="mem-flashcard" aria-live="polite">
+      <ReviewCardHeader props={props} card={card} />
+
+      <div key={card.id} className="mem-card-body is-card-enter">
+        {card.kind === 'occlusion' && occlusionStage !== null ? (
           <div className="io-review-stage">
             <img src={occlusionStage.imageUrl} alt="图像遮挡题目" className="io-review-img" />
             {occlusionStage.masks.map((m) => (
               <div
                 key={m.id}
                 className={m.className}
-                style={{
-                  left: m.leftPct,
-                  top: m.topPct,
-                  width: m.widthPct,
-                  height: m.heightPct,
-                }}
+                style={{ left: m.leftPct, top: m.topPct, width: m.widthPct, height: m.heightPct }}
               >
                 {m.displayText}
               </div>
@@ -500,106 +438,64 @@ export function ReviewCardCanvas({
           </div>
         ) : (
           <div className="mem-card-front serif">
-            {activeCard.kind === 'cloze' || activeCard.kind === 'vocab'
-              ? renderClozeFront(activeCard.front, activeCard.cloze_index, revealed)
-              : renderLinesRich(activeCard.front)}
+            {card.kind === 'cloze' || card.kind === 'vocab'
+              ? renderClozeFront(card.front, card.cloze_index, props.revealed)
+              : renderLinesRich(card.front)}
           </div>
         )}
 
-        {!revealed && activeHint && (
+        {!props.revealed && props.activeHint !== null && (
           <div className="mem-hint-strip" role="status" aria-live="polite">
-            <span className="mem-hint-label mono">{activeHint.label}</span>
-            <span className="mem-hint-text">{formatHintDisplayText(activeHint.text)}</span>
+            <span className="mem-hint-label mono">{props.activeHint.label}</span>
+            <span className="mem-hint-text">{formatHintDisplayText(props.activeHint.text)}</span>
           </div>
         )}
 
-        {!revealed && typeCheckEnabled && activeCard.kind !== 'occlusion' && (
+        {!props.revealed && props.typeCheckEnabled && card.kind !== 'occlusion' && (
           <div className="mem-typecheck-box">
             <input
-              ref={typeInputRef}
+              ref={props.typeInputRef}
               type="text"
               className="text-in mem-typecheck-input"
-              value={typedAnswer}
+              value={props.typedAnswer}
               placeholder="输入默写答案后按 Enter 揭示并自动比对…"
               aria-label="默写答案输入框"
-              onChange={(e) => onTypedAnswerChange(e.target.value)}
+              onChange={(e) => props.onTypedAnswerChange(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
-                  onReveal();
+                  props.onReveal();
                 }
               }}
             />
           </div>
         )}
 
-        {revealed && (
-          <div className="mem-card-back">
-            {recallDiff && (
-              <div className="mem-diff-box" aria-label="默写比对结果">
-                <div className="mem-diff-head mono tabular-nums">
-                  <span>默写比对</span>
-                  <strong className={recallDiff.exact ? 'is-jade' : ''}>
-                    {recallDiff.exact
-                      ? '完全一致 · 100%'
-                      : `匹配度 ${Math.round(recallDiff.accuracy * 100)}%`}
-                  </strong>
-                </div>
-                <div className="mem-diff-tokens">
-                  {recallDiff.tokens.map((tok, i) => (
-                    <span key={`${tok.kind}-${i}`} className={`mem-diff-tok is-${tok.kind}`}>
-                      {tok.text}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-            <div className="mem-back-label mono">{getCardBackLabel(activeCard.kind)}</div>
-            <div className="mem-back-text">{renderLinesRich(activeCard.back)}</div>
-            {activeCard.reference && (
-              <div className="mem-card-ref">出处：{activeCard.reference}</div>
-            )}
-            {activeCard20Rules && activeCard20Rules.issues.length > 0 && (
-              <div className="sm18-lint-inline">
-                <span className="sm18-lint-inline-copy">
-                  <strong>制卡优化建议 · 规则 #{activeCard20Rules.issues[0]!.ruleNumber}</strong>{' '}
-                  {activeCard20Rules.issues[0]!.ruleTitle}：{activeCard20Rules.issues[0]!.message}
-                </span>
-                <button
-                  type="button"
-                  className="btn-link"
-                  onClick={() => onSetTriageCard(activeCard)}
-                >
-                  诊疗拆卡 ↗
-                </button>
-              </div>
-            )}
-          </div>
-        )}
+        {props.revealed && <ReviewCardBack props={props} card={card} />}
       </div>
 
       <ReviewCardActions
-        activeCard={activeCard}
-        revealed={revealed}
-        submitting={submitting}
-        gradeMode={gradeMode}
-        drillMode={drillMode}
-        focusScreen={focusScreen}
-        ratingPreview={ratingPreview}
-        pressedRating={pressedRating}
-        typeCheckEnabled={typeCheckEnabled}
-        intervalPickerOpen={intervalPickerOpen}
-        effectiveCanUndo={effectiveCanUndo}
-        hintLevel={hintLevel}
-        intervalPickerNode={intervalPickerNode}
-        onReveal={onReveal}
-        onAdvanceHint={onAdvanceHint}
-        onSubmitRating={onSubmitRating}
-        onToggleTypeCheck={onToggleTypeCheck}
-        onSkipCard={onSkipCard}
-        onToggleIntervalPicker={onToggleIntervalPicker}
-        onRunUndo={onRunUndo}
-        onSelectInsightTab={onSelectInsightTab}
+        activeCard={card}
+        revealed={props.revealed}
+        submitting={props.submitting}
+        gradeMode={props.gradeMode}
+        drillMode={props.drillMode}
+        focusScreen={props.focusScreen}
+        ratingPreview={props.ratingPreview}
+        pressedRating={props.pressedRating}
+        typeCheckEnabled={props.typeCheckEnabled}
+        intervalPickerOpen={props.intervalPickerOpen}
+        effectiveCanUndo={props.effectiveCanUndo}
+        hintLevel={props.hintLevel}
+        intervalPickerNode={props.intervalPickerNode}
+        onReveal={props.onReveal}
+        onAdvanceHint={props.onAdvanceHint}
+        onSubmitRating={props.onSubmitRating}
+        onToggleTypeCheck={props.onToggleTypeCheck}
+        onSkipCard={props.onSkipCard}
+        onToggleIntervalPicker={props.onToggleIntervalPicker}
+        onRunUndo={props.onRunUndo}
+        onSelectInsightTab={props.onSelectInsightTab}
       />
     </article>
   );

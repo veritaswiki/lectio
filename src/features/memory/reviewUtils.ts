@@ -193,6 +193,25 @@ export function getClozeRenderSegments(template: string, activeIndex: number): C
   return segmentClozeTemplate(template, activeIndex <= 0 ? null : activeIndex);
 }
 
+export function formatHintDisplayText(raw: string): string {
+  if (!raw.trim()) return '';
+  const [skeletonPart, ...rest] = raw.split(' · 语境：');
+  const collapsed = skeletonPart!
+    .replace(/(?:_\s+){7,}_/g, '_ _ _ … _ _ _')
+    .replace(/([^\s_…]) (?=[^\s_…（(])/g, (m, prev: string) => (prev === '·' ? m : prev))
+    .replace(/([^\s_…]) +(?=[（(])/g, '$1');
+  return rest.length > 0 ? `${collapsed} · 语境：${rest.join(' · 语境：')}` : collapsed;
+}
+
+export function formatCardBreadcrumb(
+  contextBreadcrumb: string | null | undefined,
+  sourceTopicTitle: string | null | undefined,
+  deckName: string | null | undefined,
+): string {
+  const raw = contextBreadcrumb?.trim() || sourceTopicTitle?.trim() || deckName?.trim() || '';
+  return raw.replace(/\s*[▸›]\s*/g, ' › ');
+}
+
 export function formatClozeMaskText(hint?: string | null): string {
   return `[${hint ? `… ${hint}` : '…'}]`;
 }
