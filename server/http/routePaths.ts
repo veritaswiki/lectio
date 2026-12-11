@@ -20,6 +20,7 @@ export const ROUTE_PATHS = {
   vocab: '/api/vocab',
   vocabLookup: '/api/vocab/lookup',
   vocabBatchKnown: '/api/vocab/batch-known',
+  capture: '/api/capture',
   notes: '/api/notes',
 
   // Vault & workspace import/export

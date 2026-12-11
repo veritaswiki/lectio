@@ -229,6 +229,26 @@ export async function handleVocabAndNoteRoutes(
     );
   }
 
+  if (method === 'POST' && pathname === ROUTE_PATHS.capture) {
+    const body = await readObjectBody(req);
+    const rawHeaderKey = req.headers['idempotency-key'];
+    const headerKey = typeof rawHeaderKey === 'string'
+      ? rawHeaderKey.trim() || undefined
+      : Array.isArray(rawHeaderKey)
+        ? rawHeaderKey[0]?.trim() || undefined
+        : undefined;
+    const result = await store.captureQuickItem({
+      text: requireString(body, 'text', 'text'),
+      context: optionalString(body, 'context'),
+      translation: optionalString(body, 'translation'),
+      sourceApp: optionalString(body, 'sourceApp'),
+      sourceUrl: optionalString(body, 'sourceUrl'),
+      kind: optionalEnum(body, 'kind', ['vocab', 'extract'] as const, 'kind'),
+      idempotencyKey: optionalString(body, 'idempotencyKey') || headerKey,
+    });
+    return okJson(res, result, result.deduplicated ? 200 : 201);
+  }
+
   if (method === 'POST' && pathname === ROUTE_PATHS.notes) {
     const body = await readObjectBody(req);
     return okJson(
