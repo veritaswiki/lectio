@@ -1,58 +1,23 @@
 import { Check, Pencil, Save } from 'lucide-react';
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-} from 'react';
-import { segmentClozeTemplate } from '../../../shared/parser.ts';
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { lintCardAgainst20Rules } from '../../../shared/supermemo18.ts';
 import type { Card, ImageOcclusionPayload } from '../../../shared/types.ts';
-import { api } from '../../api/client.ts';
-import type { CardOpenMode } from '../../app/useStore.ts';
-import { errorMessage } from '../../ui/Formatters.ts';
-import type { ToastFn } from '../../ui/Toast.tsx';
+import {
+  appendInlineTagToBack,
+  extractInlineTags,
+  parseClozeReadableSegments,
+  resolveCardEditorCopy,
+  type ClozeReadableSegment,
+} from './cardReaderUtils.ts';
+import { useCardDraftEditor, type UseCardDraftEditorOptions } from './useCardDraftEditor.ts';
 
-export interface ClozeReadableSegment {
-  kind: 'plain' | 'cloze';
-  text: string;
-  index?: number;
-  hint?: string;
-  isTarget?: boolean;
-}
-
-export function parseClozeReadableSegments(front: string, targetIdx: number): ClozeReadableSegment[] {
-  return segmentClozeTemplate(front, targetIdx).map((seg): ClozeReadableSegment => {
-    if (seg.type === 'text') {
-      return { kind: 'plain', text: seg.text };
-    }
-    return {
-      kind: 'cloze',
-      text: seg.answer.trim(),
-      index: seg.clozeIndex,
-      hint: seg.hint ?? undefined,
-      isTarget: seg.isTarget,
-    };
-  });
-}
-
-export function extractInlineTags(text: string): string[] {
-  const matches = text.match(/(?:^|\s)#([\p{L}\p{N}_/-]{1,32})/gu);
-  if (!matches) return [];
-  const seen = new Set<string>();
-  const tags: string[] = [];
-  for (const raw of matches) {
-    const cleaned = raw.trim().replace(/^#/, '');
-    if (cleaned && !seen.has(cleaned)) {
-      seen.add(cleaned);
-      tags.push(cleaned);
-    }
-  }
-  return tags;
-}
+export {
+  extractInlineTags,
+  parseClozeReadableSegments,
+  useCardDraftEditor,
+  type ClozeReadableSegment,
+  type UseCardDraftEditorOptions,
+};
 
 export function ClozeSegments({ segments }: { segments: readonly ClozeReadableSegment[] }) {
   return (
@@ -76,18 +41,11 @@ export function ClozeSegments({ segments }: { segments: readonly ClozeReadableSe
   );
 }
 
-export function OcclusionFrame({
-  payload,
-  alt,
-}: {
-  payload: ImageOcclusionPayload;
-  alt: string;
-}) {
+export function OcclusionFrame({ payload, alt }: { payload: ImageOcclusionPayload; alt: string }) {
   return (
     <div className="card-read-occlusion-frame">
       <img src={payload.imageUrl} alt={alt} className="card-read-occlusion-img" />
       {payload.masks.map((mask) => {
-        const isTarget = mask.id === payload.targetMaskId;
         const maskStyle: CSSProperties = {
           left: `${mask.x * 100}%`,
           top: `${mask.y * 100}%`,
@@ -97,7 +55,7 @@ export function OcclusionFrame({
         return (
           <div
             key={mask.id}
-            className={`card-read-occlusion-box${isTarget ? ' is-target' : ''}`}
+            className={`card-read-occlusion-box${mask.id === payload.targetMaskId ? ' is-target' : ''}`}
             style={maskStyle}
           >
             <span className="card-read-occlusion-lbl">{mask.label}</span>
@@ -106,144 +64,6 @@ export function OcclusionFrame({
       })}
     </div>
   );
-}
-
-export interface UseCardDraftEditorOptions {
-  card: Card;
-  viewMode: CardOpenMode;
-  onSetViewMode: (mode: CardOpenMode) => void;
-  onMutated: () => Promise<unknown>;
-  toast: ToastFn;
-}
-
-export function useCardDraftEditor({
-  card,
-  viewMode,
-  onSetViewMode,
-  onMutated,
-  toast,
-}: UseCardDraftEditorOptions) {
-  const autosaveTimerRef = useRef<number | null>(null);
-  const [frontDraft, setFrontDraft] = useState(card.front);
-  const [backDraft, setBackDraft] = useState(card.back);
-  const [saving, setSaving] = useState(false);
-  const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
-
-  const isOcclusion = card.kind === 'occlusion';
-
-  useEffect(() => {
-    setFrontDraft(card.front);
-    setBackDraft(card.back);
-    setLastSavedAt(null);
-    if (autosaveTimerRef.current !== null) {
-      window.clearTimeout(autosaveTimerRef.current);
-      autosaveTimerRef.current = null;
-    }
-  }, [card.id, card.front, card.back]);
-
-  const dirty = isOcclusion
-    ? backDraft !== card.back
-    : frontDraft !== card.front || backDraft !== card.back;
-
-  const persistDraft = useCallback(
-    async (opts?: { silent?: boolean }) => {
-      if (saving) return;
-      const nextFront = isOcclusion ? card.front : frontDraft.trim();
-      const nextBack = backDraft.trim();
-      if (!isOcclusion && !nextFront) {
-        if (!opts?.silent) toast('卡片正面内容不能为空', true);
-        return;
-      }
-      if (!dirty) return;
-
-      setSaving(true);
-      try {
-        await api.updateCard(card.id, {
-          front: nextFront,
-          back: nextBack,
-        });
-        setLastSavedAt(Date.now());
-        await onMutated();
-        if (!opts?.silent) {
-          toast('已保存卡片修改');
-        }
-      } catch (err: unknown) {
-        toast(errorMessage(err, '保存卡片失败'), true);
-      } finally {
-        setSaving(false);
-      }
-    },
-    [backDraft, card.front, card.id, dirty, frontDraft, isOcclusion, onMutated, saving, toast],
-  );
-
-  useEffect(() => {
-    if (!dirty) return;
-    if (!isOcclusion && !frontDraft.trim()) return;
-    if (autosaveTimerRef.current !== null) {
-      window.clearTimeout(autosaveTimerRef.current);
-    }
-    autosaveTimerRef.current = window.setTimeout(() => {
-      autosaveTimerRef.current = null;
-      void persistDraft({ silent: true });
-    }, 1500);
-    return () => {
-      if (autosaveTimerRef.current !== null) {
-        window.clearTimeout(autosaveTimerRef.current);
-        autosaveTimerRef.current = null;
-      }
-    };
-  }, [dirty, frontDraft, backDraft, isOcclusion, persistDraft]);
-
-  const handleFinishEditing = useCallback(async () => {
-    if (autosaveTimerRef.current !== null) {
-      window.clearTimeout(autosaveTimerRef.current);
-      autosaveTimerRef.current = null;
-    }
-    if (dirty && (isOcclusion || frontDraft.trim())) {
-      await persistDraft({ silent: false });
-    }
-    onSetViewMode('read');
-  }, [dirty, frontDraft, isOcclusion, onSetViewMode, persistDraft]);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
-        event.preventDefault();
-        if (autosaveTimerRef.current !== null) {
-          window.clearTimeout(autosaveTimerRef.current);
-          autosaveTimerRef.current = null;
-        }
-        void persistDraft();
-        return;
-      }
-      if (event.key === 'Escape' && viewMode === 'edit' && !document.querySelector('.scrim')) {
-        event.preventDefault();
-        void handleFinishEditing();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleFinishEditing, persistDraft, viewMode]);
-
-  const saveStatusText = saving
-    ? '保存中…'
-    : dirty
-      ? '未保存'
-      : lastSavedAt
-        ? '已自动保存'
-        : '';
-
-  return {
-    frontDraft,
-    setFrontDraft,
-    backDraft,
-    setBackDraft,
-    saving,
-    dirty,
-    saveStatusText,
-    persistDraft,
-    handleFinishEditing,
-  };
 }
 
 export interface CardEditSaveControlsProps {
@@ -268,11 +88,8 @@ export function CardEditSaveControls({
   return (
     <>
       {saveStatusText && (
-        <span className={`save-badge num${dirty ? ' state-dirty' : ''}`}>
-          {saveStatusText}
-        </span>
+        <span className={`save-badge num${dirty ? ' state-dirty' : ''}`}>{saveStatusText}</span>
       )}
-
       {isEditing ? (
         <>
           {dirty && (
@@ -346,6 +163,7 @@ export function CardReaderEditorPane({
 
   const isOcclusion = card.kind === 'occlusion';
   const isCloze = card.kind === 'cloze';
+  const copy = resolveCardEditorCopy(card.kind);
 
   useEffect(() => {
     setTagDraft('');
@@ -356,8 +174,7 @@ export function CardReaderEditorPane({
       const target = isOcclusion ? backEditorRef.current : frontEditorRef.current;
       if (target) {
         target.focus();
-        const end = target.value.length;
-        target.setSelectionRange(end, end);
+        target.setSelectionRange(target.value.length, target.value.length);
       }
     });
     return () => window.cancelAnimationFrame(frame);
@@ -376,12 +193,8 @@ export function CardReaderEditorPane({
   );
 
   const handleAppendTag = () => {
-    const normalized = tagDraft.trim().replace(/^#+/, '').replace(/\s+/g, '-');
-    if (!normalized) return;
-    const token = `#${normalized}`;
-    if (!detectedTags.includes(normalized)) {
-      onChangeBack(backDraft.trim() ? `${backDraft.trimEnd()} ${token}` : token);
-    }
+    const updatedBack = appendInlineTagToBack(backDraft, tagDraft, detectedTags);
+    if (updatedBack !== null) onChangeBack(updatedBack);
     setTagDraft('');
   };
 
@@ -406,37 +219,23 @@ export function CardReaderEditorPane({
       ) : (
         <section className="card-read-section">
           <label htmlFor={frontInputId} className="card-read-section-label">
-            {isCloze
-              ? '挖空卡片正文（支持快捷挖空与提示）'
-              : card.kind === 'vocab'
-                ? '词条与原句语境（正面）'
-                : '问题 / 提示（正面）'}
+            {copy.frontLabel}
           </label>
           <textarea
             ref={frontEditorRef}
             id={frontInputId}
             className="card-read-editor card-read-prose"
-            rows={isCloze ? 5 : 4}
+            rows={copy.frontRows}
             value={frontDraft}
             onChange={(event) => onChangeFront(event.target.value)}
-            placeholder={
-              isCloze
-                ? '输入完整句子并选中关键词生成挖空…'
-                : '输入卡片正面问题或上下文…'
-            }
+            placeholder={copy.frontPlaceholder}
           />
         </section>
       )}
 
       <section className="card-read-section">
         <label htmlFor={backInputId} className="card-read-section-label">
-          {isCloze
-            ? '补充说明与笔记'
-            : isOcclusion
-              ? '遮罩目标答案与补充说明'
-              : card.kind === 'vocab'
-                ? '释义、词源与例句（背面）'
-                : '完整解答与补充说明（背面）'}
+          {copy.backLabel}
         </label>
         <textarea
           ref={backEditorRef}
@@ -445,24 +244,16 @@ export function CardReaderEditorPane({
           rows={5}
           value={backDraft}
           onChange={(event) => onChangeBack(event.target.value)}
-          placeholder={
-            isCloze
-              ? '补充记忆线索、反例、推导或 #标签…'
-              : '输入完整答案、解释或 #标签…'
-          }
+          placeholder={copy.backPlaceholder}
         />
       </section>
 
       <section className="card-read-section card-read-tags-section">
         <div className="card-read-section-label">标签与来源元数据</div>
         <div className="card-read-tags-row">
-          {card.deck_name && (
-            <span className="card-read-tag-chip is-deck">牌组 · {card.deck_name}</span>
-          )}
+          {card.deck_name && <span className="card-read-tag-chip is-deck">牌组 · {card.deck_name}</span>}
           {detectedTags.map((tag) => (
-            <span key={tag} className="card-read-tag-chip">
-              #{tag}
-            </span>
+            <span key={tag} className="card-read-tag-chip">#{tag}</span>
           ))}
           <div className="card-read-tag-add">
             <input
@@ -482,16 +273,12 @@ export function CardReaderEditorPane({
             />
           </div>
         </div>
-        {card.reference && (
-          <p className="card-read-ref">出处：{card.reference}</p>
-        )}
+        {card.reference && <p className="card-read-ref">出处：{card.reference}</p>}
       </section>
 
       {lintReport.issues.length > 0 && (
         <footer className="card-read-lint">
-          <span className="card-read-lint-score mono">
-            制卡质量提示 · {lintReport.score}/100
-          </span>
+          <span className="card-read-lint-score mono">制卡质量提示 · {lintReport.score}/100</span>
           <ul className="card-read-lint-list">
             {lintReport.issues.map((issue, idx) => (
               <li key={idx}>

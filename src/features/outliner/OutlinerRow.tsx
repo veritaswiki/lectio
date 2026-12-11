@@ -1,27 +1,19 @@
 import { ChevronDown, ChevronRight, LayoutDashboard, Pencil, Pin } from 'lucide-react';
-import {
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  type KeyboardEvent,
-  type MouseEvent,
-  type ReactNode,
-} from 'react';
-import { formatTextNamespaces, parseBlockRefs } from '../../../shared/blockRefs.ts';
+import { useEffect, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type MouseEvent } from 'react';
+import { parseBlockRefs } from '../../../shared/blockRefs.ts';
 import type { OutlinerTreeItem } from '../../../shared/outliner.ts';
-import {
-  parseOutlinerHeading,
-  tokenizeOutlinerInlineMarkdown,
-  type OutlinerInlineToken,
-} from '../../../shared/outlinerMarkdown.ts';
 import { parseBlockWidgets, parseRoamAttributeLine } from '../../../shared/parser.ts';
 import type { NamespaceDisplayMode, OutlinerNode } from '../../../shared/types.ts';
-import type { ToastFn } from '../../ui/Toast.tsx';
 import type { ReviewScope } from '../../app/workspaceTypes.ts';
-import { OutlinerBlockEmbed, OutlinerRefChip } from './OutlinerBlockEmbed.tsx';
-import { usePinboard } from '../pinboard/PinboardContext.tsx';
+import type { ToastFn } from '../../ui/Toast.tsx';
+import { OutlinerBlockEmbed } from './OutlinerBlockEmbed.tsx';
 import { OutlinerBlockWidgets } from './OutlinerBlockWidgets.tsx';
+import { OutlinerRowPreview } from './OutlinerRowPreview.tsx';
+import {
+  buildOutlinerRowClassName,
+  resolveBulletClickAction,
+  shouldStartEditOnKeyDown,
+} from './outlinerRowHelpers.ts';
 
 export interface OutlinerRowProps {
   item: OutlinerTreeItem;
@@ -39,11 +31,7 @@ export interface OutlinerRowProps {
   onStartEdit: (nodeId: string) => void;
   onStopEdit: () => void;
   onChangeText: (nodeId: string, text: string, caretOffset?: number) => void;
-  onKeyCommand: (
-    e: KeyboardEvent<HTMLTextAreaElement>,
-    nodeId: string,
-    text: string,
-  ) => void;
+  onKeyCommand: (e: KeyboardEvent<HTMLTextAreaElement>, nodeId: string, text: string) => void;
   onToggleCollapse: (nodeId: string) => void;
   onZoom: (nodeId: string) => void;
   onShiftPin: (nodeId: string, text: string) => void;
@@ -78,7 +66,6 @@ export function OutlinerRow({
   onLocalBlockUpdated,
   toast,
 }: OutlinerRowProps) {
-  const pinboard = usePinboard();
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const { node, depth, hasChildren, childrenCount } = item;
 
@@ -106,192 +93,30 @@ export function OutlinerRow({
     };
   }, [node.text, editing]);
 
-  const attr = parseRoamAttributeLine(node.text);
+  const attr = useMemo(() => parseRoamAttributeLine(node.text), [node.text]);
   const widgets = useMemo(() => parseBlockWidgets(node.text), [node.text]);
   const refTokens = useMemo(() => parseBlockRefs(node.text), [node.text]);
-  const embedTokens = useMemo(
-    () => refTokens.filter((t) => t.refType === 'embed'),
-    [refTokens],
+  const embedTokens = useMemo(() => refTokens.filter((t) => t.refType === 'embed'), [refTokens]);
+  const widgetNodes = useMemo(
+    () => allNodes ?? Array.from(localBlocksById.values()),
+    [allNodes, localBlocksById],
   );
-  const renderedPreview = useMemo<ReactNode[] | null>(() => {
-    // Invariant I1: Browse & Focus ALWAYS render read-only rich Markdown; mount <textarea> ONLY in explicit Edit mode.
-    if (editing) return null;
-
-    const renderInlineTokens = (tokens: readonly OutlinerInlineToken[], keyPrefix: string): ReactNode[] => {
-      return tokens.map((tok, idx) => {
-        const key = `${keyPrefix}-${idx}`;
-        switch (tok.type) {
-          case 'text':
-            return <span key={key}>{tok.value}</span>;
-          case 'code':
-            return (
-              <code key={key} className="ol-md-code mono">
-                {tok.value}
-              </code>
-            );
-          case 'strong':
-            return (
-              <strong key={key} className="ol-md-strong">
-                {renderInlineTokens(tok.children, `${key}-b`)}
-              </strong>
-            );
-          case 'em':
-            return (
-              <em key={key} className="ol-md-em">
-                {renderInlineTokens(tok.children, `${key}-i`)}
-              </em>
-            );
-          case 'del':
-            return (
-              <del key={key} className="ol-md-del">
-                {renderInlineTokens(tok.children, `${key}-d`)}
-              </del>
-            );
-          case 'link':
-            if (tok.href) {
-              return (
-                <a
-                  key={key}
-                  className="ol-md-link"
-                  href={tok.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  {tok.label}
-                </a>
-              );
-            }
-            return (
-              <span key={key} className="ol-md-link-plain">
-                {tok.label}
-              </span>
-            );
-          case 'cloze':
-            return (
-              <mark
-                key={key}
-                className="ol-md-cloze"
-                title={tok.hint ? `挖空提示：${tok.hint}` : '挖空卡片关键词'}
-              >
-                {tok.answer}
-              </mark>
-            );
-          case 'wiki':
-            return (
-              <button
-                key={key}
-                type="button"
-                className="ol-inline-link"
-                title={`Shift+Click 在右侧分屏对照打开 ${tok.target}`}
-                onClick={(e) => {
-                  if (e.shiftKey && pinboard?.enabled) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    void pinboard.pinByLinkTarget({ kind: 'wiki', value: tok.target });
-                    return;
-                  }
-                  e.stopPropagation();
-                  onFocus(node.id);
-                }}
-              >
-                {tok.target}
-              </button>
-            );
-          case 'tag':
-            return (
-              <button
-                key={key}
-                type="button"
-                className="ol-inline-tag mono"
-                title={`Shift+Click 在右侧分屏对照打开 #${tok.name}`}
-                onClick={(e) => {
-                  if (e.shiftKey && pinboard?.enabled) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    void pinboard.pinByLinkTarget({ kind: 'tag', value: tok.name });
-                    return;
-                  }
-                  e.stopPropagation();
-                  onFocus(node.id);
-                }}
-              >
-                #{tok.name}
-              </button>
-            );
-        }
-      });
-    };
-
-    const renderPlainSegment = (seg: string, keyPrefix: string): ReactNode[] => {
-      const formatted = formatTextNamespaces(seg, namespaceMode);
-      return renderInlineTokens(tokenizeOutlinerInlineMarkdown(formatted), keyPrefix);
-    };
-
-    const heading = parseOutlinerHeading(node.text);
-    const contentStart = heading ? node.text.length - heading.content.length : 0;
-    const parts: ReactNode[] = [];
-    let cursor = contentStart;
-    refTokens.forEach((tok, idx) => {
-      if (tok.index < contentStart) return;
-      if (tok.index > cursor) {
-        parts.push(...renderPlainSegment(node.text.slice(cursor, tok.index), `s-${idx}`));
-      }
-      if (tok.refType === 'ref') {
-        parts.push(
-          <OutlinerRefChip
-            key={`ref-${tok.targetId}-${idx}`}
-            targetId={tok.targetId}
-            localBlocksById={localBlocksById}
-            onJumpToLocalBlock={onZoom}
-            toast={toast}
-          />,
-        );
-      }
-      cursor = tok.index + tok.length;
-    });
-    if (cursor < node.text.length) {
-      parts.push(...renderPlainSegment(node.text.slice(cursor), 'tail'));
-    }
-    if (parts.length === 0) {
-      parts.push(<span key="empty-ph" className="ol-empty-placeholder">空白块（按 E 编辑）</span>);
-      return parts;
-    }
-    if (heading) {
-      return [
-        <span key="heading-wrap" className={`ol-md-heading is-h${heading.level}`}>
-          {parts}
-        </span>,
-      ];
-    }
-    return parts;
-  }, [editing, localBlocksById, namespaceMode, node.id, node.text, onFocus, onZoom, pinboard, refTokens, toast]);
 
   const handleBulletClick = (e: MouseEvent<HTMLButtonElement>) => {
-    if (e.shiftKey) {
+    const action = resolveBulletClickAction({ shiftKey: e.shiftKey, hasChildren });
+    if (action === 'pin') {
       e.preventDefault();
       e.stopPropagation();
       onShiftPin(node.id, node.text);
       return;
     }
-    // Invariant I2: single-clicking a bullet toggles collapse for branches and focuses leaves (never 0-row zoom!).
-    if (hasChildren) {
-      onToggleCollapse(node.id);
-    } else {
-      onFocus(node.id);
-    }
+    if (action === 'toggle_collapse') onToggleCollapse(node.id);
+    else onFocus(node.id);
   };
 
   return (
     <div
-      className={[
-        'ol-row',
-        focused ? 'is-focused' : '',
-        focusMode && !focused ? 'is-dimmed' : '',
-        node.collapsed && hasChildren ? 'is-collapsed' : '',
-      ]
-        .filter(Boolean)
-        .join(' ')}
+      className={buildOutlinerRowClassName({ focused, focusMode, collapsed: node.collapsed, hasChildren })}
       data-node-id={node.id}
     >
       {depth > 0 && (
@@ -323,11 +148,7 @@ export function OutlinerRow({
             aria-expanded={!node.collapsed}
             onClick={() => onToggleCollapse(node.id)}
           >
-            {node.collapsed ? (
-              <ChevronRight size={12} strokeWidth={1.8} />
-            ) : (
-              <ChevronDown size={12} strokeWidth={1.8} />
-            )}
+            {node.collapsed ? <ChevronRight size={12} strokeWidth={1.8} /> : <ChevronDown size={12} strokeWidth={1.8} />}
           </button>
         ) : (
           <span className="ol-collapse-spacer" aria-hidden="true" />
@@ -356,22 +177,38 @@ export function OutlinerRow({
 
       <div className="ol-content">
         <div className="ol-main-col">
-          {renderedPreview !== null ? (
+          {!editing ? (
             <div
               className="ol-rich-display"
               tabIndex={0}
               onClick={() => onFocus(node.id)}
               onKeyDown={(e) => {
-                if (e.metaKey || e.ctrlKey || e.altKey) return;
                 const sel = window.getSelection();
-                const hasSel = Boolean(sel && !sel.isCollapsed && sel.toString().trim().length > 0);
-                if ((e.key === 'e' || e.key === 'E' || e.key === 'Enter') && !hasSel) {
+                const hasSelection = Boolean(sel && !sel.isCollapsed && sel.toString().trim().length > 0);
+                if (
+                  shouldStartEditOnKeyDown({
+                    key: e.key,
+                    metaKey: e.metaKey,
+                    ctrlKey: e.ctrlKey,
+                    altKey: e.altKey,
+                    hasSelection,
+                  })
+                ) {
                   e.preventDefault();
                   onStartEdit(node.id);
                 }
               }}
             >
-              {renderedPreview}
+              <OutlinerRowPreview
+                nodeId={node.id}
+                text={node.text}
+                namespaceMode={namespaceMode}
+                refTokens={refTokens}
+                localBlocksById={localBlocksById}
+                onFocus={onFocus}
+                onZoom={onZoom}
+                toast={toast}
+              />
             </div>
           ) : (
             <textarea
@@ -383,9 +220,7 @@ export function OutlinerRow({
               aria-label="大纲节点内容"
               onFocus={() => onFocus(node.id)}
               onBlur={() => onStopEdit()}
-              onChange={(e) =>
-                onChangeText(node.id, e.target.value, e.target.selectionStart ?? undefined)
-              }
+              onChange={(e) => onChangeText(node.id, e.target.value, e.target.selectionStart ?? undefined)}
               onKeyDown={(e) => onKeyCommand(e, node.id, node.text)}
             />
           )}
@@ -410,7 +245,7 @@ export function OutlinerRow({
             <OutlinerBlockWidgets
               node={node}
               widgets={widgets}
-              allNodes={allNodes ?? Array.from(localBlocksById.values())}
+              allNodes={widgetNodes}
               onChangeText={(id, nextText) => onChangeText(id, nextText)}
               onFocusBlock={onFocus}
               onStartScopedReview={onStartScopedReview}
@@ -423,23 +258,17 @@ export function OutlinerRow({
         {attr !== null && (
           <span
             className={`ol-attr-pill mono${attr.hasCloze ? ' is-cloze' : ''}`}
-            title={
-              attr.hasCloze
-                ? `Roam 属性「${attr.key}」（含挖空闪卡）`
-                : `Roam 结构化属性「${attr.key}」`
-            }
+            title={attr.hasCloze ? `Roam 属性「${attr.key}」（含挖空闪卡）` : `Roam 结构化属性「${attr.key}」`}
           >
             {attr.key}
             {attr.hasCloze ? ' · 卡' : ''}
           </span>
         )}
-
         {versionLabel !== null && (
           <span className="ol-version-pill mono tabular-nums" title="Ctrl+, 切换块级多版本">
             {versionLabel}
           </span>
         )}
-
         {node.collapsed && childrenCount > 0 && (
           <button
             type="button"
@@ -450,7 +279,6 @@ export function OutlinerRow({
             +{childrenCount}
           </button>
         )}
-
         {refCount > 0 && (
           <button
             type="button"
@@ -465,7 +293,6 @@ export function OutlinerRow({
             {refCount}
           </button>
         )}
-
         {!editing && (
           <button
             type="button"
@@ -480,7 +307,6 @@ export function OutlinerRow({
             <Pencil size={11} strokeWidth={1.75} />
           </button>
         )}
-
         {onSendToWhiteboard && (
           <button
             type="button"
@@ -492,7 +318,6 @@ export function OutlinerRow({
             <LayoutDashboard size={11} strokeWidth={1.75} />
           </button>
         )}
-
         <button
           type="button"
           className="ol-pin-mini"

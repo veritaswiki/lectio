@@ -3,43 +3,107 @@ import { extractWikiLinks } from '../../shared/parser.ts';
 import { normalizeWikiTitle } from '../../shared/wiki.ts';
 import type { TableColumnRow } from './rows.ts';
 
+interface ExternalFtsSpec {
+  readonly table: 'topics' | 'notes' | 'cards';
+  readonly ftsTable: 'search_topics' | 'search_notes' | 'search_cards';
+  readonly triggerPrefix: 'trg_topics_fts' | 'trg_notes_fts' | 'trg_cards_fts';
+  readonly cols: readonly [string, string];
+}
+
+const EXTERNAL_FTS_SPECS: readonly ExternalFtsSpec[] = [
+  { table: 'topics', ftsTable: 'search_topics', triggerPrefix: 'trg_topics_fts', cols: ['title', 'body'] },
+  { table: 'notes', ftsTable: 'search_notes', triggerPrefix: 'trg_notes_fts', cols: ['title', 'body'] },
+  { table: 'cards', ftsTable: 'search_cards', triggerPrefix: 'trg_cards_fts', cols: ['front', 'back'] },
+];
+
 function tableColumns(db: DatabaseSync, tableName: string): Set<string> {
   const rows = db.prepare(`PRAGMA table_info(${tableName})`).all() as unknown as TableColumnRow[];
   return new Set(rows.map((r) => r.name));
 }
 
-export function migrateToV13(db: DatabaseSync): void {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS saved_subsets (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      target TEXT NOT NULL DEFAULT 'cards',
-      rules_json TEXT NOT NULL DEFAULT '[]',
-      pinned INTEGER NOT NULL DEFAULT 0,
-      created_at INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_saved_subsets_pinned ON saved_subsets(pinned DESC, updated_at DESC);
+function ensureColumn(db: DatabaseSync, tableName: string, columnName: string, columnDef: string): void {
+  if (!tableColumns(db, tableName).has(columnName)) {
+    db.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${columnDef}`);
+  }
+}
 
-    CREATE TABLE IF NOT EXISTS sync_events (
-      event_id TEXT PRIMARY KEY,
-      hlc_ts INTEGER NOT NULL,
-      device_id TEXT NOT NULL,
-      entity_type TEXT NOT NULL,
-      entity_id TEXT NOT NULL,
-      op TEXT NOT NULL,
-      payload_json TEXT NOT NULL DEFAULT '{}'
+function seedDefaultSettings(db: DatabaseSync, entries: ReadonlyArray<readonly [string, string]>): void {
+  const stmt = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
+  for (const [key, value] of entries) {
+    stmt.run(key, value);
+  }
+}
+
+function buildExternalFtsSql(spec: ExternalFtsSpec): string {
+  const [c1, c2] = spec.cols;
+  return `
+    DROP TRIGGER IF EXISTS ${spec.triggerPrefix}_ai;
+    DROP TRIGGER IF EXISTS ${spec.triggerPrefix}_ad;
+    DROP TRIGGER IF EXISTS ${spec.triggerPrefix}_au;
+    DROP TABLE IF EXISTS ${spec.ftsTable};
+    CREATE VIRTUAL TABLE ${spec.ftsTable} USING fts5(
+      id UNINDEXED, ${c1}, ${c2},
+      content='${spec.table}', content_rowid='rowid',
+      tokenize='trigram'
     );
-    CREATE INDEX IF NOT EXISTS idx_sync_events_hlc ON sync_events(hlc_ts ASC, event_id ASC);
-    CREATE INDEX IF NOT EXISTS idx_sync_events_entity ON sync_events(entity_type, entity_id);
+    INSERT INTO ${spec.ftsTable}(${spec.ftsTable}) VALUES('rebuild');
+    CREATE TRIGGER ${spec.triggerPrefix}_ai AFTER INSERT ON ${spec.table} BEGIN
+      INSERT INTO ${spec.ftsTable}(rowid, id, ${c1}, ${c2}) VALUES (new.rowid, new.id, new.${c1}, new.${c2});
+    END;
+    CREATE TRIGGER ${spec.triggerPrefix}_ad AFTER DELETE ON ${spec.table} BEGIN
+      INSERT INTO ${spec.ftsTable}(${spec.ftsTable}, rowid, id, ${c1}, ${c2})
+        VALUES ('delete', old.rowid, old.id, old.${c1}, old.${c2});
+    END;
+    CREATE TRIGGER ${spec.triggerPrefix}_au AFTER UPDATE OF ${c1}, ${c2} ON ${spec.table}
+    WHEN old.${c1} IS NOT new.${c1} OR old.${c2} IS NOT new.${c2} BEGIN
+      INSERT INTO ${spec.ftsTable}(${spec.ftsTable}, rowid, id, ${c1}, ${c2})
+        VALUES ('delete', old.rowid, old.id, old.${c1}, old.${c2});
+      INSERT INTO ${spec.ftsTable}(rowid, id, ${c1}, ${c2}) VALUES (new.rowid, new.id, new.${c1}, new.${c2});
+    END;
+  `;
+}
+
+export function migrateToV11(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS wiki_links (
+      src_type TEXT NOT NULL,
+      src_id TEXT NOT NULL,
+      target_norm TEXT NOT NULL,
+      target_raw TEXT NOT NULL,
+      PRIMARY KEY (src_type, src_id, target_norm)
+    );
+    CREATE INDEX IF NOT EXISTS idx_wiki_links_target ON wiki_links(target_norm);
   `);
 
-  if (!tableColumns(db, 'media_items').has('annotations_json')) {
-    db.exec("ALTER TABLE media_items ADD COLUMN annotations_json TEXT NOT NULL DEFAULT '[]'");
-  }
+  const insertLink = db.prepare(
+    `INSERT OR IGNORE INTO wiki_links (src_type, src_id, target_norm, target_raw)
+     VALUES (?, ?, ?, ?)`,
+  );
 
-  db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('rwkv_state_precision', 'fp16')").run();
-  db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('rwkv_active_window', '2500')").run();
+  const backfill = (srcType: 'topic' | 'note', rows: Array<{ id: string; body: string }>) => {
+    for (const row of rows) {
+      const seenNorm = new Set<string>();
+      for (const raw of extractWikiLinks(String(row.body ?? ''))) {
+        const norm = normalizeWikiTitle(raw);
+        if (!norm || seenNorm.has(norm)) continue;
+        seenNorm.add(norm);
+        insertLink.run(srcType, String(row.id), norm, raw);
+      }
+    }
+  };
+
+  const topicRows = db
+    .prepare('SELECT id, body FROM topics WHERE is_folder = 0')
+    .all() as unknown as Array<{ id: string; body: string }>;
+  backfill('topic', topicRows);
+
+  const noteRows = db
+    .prepare('SELECT id, body FROM notes')
+    .all() as unknown as Array<{ id: string; body: string }>;
+  backfill('note', noteRows);
+
+  db.exec('DELETE FROM topic_blocks WHERE topic_id NOT IN (SELECT id FROM topics)');
+  seedDefaultSettings(db, [['read_font_family', 'serif']]);
 }
 
 export function migrateToV12(db: DatabaseSync): void {
@@ -131,12 +195,41 @@ export function migrateToV12(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_inc_tasks_status ON incremental_tasks(status, due_at);
   `);
 
-  if (!tableColumns(db, 'topics').has('aliases')) {
-    db.exec("ALTER TABLE topics ADD COLUMN aliases TEXT NOT NULL DEFAULT ''");
-  }
-  if (!tableColumns(db, 'notes').has('aliases')) {
-    db.exec("ALTER TABLE notes ADD COLUMN aliases TEXT NOT NULL DEFAULT ''");
-  }
+  ensureColumn(db, 'topics', 'aliases', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, 'notes', 'aliases', "TEXT NOT NULL DEFAULT ''");
+}
+
+export function migrateToV13(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS saved_subsets (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      target TEXT NOT NULL DEFAULT 'cards',
+      rules_json TEXT NOT NULL DEFAULT '[]',
+      pinned INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_saved_subsets_pinned ON saved_subsets(pinned DESC, updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS sync_events (
+      event_id TEXT PRIMARY KEY,
+      hlc_ts INTEGER NOT NULL,
+      device_id TEXT NOT NULL,
+      entity_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      op TEXT NOT NULL,
+      payload_json TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE INDEX IF NOT EXISTS idx_sync_events_hlc ON sync_events(hlc_ts ASC, event_id ASC);
+    CREATE INDEX IF NOT EXISTS idx_sync_events_entity ON sync_events(entity_type, entity_id);
+  `);
+
+  ensureColumn(db, 'media_items', 'annotations_json', "TEXT NOT NULL DEFAULT '[]'");
+  seedDefaultSettings(db, [
+    ['rwkv_state_precision', 'fp16'],
+    ['rwkv_active_window', '2500'],
+  ]);
 }
 
 export function migrateToV14(db: DatabaseSync): void {
@@ -153,11 +246,9 @@ export function migrateToV14(db: DatabaseSync): void {
 }
 
 export function migrateToV15(db: DatabaseSync): void {
-  if (!tableColumns(db, 'topics').has('is_concept')) {
-    db.exec('ALTER TABLE topics ADD COLUMN is_concept INTEGER NOT NULL DEFAULT 0');
-  }
+  ensureColumn(db, 'topics', 'is_concept', 'INTEGER NOT NULL DEFAULT 0');
   db.exec('CREATE INDEX IF NOT EXISTS idx_topics_concept ON topics(is_concept)');
-  db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('active_hook_topic_id', '')").run();
+  seedDefaultSettings(db, [['active_hook_topic_id', '']]);
 }
 
 export function migrateToV16(db: DatabaseSync): void {
@@ -218,7 +309,7 @@ export function migrateToV16(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_custom_fonts_created ON custom_fonts(created_at DESC);
   `);
 
-  db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('read_font_custom_family', '')").run();
+  seedDefaultSettings(db, [['read_font_custom_family', '']]);
 }
 
 export function migrateToV17(db: DatabaseSync): void {
@@ -234,9 +325,7 @@ export function migrateToV17(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_dict_cache_updated ON dict_cache(updated_at DESC);
   `);
 
-  if (!tableColumns(db, 'vocab_words').has('pos')) {
-    db.exec("ALTER TABLE vocab_words ADD COLUMN pos TEXT NOT NULL DEFAULT ''");
-  }
+  ensureColumn(db, 'vocab_words', 'pos', "TEXT NOT NULL DEFAULT ''");
 }
 
 export function migrateToV19(db: DatabaseSync): void {
@@ -253,174 +342,28 @@ export function migrateToV19(db: DatabaseSync): void {
   `);
 
   try {
-    db.exec(`
-      DROP TRIGGER IF EXISTS trg_topics_fts_ai;
-      DROP TRIGGER IF EXISTS trg_topics_fts_ad;
-      DROP TRIGGER IF EXISTS trg_topics_fts_au;
-      DROP TRIGGER IF EXISTS trg_notes_fts_ai;
-      DROP TRIGGER IF EXISTS trg_notes_fts_ad;
-      DROP TRIGGER IF EXISTS trg_notes_fts_au;
-      DROP TRIGGER IF EXISTS trg_cards_fts_ai;
-      DROP TRIGGER IF EXISTS trg_cards_fts_ad;
-      DROP TRIGGER IF EXISTS trg_cards_fts_au;
-
-      DROP TABLE IF EXISTS search_topics;
-      DROP TABLE IF EXISTS search_notes;
-      DROP TABLE IF EXISTS search_cards;
-
-      CREATE VIRTUAL TABLE search_topics USING fts5(
-        id UNINDEXED, title, body,
-        content='topics', content_rowid='rowid',
-        tokenize='trigram'
-      );
-      CREATE VIRTUAL TABLE search_notes USING fts5(
-        id UNINDEXED, title, body,
-        content='notes', content_rowid='rowid',
-        tokenize='trigram'
-      );
-      CREATE VIRTUAL TABLE search_cards USING fts5(
-        id UNINDEXED, front, back,
-        content='cards', content_rowid='rowid',
-        tokenize='trigram'
-      );
-
-      INSERT INTO search_topics(search_topics) VALUES('rebuild');
-      INSERT INTO search_notes(search_notes) VALUES('rebuild');
-      INSERT INTO search_cards(search_cards) VALUES('rebuild');
-
-      CREATE TRIGGER trg_topics_fts_ai AFTER INSERT ON topics BEGIN
-        INSERT INTO search_topics(rowid, id, title, body) VALUES (new.rowid, new.id, new.title, new.body);
-      END;
-      CREATE TRIGGER trg_topics_fts_ad AFTER DELETE ON topics BEGIN
-        INSERT INTO search_topics(search_topics, rowid, id, title, body)
-          VALUES ('delete', old.rowid, old.id, old.title, old.body);
-      END;
-      CREATE TRIGGER trg_topics_fts_au AFTER UPDATE OF title, body ON topics
-      WHEN old.title IS NOT new.title OR old.body IS NOT new.body BEGIN
-        INSERT INTO search_topics(search_topics, rowid, id, title, body)
-          VALUES ('delete', old.rowid, old.id, old.title, old.body);
-        INSERT INTO search_topics(rowid, id, title, body) VALUES (new.rowid, new.id, new.title, new.body);
-      END;
-
-      CREATE TRIGGER trg_notes_fts_ai AFTER INSERT ON notes BEGIN
-        INSERT INTO search_notes(rowid, id, title, body) VALUES (new.rowid, new.id, new.title, new.body);
-      END;
-      CREATE TRIGGER trg_notes_fts_ad AFTER DELETE ON notes BEGIN
-        INSERT INTO search_notes(search_notes, rowid, id, title, body)
-          VALUES ('delete', old.rowid, old.id, old.title, old.body);
-      END;
-      CREATE TRIGGER trg_notes_fts_au AFTER UPDATE OF title, body ON notes
-      WHEN old.title IS NOT new.title OR old.body IS NOT new.body BEGIN
-        INSERT INTO search_notes(search_notes, rowid, id, title, body)
-          VALUES ('delete', old.rowid, old.id, old.title, old.body);
-        INSERT INTO search_notes(rowid, id, title, body) VALUES (new.rowid, new.id, new.title, new.body);
-      END;
-
-      CREATE TRIGGER trg_cards_fts_ai AFTER INSERT ON cards BEGIN
-        INSERT INTO search_cards(rowid, id, front, back) VALUES (new.rowid, new.id, new.front, new.back);
-      END;
-      CREATE TRIGGER trg_cards_fts_ad AFTER DELETE ON cards BEGIN
-        INSERT INTO search_cards(search_cards, rowid, id, front, back)
-          VALUES ('delete', old.rowid, old.id, old.front, old.back);
-      END;
-      CREATE TRIGGER trg_cards_fts_au AFTER UPDATE OF front, back ON cards
-      WHEN old.front IS NOT new.front OR old.back IS NOT new.back BEGIN
-        INSERT INTO search_cards(search_cards, rowid, id, front, back)
-          VALUES ('delete', old.rowid, old.id, old.front, old.back);
-        INSERT INTO search_cards(rowid, id, front, back) VALUES (new.rowid, new.id, new.front, new.back);
-      END;
-    `);
+    db.exec(EXTERNAL_FTS_SPECS.map(buildExternalFtsSql).join('\n'));
   } catch {
-    // FTS5 不可用时静默跳过，searchAll 自动回退到索引扫描
+    return;
   }
-}
-
-export function migrateToV11(db: DatabaseSync): void {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS wiki_links (
-      src_type TEXT NOT NULL,
-      src_id TEXT NOT NULL,
-      target_norm TEXT NOT NULL,
-      target_raw TEXT NOT NULL,
-      PRIMARY KEY (src_type, src_id, target_norm)
-    );
-    CREATE INDEX IF NOT EXISTS idx_wiki_links_target ON wiki_links(target_norm);
-  `);
-
-  const insertLink = db.prepare(
-    `INSERT OR IGNORE INTO wiki_links (src_type, src_id, target_norm, target_raw)
-     VALUES (?, ?, ?, ?)`,
-  );
-
-  const backfill = (srcType: 'topic' | 'note', rows: Array<{ id: string; body: string }>) => {
-    for (const row of rows) {
-      const seenNorm = new Set<string>();
-      for (const raw of extractWikiLinks(String(row.body ?? ''))) {
-        const norm = normalizeWikiTitle(raw);
-        if (!norm || seenNorm.has(norm)) continue;
-        seenNorm.add(norm);
-        insertLink.run(srcType, String(row.id), norm, raw);
-      }
-    }
-  };
-
-  const topicRows = db
-    .prepare('SELECT id, body FROM topics WHERE is_folder = 0')
-    .all() as unknown as Array<{ id: string; body: string }>;
-  backfill('topic', topicRows);
-
-  const noteRows = db
-    .prepare('SELECT id, body FROM notes')
-    .all() as unknown as Array<{ id: string; body: string }>;
-  backfill('note', noteRows);
-
-  db.exec('DELETE FROM topic_blocks WHERE topic_id NOT IN (SELECT id FROM topics)');
-
-  db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('read_font_family', 'serif')").run();
 }
 
 export function migrateToV20(db: DatabaseSync): void {
   db.exec(`
-    CREATE INDEX IF NOT EXISTS idx_review_log_rt_recent
-      ON review_log(reviewed_at DESC, id DESC, duration_ms);
-    CREATE INDEX IF NOT EXISTS idx_review_log_analytics
-      ON review_log(reviewed_at ASC, rating, duration_ms, state_before);
-    CREATE INDEX IF NOT EXISTS idx_vocab_occ_topic_word
-      ON vocab_occurrences(topic_id, word_id);
-    CREATE INDEX IF NOT EXISTS idx_vocab_occ_word_latest
-      ON vocab_occurrences(word_id, created_at DESC, id DESC, sentence);
-    CREATE INDEX IF NOT EXISTS idx_vocab_occ_word_topic_latest
-      ON vocab_occurrences(word_id, topic_id, created_at DESC, id DESC, sentence);
-    CREATE INDEX IF NOT EXISTS idx_cards_sched_cover
-      ON cards(suspended, snoozed_until, reps, due_at, stability, last_review_at);
-    CREATE INDEX IF NOT EXISTS idx_extracts_topic_active_order
-      ON extracts(topic_id, block_index ASC, ord ASC, created_at ASC)
-      WHERE status != 'dropped';
+    CREATE INDEX IF NOT EXISTS idx_review_log_rt_recent ON review_log(reviewed_at DESC, id DESC, duration_ms);
+    CREATE INDEX IF NOT EXISTS idx_review_log_analytics ON review_log(reviewed_at ASC, rating, duration_ms, state_before);
+    CREATE INDEX IF NOT EXISTS idx_vocab_occ_topic_word ON vocab_occurrences(topic_id, word_id);
+    CREATE INDEX IF NOT EXISTS idx_vocab_occ_word_latest ON vocab_occurrences(word_id, created_at DESC, id DESC, sentence);
+    CREATE INDEX IF NOT EXISTS idx_vocab_occ_word_topic_latest ON vocab_occurrences(word_id, topic_id, created_at DESC, id DESC, sentence);
+    CREATE INDEX IF NOT EXISTS idx_cards_sched_cover ON cards(suspended, snoozed_until, reps, due_at, stability, last_review_at);
+    CREATE INDEX IF NOT EXISTS idx_extracts_topic_active_order ON extracts(topic_id, block_index ASC, ord ASC, created_at ASC) WHERE status != 'dropped';
   `);
 }
 
 export function migrateToV21(db: DatabaseSync): void {
-  db.exec(`
-    CREATE INDEX IF NOT EXISTS idx_cards_compact_cover
-      ON cards(
-        suspended,
-        snoozed_until,
-        id,
-        numeric_id,
-        topic_id,
-        note_id,
-        kind,
-        reps,
-        lapses,
-        state,
-        stability,
-        difficulty,
-        scheduled_days,
-        last_review_at,
-        due_at,
-        created_at
-      );
-  `);
+  db.exec(
+    'CREATE INDEX IF NOT EXISTS idx_cards_compact_cover ON cards(suspended, snoozed_until, id, numeric_id, topic_id, note_id, kind, reps, lapses, state, stability, difficulty, scheduled_days, last_review_at, due_at, created_at);',
+  );
 }
 
 export function migrateToV22(db: DatabaseSync): void {
