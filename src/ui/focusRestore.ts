@@ -154,3 +154,26 @@ export function cycleFocusInContainer(
   const target = focusables[nextIndex];
   return target ? focusSafely(target, false) : false;
 }
+
+export function enforceFocusWithinContainer(
+  container:
+    | (FocusContainerLike & { querySelectorAll?: (sel: string) => Iterable<unknown> })
+    | null
+    | undefined,
+  activeElement: unknown,
+  preferredTarget?: FocusableElementLike | null,
+): boolean {
+  if (!container) return false;
+  if (isContainedIn(container, activeElement)) return false;
+  if (preferredTarget && isVisibleFocusable(preferredTarget) && isContainedIn(container, preferredTarget)) {
+    return focusSafely(preferredTarget, true);
+  }
+  if (typeof container.querySelectorAll === 'function') {
+    for (const node of container.querySelectorAll(FOCUSABLE_SELECTOR)) {
+      if (isVisibleFocusable(node)) {
+        return focusSafely(node, true);
+      }
+    }
+  }
+  return false;
+}

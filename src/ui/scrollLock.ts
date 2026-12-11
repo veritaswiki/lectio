@@ -64,7 +64,7 @@ export function restoreScrollAnchor(
 }
 
 export function findNearestScrollContainer(el: HTMLElement | null): HTMLElement | null {
-  return el?.closest<HTMLElement>('.doc-scroll') ?? null;
+  return el?.closest<HTMLElement>('.doc-scroll, .daily-main, .ol-workspace') ?? null;
 }
 
 export function preserveScrollTop(
