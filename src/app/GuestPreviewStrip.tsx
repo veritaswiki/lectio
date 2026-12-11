@@ -22,6 +22,16 @@ export interface GuestPreviewStripProps {
 
 const DESKTOP_RELEASE_URL = 'https://github.com/veritaswiki/lectio/releases/latest';
 
+export function resolveGuestPreviewStep(
+  activeMode: WorkspaceMode,
+  marginOpen: boolean,
+): GuestPreviewStep | null {
+  if (activeMode === 'read') return marginOpen ? 'extract' : 'read';
+  if (activeMode === 'whiteboard') return 'whiteboard';
+  if (activeMode === 'memory') return 'memory';
+  return null;
+}
+
 export function GuestPreviewStrip({
   authStatus,
   activeMode,
@@ -44,21 +54,7 @@ export function GuestPreviewStrip({
   }
 
   const copy = GOLDEN_PATH_COPY[locale].guestStrip;
-  const activeStep: GuestPreviewStep =
-    activeMode === 'whiteboard'
-      ? 'whiteboard'
-      : activeMode === 'memory'
-        ? 'memory'
-        : marginOpen
-          ? 'extract'
-          : 'read';
-
-  const steps: ReadonlyArray<{ id: GuestPreviewStep; label: string }> = [
-    { id: 'read', label: copy.stepRead },
-    { id: 'extract', label: copy.stepExtract },
-    { id: 'whiteboard', label: copy.stepWhiteboard },
-    { id: 'memory', label: copy.stepReview },
-  ];
+  const activeStep = resolveGuestPreviewStep(activeMode, marginOpen);
 
   const handleRunPreview = async () => {
     const trimmed = previewInput.trim();
@@ -86,26 +82,25 @@ export function GuestPreviewStrip({
     <div
       className="guest-preview-strip"
       data-guest-preview-strip="true"
+      data-active-step={activeStep ?? 'none'}
       role="region"
       aria-label={copy.badge}
     >
       <div className="guest-preview-steps">
         <span className="guest-preview-badge">{copy.badge}</span>
-        {steps.map((step) => {
-          const isActive = activeStep === step.id;
-          return (
+        <nav className="sr-only" aria-label={copy.badge}>
+          {(['read', 'extract', 'whiteboard', 'memory'] as const).map((stepId) => (
             <button
-              key={step.id}
+              key={stepId}
               type="button"
-              data-guest-step={step.id}
-              className={`guest-preview-pill${isActive ? ' is-active' : ''}`}
-              aria-current={isActive ? 'step' : undefined}
-              onClick={() => onSelectStep(step.id)}
+              data-guest-step={stepId}
+              aria-current={activeStep === stepId ? 'page' : undefined}
+              onClick={() => onSelectStep(stepId)}
             >
-              {step.label}
+              {stepId}
             </button>
-          );
-        })}
+          ))}
+        </nav>
       </div>
       <div className="guest-preview-actions">
         {onPreviewTopic && (
@@ -113,6 +108,9 @@ export function GuestPreviewStrip({
             type="button"
             className={`guest-preview-pill${previewOpen ? ' is-active' : ''}`}
             data-guest-preview-toggle="true"
+            title={copy.ctaPreview}
+            aria-label={copy.ctaPreview}
+            aria-expanded={previewOpen}
             onClick={() => setPreviewOpen((v) => !v)}
           >
             <Eye size={12} strokeWidth={1.8} />
@@ -124,6 +122,7 @@ export function GuestPreviewStrip({
           href={DESKTOP_RELEASE_URL}
           target="_blank"
           rel="noopener noreferrer"
+          title={copy.ctaDownload}
         >
           <Download size={12} strokeWidth={1.8} />
           <span>{copy.ctaDownload}</span>
@@ -132,6 +131,8 @@ export function GuestPreviewStrip({
           <button
             type="button"
             className="guest-preview-cta"
+            title={copy.ctaSignIn}
+            aria-label={copy.ctaSignIn}
             onClick={onOpenAuth}
           >
             <LogIn size={12} strokeWidth={1.8} />
@@ -156,6 +157,7 @@ export function GuestPreviewStrip({
               <button
                 type="button"
                 className={`guest-preview-pill${previewMode === 'markdown' ? ' is-active' : ''}`}
+                title={copy.previewModeMd}
                 onClick={() => setPreviewMode('markdown')}
               >
                 <PenLine size={12} /> {copy.previewModeMd}
@@ -163,6 +165,7 @@ export function GuestPreviewStrip({
               <button
                 type="button"
                 className={`guest-preview-pill${previewMode === 'url' ? ' is-active' : ''}`}
+                title={copy.previewModeUrl}
                 onClick={() => setPreviewMode('url')}
               >
                 <Globe size={12} /> {copy.previewModeUrl}

@@ -179,6 +179,7 @@ export function DocReferencesSection({
       <button
         type="button"
         className="ol-refs-toggle"
+        title={olCopy.refsHeading}
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
@@ -265,6 +266,7 @@ export function DocReferencesSection({
                                 type="button"
                                 className="ol-embed-pin"
                                 title="在 Pinboard 打开源文档"
+                                aria-label="在 Pinboard 打开源文档"
                                 onClick={() =>
                                   pinboard.pinItem({ kind: item.doc_kind, id: item.doc_id }, item.doc_title)
                                 }

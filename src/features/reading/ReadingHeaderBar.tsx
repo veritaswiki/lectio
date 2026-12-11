@@ -249,6 +249,8 @@ export function ReadingHeaderBar({
               <button
                 type="button"
                 className="blk-edit-tool"
+                title={readCopy.editBarHeading}
+                aria-label={readCopy.editBarHeading}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => onEditorFormat?.('heading')}
               >
@@ -258,6 +260,8 @@ export function ReadingHeaderBar({
               <button
                 type="button"
                 className="blk-edit-tool"
+                title={readCopy.editBarBold}
+                aria-label={readCopy.editBarBold}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => onEditorFormat?.('bold')}
               >
@@ -267,6 +271,8 @@ export function ReadingHeaderBar({
               <button
                 type="button"
                 className="blk-edit-tool"
+                title={readCopy.editBarCode}
+                aria-label={readCopy.editBarCode}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => onEditorFormat?.('code')}
               >
@@ -276,6 +282,8 @@ export function ReadingHeaderBar({
               <button
                 type="button"
                 className="blk-edit-tool"
+                title={readCopy.editBarCloze}
+                aria-label={readCopy.editBarCloze}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => onEditorFormat?.('cloze')}
               >
@@ -286,6 +294,8 @@ export function ReadingHeaderBar({
                 <button
                   type="button"
                   className="blk-edit-tool"
+                  title={readCopy.editBarExtract}
+                  aria-label={readCopy.editBarExtract}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={onEditorExtract}
                 >
@@ -307,6 +317,8 @@ export function ReadingHeaderBar({
               <button
                 type="button"
                 className="btn btn-sm btn-accent-solid blk-edit-done-btn"
+                title={`${readCopy.editBarDone} (${readCopy.editBarEsc})`}
+                aria-label={readCopy.editBarDone}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => onEditorDone?.()}
               >
@@ -341,6 +353,7 @@ export function ReadingHeaderBar({
                 type="button"
                 className="doc-active-mode-status"
                 title={activeModes.map((m) => m.label).join(' / ')}
+                aria-label={`清除模式：${activeModes.map((m) => m.label).join(' / ')}`}
                 onClick={() => activeModes.forEach((m) => m.clear())}
               >
                 <span>· {activeModes.map((m) => m.label).join(' / ')}</span>
@@ -415,6 +428,8 @@ export function ReadingHeaderBar({
             <button
               type="button"
               className="btn doc-advance-btn"
+              title={readCopy.advanceRound}
+              aria-label={readCopy.advanceRound}
               disabled={busy}
               onClick={onAdvanceReadingRound}
             >
@@ -465,6 +480,8 @@ export function ReadingHeaderBar({
               <button
                 type="button"
                 className="pos-legend-reset"
+                title="全选所有词性高亮"
+                aria-label="全选所有词性高亮"
                 onClick={() => onUpdateReadingPrefs({ posEnabledTags: [...ALL_POS_TAGS] })}
               >
                 全选
@@ -510,6 +527,7 @@ export function ReadingHeaderBar({
               type="button"
               className="icon-btn"
               disabled={find.result.hits.length === 0}
+              title="上一处命中 (⇧Enter)"
               aria-label="上一处命中"
               onClick={() => find.stepHit(-1)}
             >
@@ -519,6 +537,7 @@ export function ReadingHeaderBar({
               type="button"
               className="icon-btn"
               disabled={find.result.hits.length === 0}
+              title="下一处命中 (Enter)"
               aria-label="下一处命中"
               onClick={() => find.stepHit(1)}
             >
@@ -527,6 +546,7 @@ export function ReadingHeaderBar({
             <button
               type="button"
               className="icon-btn"
+              title="关闭文内检索 (Esc)"
               aria-label="关闭文内检索"
               onClick={find.closeFind}
             >
