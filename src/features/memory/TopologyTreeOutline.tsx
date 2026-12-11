@@ -9,10 +9,15 @@ import {
   Search,
 } from 'lucide-react';
 import type { ReviewScope } from '../../app/useStore.ts';
-import { fmtCompactInterval, pct0, truncate } from '../../ui/Formatters.ts';
+import { fmtCompactInterval, pct0 } from '../../ui/Formatters.ts';
 import {
-  kindLabel,
-  nodeTone,
+  buildFlatHeadStyle,
+  buildFlatSectionStyle,
+  buildHairlineListStyle,
+  buildHairlineRowStyle,
+  computeTreeRowIndentPx,
+} from './outlineRhythm.ts';
+import {
   powerToUnit,
   type TreeBranch,
   type TreeFilter,
@@ -86,11 +91,13 @@ export function TopologyTreeOutline({
   onOpenTopic,
   onOpenNote,
 }: TopologyTreeOutlineProps) {
-  const renderBranch = (branch: TreeBranch, depth: number) => {
+  const renderBranch = (branch: TreeBranch, depth: number, isLastBranch: boolean) => {
     const { item, children } = branch;
     const hasKids = children.length > 0;
     const isCollapsed = collapsedIds.has(item.id);
     const isSelected = selectedId === item.id;
+    const hasVisibleKids = hasKids && !isCollapsed;
+    const isLastVisibleRow = isLastBranch && !hasVisibleKids;
 
     const total = Math.max(0, item.total_cards);
     const maturePct = total > 0 ? (item.mature_cards / total) * 100 : 0;
@@ -99,10 +106,25 @@ export function TopologyTreeOutline({
     const steadyPct = Math.max(0, 100 - maturePct - urgentPct - unseenPct);
 
     return (
-      <div key={item.id} className="rem-tree-group">
+      <div
+        key={item.id}
+        className="rem-tree-group"
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 0,
+          borderTop: 'none',
+          borderRight: 'none',
+          borderBottom: 'none',
+          borderLeft: 'none',
+        }}
+      >
         <div
           className={`rem-tree-row${isSelected ? ' is-selected' : ''}${item.urgent_cards > 0 ? ' has-urgent' : ''}`}
-          style={{ paddingLeft: `${12 + depth * 22}px` }}
+          style={buildHairlineRowStyle(isLastVisibleRow ? 1 : 0, 2, {
+            indentPx: computeTreeRowIndentPx(depth),
+            isSelected,
+          })}
         >
           <div className="rem-tree-lead">
             {hasKids ? (
@@ -213,9 +235,11 @@ export function TopologyTreeOutline({
           </div>
         </div>
 
-        {hasKids && !isCollapsed && (
+        {hasVisibleKids && (
           <div className="rem-tree-children">
-            {children.map((child) => renderBranch(child, depth + 1))}
+            {children.map((child, childIdx) =>
+              renderBranch(child, depth + 1, isLastBranch && childIdx === children.length - 1),
+            )}
           </div>
         )}
       </div>
@@ -224,12 +248,21 @@ export function TopologyTreeOutline({
 
   if (embedded) {
     return (
-      <section className="rem-tree-section is-embedded" aria-label="概念层级掌握度大纲">
+      <section
+        className="rem-tree-section is-embedded"
+        aria-label="概念层级掌握度大纲"
+        style={buildFlatSectionStyle(0)}
+      >
         {visibleTree.length === 0 ? (
           <div className="obs-empty">当前筛选条件下暂无匹配的知识节点。</div>
         ) : (
-          <div className="rem-tree-list is-embedded" role="tree" aria-label="知识大纲掌握度列表">
-            {visibleTree.map((branch) => renderBranch(branch, 0))}
+          <div
+            className="rem-tree-list is-embedded"
+            role="tree"
+            aria-label="知识大纲掌握度列表"
+            style={buildHairlineListStyle()}
+          >
+            {visibleTree.map((branch, idx) => renderBranch(branch, 0, idx === visibleTree.length - 1))}
           </div>
         )}
       </section>
@@ -237,8 +270,12 @@ export function TopologyTreeOutline({
   }
 
   return (
-    <section className="rem-tree-section" aria-label="概念层级与掌握度大纲">
-      <div className="rem-tree-head">
+    <section
+      className="rem-tree-section"
+      aria-label="概念层级与掌握度大纲"
+      style={buildFlatSectionStyle(0)}
+    >
+      <div className="rem-tree-head" style={buildFlatHeadStyle()}>
         <div className="rem-panel-title">
           <h2 className="serif">
             <GitBranch size={16} /> 概念层级掌握度树
@@ -281,8 +318,13 @@ export function TopologyTreeOutline({
       {visibleTree.length === 0 ? (
         <div className="obs-empty">当前筛选条件下暂无匹配的知识节点。</div>
       ) : (
-        <div className="rem-tree-list" role="tree" aria-label="知识大纲掌握度列表">
-          {visibleTree.map((branch) => renderBranch(branch, 0))}
+        <div
+          className="rem-tree-list"
+          role="tree"
+          aria-label="知识大纲掌握度列表"
+          style={buildHairlineListStyle()}
+        >
+          {visibleTree.map((branch, idx) => renderBranch(branch, 0, idx === visibleTree.length - 1))}
         </div>
       )}
     </section>

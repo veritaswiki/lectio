@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { Card, MemoryAnalyticsPayload, RemNoteTreeNode } from '../../../shared/types.ts';
 import { Pin } from 'lucide-react';
 import type { ReviewScope } from '../../app/useStore.ts';
@@ -31,9 +31,9 @@ import {
   powerToUnit,
   type EdgeFilter,
   type EmbeddedTopologyView,
-  type NodeTone,
   type TreeFilter,
 } from './topologyLayout.ts';
+import { clampTopologyPan, createOnDemandRafScheduler } from '../graph/graphViewport.ts';
 import { CANVAS_TONE_COLORS, TopologyGraphCanvas, TopologyGraphSvg } from './TopologyGraphSvg.tsx';
 
 export interface RemNoteTopologyProps {
@@ -80,14 +80,9 @@ export function RemNoteTopology({
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const dragRef = useRef({
-    active: false,
-    startX: 0,
-    startY: 0,
-    origX: 0,
-    origY: 0,
-    moved: false,
-  });
+  const drawCanvasRef = useRef<() => void>(() => {});
+  const rafSchedulerRef = useRef<ReturnType<typeof createOnDemandRafScheduler> | null>(null);
+  const dragRef = useRef({ active: false, startX: 0, startY: 0, origX: 0, origY: 0, moved: false });
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
 
   const graphNodes = analytics?.knowledge_graph.nodes ?? [];
@@ -159,217 +154,210 @@ export function RemNoteTopology({
   };
   const collapseAll = () => setCollapsedIds(collectCollapsibleIds(treeHierarchy));
   const expandAll = () => setCollapsedIds(new Set());
+  const setClampedPan = useCallback<Dispatch<SetStateAction<{ x: number; y: number }>>>(
+    (next) => setPan((prev) => clampTopologyPan(typeof next === 'function' ? next(prev) : next, zoom, GRAPH_W, GRAPH_H)),
+    [zoom],
+  );
   const zoomIn = () => setZoom((z) => Math.min(2.2, Number((z + 0.2).toFixed(2))));
-  const zoomOut = () => setZoom((z) => Math.max(0.7, Number((z - 0.2).toFixed(2))));
+  const zoomOut = () => {
+    const nextZoom = Math.max(0.7, Number((zoom - 0.2).toFixed(2)));
+    setZoom(nextZoom);
+    setPan((prev) => clampTopologyPan(prev, nextZoom, GRAPH_W, GRAPH_H));
+  };
   const resetView = () => {
     setZoom(1);
     setPan({ x: 0, y: 0 });
   };
 
-  // High-DPI Canvas 2D renderer for large-scale force-directed graph
+  useEffect(() => () => rafSchedulerRef.current?.dispose(), []);
+
   useEffect(() => {
-    if (renderEngine !== 'canvas') return;
-    const canvas = canvasRef.current;
-    if (!canvas || graphNodes.length === 0) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const rect = canvas.getBoundingClientRect();
-    const cssW = Math.max(320, rect.width || GRAPH_W);
-    const cssH = Math.max(260, rect.height || GRAPH_H);
-    if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
-      canvas.width = Math.round(cssW * dpr);
-      canvas.height = Math.round(cssH * dpr);
+    if (renderEngine !== 'canvas' || graphNodes.length === 0) {
+      rafSchedulerRef.current?.cancel();
+      return;
     }
 
-    const styles = getComputedStyle(document.documentElement);
-    const inkColor = styles.getPropertyValue('--ink').trim() || '#e4e4e7';
-    const mutedColor = styles.getPropertyValue('--ink-3').trim() || '#71717a';
-    const borderColor =
-      styles.getPropertyValue('--border-strong').trim() || 'rgba(255,255,255,0.14)';
-    const surfaceColor = styles.getPropertyValue('--surface-2').trim() || '#18181b';
+    drawCanvasRef.current = () => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
 
-    ctx.save();
-    ctx.scale(dpr, dpr);
-    ctx.clearRect(0, 0, cssW, cssH);
-
-    const { effScale, offsetX, offsetY } = computeCanvasTransform(cssW, cssH, zoom, pan);
-    ctx.translate(offsetX, offsetY);
-    ctx.scale(effScale, effScale);
-
-    // Orbit guides
-    ctx.save();
-    ctx.strokeStyle = borderColor;
-    ctx.globalAlpha = 0.45;
-    ctx.setLineDash([4, 4]);
-    ctx.beginPath();
-    ctx.ellipse(GRAPH_W / 2, GRAPH_H / 2, 158, 96, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.ellipse(GRAPH_W / 2, GRAPH_H / 2, 292, 172, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
-
-    // Viewport bounds in graph space for frustum culling (adds 40px margin)
-    const viewMinX = -offsetX / effScale - 40;
-    const viewMaxX = (cssW - offsetX) / effScale + 40;
-    const viewMinY = -offsetY / effScale - 40;
-    const viewMaxY = (cssH - offsetY) / effScale + 40;
-
-    // Batched Edge Rendering (4 batched stroke passes instead of N save/restore/stroke calls!)
-    const dimAlpha = hoveredId ? 0.1 : 0.24;
-    const edgeBuckets: Array<{
-      strokeStyle: string;
-      alpha: number;
-      lineWidth: number;
-      dashed: boolean;
-      edges: Array<{ sx: number; sy: number; cx: number; cy: number; dx: number; dy: number }>;
-    }> = [
-      { strokeStyle: mutedColor, alpha: dimAlpha, lineWidth: 1, dashed: true, edges: [] },
-      { strokeStyle: mutedColor, alpha: dimAlpha, lineWidth: 1, dashed: false, edges: [] },
-      { strokeStyle: inkColor, alpha: 0.65, lineWidth: 1.5, dashed: true, edges: [] },
-      { strokeStyle: '#c47d3b', alpha: 0.65, lineWidth: 1.5, dashed: false, edges: [] },
-    ];
-
-    for (let i = 0; i < filteredEdges.length; i += 1) {
-      const edge = filteredEdges[i]!;
-      const src = layout.get(edge.source);
-      const dst = layout.get(edge.target);
-      if (!src || !dst) continue;
-      if (
-        (src.x < viewMinX && dst.x < viewMinX) ||
-        (src.x > viewMaxX && dst.x > viewMaxX) ||
-        (src.y < viewMinY && dst.y < viewMinY) ||
-        (src.y > viewMaxY && dst.y > viewMaxY)
-      ) {
-        continue;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const rect = canvas.getBoundingClientRect();
+      const cssW = Math.max(320, rect.width || GRAPH_W);
+      const cssH = Math.max(260, rect.height || GRAPH_H);
+      if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
+        canvas.width = Math.round(cssW * dpr);
+        canvas.height = Math.round(cssH * dpr);
       }
-      const isLit =
-        !activeFocusId || edge.source === activeFocusId || edge.target === activeFocusId;
-      const { ctrlX, ctrlY } = computeEdgeControlPoint(src, dst, edge.kind);
-      const bucketIdx = (isLit ? 2 : 0) + (edge.kind === 'wiki_link' ? 1 : 0);
-      edgeBuckets[bucketIdx]!.edges.push({
-        sx: src.x,
-        sy: src.y,
-        cx: ctrlX,
-        cy: ctrlY,
-        dx: dst.x,
-        dy: dst.y,
-      });
-    }
 
-    for (let b = 0; b < edgeBuckets.length; b += 1) {
-      const bucket = edgeBuckets[b]!;
-      if (bucket.edges.length === 0) continue;
-      ctx.save();
-      ctx.strokeStyle = bucket.strokeStyle;
-      ctx.globalAlpha = bucket.alpha;
-      ctx.lineWidth = bucket.lineWidth;
-      if (bucket.dashed) ctx.setLineDash([4, 3]);
-      ctx.beginPath();
-      for (let i = 0; i < bucket.edges.length; i += 1) {
-        const e = bucket.edges[i]!;
-        ctx.moveTo(e.sx, e.sy);
-        ctx.quadraticCurveTo(e.cx, e.cy, e.dx, e.dy);
-      }
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // Nodes (with viewport frustum culling)
-    for (const { node, x, y, radius } of layout.values()) {
-      if (
-        x + radius + 48 < viewMinX ||
-        x - radius - 48 > viewMaxX ||
-        y + radius + 36 < viewMinY ||
-        y - radius - 36 > viewMaxY
-      ) {
-        continue;
-      }
-      const color = CANVAS_TONE_COLORS[nodeTone(node, retention)];
-      const isSelected = selectedId === node.id;
-      const isHovered = hoveredId === node.id;
-      const isNeighbor = !activeFocusId || neighborhoodIds.has(node.id);
-      const isSearchMatch = !searchHitIds || searchHitIds.has(node.id);
-      const alpha =
-        !isSearchMatch || (Boolean(hoveredId) && !isNeighbor && !isSelected)
-          ? 0.22
-          : !isNeighbor && !isSelected
-            ? 0.55
-            : 1;
-      const power = powerToUnit(node.memory_power) ?? node.avg_recall ?? 0;
+      const styles = getComputedStyle(document.documentElement);
+      const inkColor = styles.getPropertyValue('--ink').trim() || '#e4e4e7';
+      const mutedColor = styles.getPropertyValue('--ink-3').trim() || '#71717a';
+      const borderColor = styles.getPropertyValue('--border-strong').trim() || 'rgba(255,255,255,0.14)';
+      const surfaceColor = styles.getPropertyValue('--surface-2').trim() || '#18181b';
 
       ctx.save();
-      ctx.globalAlpha = alpha;
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, cssW, cssH);
 
-      if (isSelected || isHovered) {
-        ctx.beginPath();
-        ctx.arc(x, y, radius + 9, 0, Math.PI * 2);
-        ctx.fillStyle = color;
-        ctx.globalAlpha = alpha * 0.16;
-        ctx.fill();
-        ctx.globalAlpha = alpha;
-      }
+      const { effScale, offsetX, offsetY } = computeCanvasTransform(cssW, cssH, zoom, pan);
+      ctx.translate(offsetX, offsetY);
+      ctx.scale(effScale, effScale);
 
-      const ringR = radius + 4;
-      ctx.beginPath();
-      ctx.arc(x, y, ringR, 0, Math.PI * 2);
+      ctx.save();
       ctx.strokeStyle = borderColor;
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      if (node.card_count > 0 && power > 0) {
-        ctx.beginPath();
-        ctx.arc(x, y, ringR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.05, power));
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
-      }
-
+      ctx.globalAlpha = 0.45;
+      ctx.setLineDash([4, 4]);
       ctx.beginPath();
-      if (node.kind === 'folder') {
-        const s = radius * 1.5;
-        ctx.roundRect(x - s / 2, y - s / 2, s, s, 4);
-      } else {
-        ctx.arc(x, y, radius, 0, Math.PI * 2);
-      }
-      ctx.fillStyle = surfaceColor;
-      ctx.fill();
-      ctx.strokeStyle = isSelected ? color : borderColor;
-      ctx.lineWidth = isSelected ? 2 : 1.25;
+      ctx.ellipse(GRAPH_W / 2, GRAPH_H / 2, 158, 96, 0, 0, Math.PI * 2);
       ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(GRAPH_W / 2, GRAPH_H / 2, 292, 172, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
 
-      if (node.card_count > 0) {
-        ctx.fillStyle = inkColor;
-        ctx.font = '600 10px ui-monospace, SFMono-Regular, monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(String(node.card_count), x, y + 0.5);
+      const viewMinX = -offsetX / effScale - 40;
+      const viewMaxX = (cssW - offsetX) / effScale + 40;
+      const viewMinY = -offsetY / effScale - 40;
+      const viewMaxY = (cssH - offsetY) / effScale + 40;
+
+      const dimAlpha = hoveredId ? 0.1 : 0.24;
+      const edgeBuckets: Array<{
+        strokeStyle: string;
+        alpha: number;
+        lineWidth: number;
+        dashed: boolean;
+        edges: Array<{ sx: number; sy: number; cx: number; cy: number; dx: number; dy: number }>;
+      }> = [
+        { strokeStyle: mutedColor, alpha: dimAlpha, lineWidth: 1, dashed: true, edges: [] },
+        { strokeStyle: mutedColor, alpha: dimAlpha, lineWidth: 1, dashed: false, edges: [] },
+        { strokeStyle: inkColor, alpha: 0.65, lineWidth: 1.5, dashed: true, edges: [] },
+        { strokeStyle: '#c47d3b', alpha: 0.65, lineWidth: 1.5, dashed: false, edges: [] },
+      ];
+
+      for (let i = 0; i < filteredEdges.length; i += 1) {
+        const edge = filteredEdges[i]!;
+        const src = layout.get(edge.source);
+        const dst = layout.get(edge.target);
+        if (!src || !dst) continue;
+        if (
+          (src.x < viewMinX && dst.x < viewMinX) ||
+          (src.x > viewMaxX && dst.x > viewMaxX) ||
+          (src.y < viewMinY && dst.y < viewMinY) ||
+          (src.y > viewMaxY && dst.y > viewMaxY)
+        ) continue;
+        const isLit = !activeFocusId || edge.source === activeFocusId || edge.target === activeFocusId;
+        const { ctrlX, ctrlY } = computeEdgeControlPoint(src, dst, edge.kind);
+        const bucketIdx = (isLit ? 2 : 0) + (edge.kind === 'wiki_link' ? 1 : 0);
+        edgeBuckets[bucketIdx]!.edges.push({ sx: src.x, sy: src.y, cx: ctrlX, cy: ctrlY, dx: dst.x, dy: dst.y });
       }
 
-      ctx.fillStyle = inkColor;
-      ctx.font = `${isSelected || isHovered ? '600' : '400'} 11px system-ui, -apple-system, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
-      ctx.fillText(truncate(node.title, isSelected || isHovered ? 20 : 12), x, y + radius + 9);
-      ctx.restore();
-    }
+      for (let b = 0; b < edgeBuckets.length; b += 1) {
+        const bucket = edgeBuckets[b]!;
+        if (bucket.edges.length === 0) continue;
+        ctx.save();
+        ctx.strokeStyle = bucket.strokeStyle;
+        ctx.globalAlpha = bucket.alpha;
+        ctx.lineWidth = bucket.lineWidth;
+        if (bucket.dashed) ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        for (let i = 0; i < bucket.edges.length; i += 1) {
+          const e = bucket.edges[i]!;
+          ctx.moveTo(e.sx, e.sy);
+          ctx.quadraticCurveTo(e.cx, e.cy, e.dx, e.dy);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
 
-    ctx.restore();
+      for (const { node, x, y, radius } of layout.values()) {
+        if (
+          x + radius + 48 < viewMinX ||
+          x - radius - 48 > viewMaxX ||
+          y + radius + 36 < viewMinY ||
+          y - radius - 36 > viewMaxY
+        ) continue;
+        const color = CANVAS_TONE_COLORS[nodeTone(node, retention)];
+        const isSelected = selectedId === node.id;
+        const isHovered = hoveredId === node.id;
+        const isNeighbor = !activeFocusId || neighborhoodIds.has(node.id);
+        const isSearchMatch = !searchHitIds || searchHitIds.has(node.id);
+        const alpha =
+          !isSearchMatch || (Boolean(hoveredId) && !isNeighbor && !isSelected)
+            ? 0.22
+            : !isNeighbor && !isSelected
+              ? 0.55
+              : 1;
+        const power = powerToUnit(node.memory_power) ?? node.avg_recall ?? 0;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        if (isSelected || isHovered) {
+          ctx.beginPath();
+          ctx.arc(x, y, radius + 9, 0, Math.PI * 2);
+          ctx.fillStyle = color;
+          ctx.globalAlpha = alpha * 0.16;
+          ctx.fill();
+          ctx.globalAlpha = alpha;
+        }
+
+        const ringR = radius + 4;
+        ctx.beginPath();
+        ctx.arc(x, y, ringR, 0, Math.PI * 2);
+        ctx.strokeStyle = borderColor;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        if (node.card_count > 0 && power > 0) {
+          ctx.beginPath();
+          ctx.arc(x, y, ringR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.05, power));
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+        }
+
+        ctx.beginPath();
+        if (node.kind === 'folder') {
+          const s = radius * 1.5;
+          ctx.roundRect(x - s / 2, y - s / 2, s, s, 4);
+        } else {
+          ctx.arc(x, y, radius, 0, Math.PI * 2);
+        }
+        ctx.fillStyle = surfaceColor;
+        ctx.fill();
+        ctx.strokeStyle = isSelected ? color : borderColor;
+        ctx.lineWidth = isSelected ? 2 : 1.25;
+        ctx.stroke();
+
+        if (node.card_count > 0) {
+          ctx.fillStyle = inkColor;
+          ctx.font = '600 10px ui-monospace, SFMono-Regular, monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(node.card_count), x, y + 0.5);
+        }
+
+        ctx.fillStyle = inkColor;
+        ctx.font = `${isSelected || isHovered ? '600' : '400'} 11px system-ui, -apple-system, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillText(truncate(node.title, isSelected || isHovered ? 20 : 12), x, y + radius + 9);
+        ctx.restore();
+      }
+
+      ctx.restore();
+    };
+
+    if (!rafSchedulerRef.current) {
+      rafSchedulerRef.current = createOnDemandRafScheduler(() => drawCanvasRef.current());
+    }
+    rafSchedulerRef.current.schedule();
   }, [
-    renderEngine,
-    graphNodes,
-    filteredEdges,
-    layout,
-    zoom,
-    pan,
-    activeFocusId,
-    hoveredId,
-    selectedId,
-    neighborhoodIds,
-    searchHitIds,
-    retention,
+    renderEngine, graphNodes, filteredEdges, layout, zoom, pan,
+    activeFocusId, hoveredId, selectedId, neighborhoodIds, searchHitIds, retention,
   ]);
 
   const hitTestCanvas = (clientX: number, clientY: number): string | null => {
@@ -432,7 +420,7 @@ export function RemNoteTopology({
           canvasRef={canvasRef}
           dragRef={dragRef}
           pan={pan}
-          setPan={setPan}
+          setPan={setClampedPan}
           hoveredId={hoveredId}
           setHoveredId={setHoveredId}
           setSelectedId={setSelectedId}
