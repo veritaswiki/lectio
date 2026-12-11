@@ -163,15 +163,29 @@ function ensureSignalCleanupHooks() {
 export async function launchChrome({ width = 1440, height = 1000, chromeBin } = {}) {
   const chrome = chromeBin || findChrome();
   if (!chrome) throw new Error('找不到 Chrome/Chromium；可用 CHROME_BIN 指定');
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'symbiote-chrome-'));
+  const tmpRoot = os.tmpdir().length > 40 && fs.existsSync('/tmp') ? '/tmp' : os.tmpdir();
+  const userDataDir = fs.mkdtempSync(path.join(tmpRoot, 'lectio-cdp-'));
   ensureSignalCleanupHooks();
+  const chromeEnv = ensureLoopbackNoProxy({
+    PATH: process.env.PATH || '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+    HOME: userDataDir,
+    TMPDIR: tmpRoot,
+    XDG_CONFIG_HOME: userDataDir,
+    XDG_CACHE_HOME: userDataDir,
+    XDG_RUNTIME_DIR: userDataDir,
+    LANG: process.env.LANG || 'en_US.UTF-8',
+  });
   const child = spawn(
     chrome,
     [
       '--headless=new',
       '--no-sandbox',
       '--disable-gpu',
+      '--disable-software-rasterizer',
       '--disable-dev-shm-usage',
+      '--disable-extensions',
+      '--disable-background-networking',
+      '--no-first-run',
       '--hide-scrollbars',
       '--force-device-scale-factor=1',
       '--proxy-bypass-list=127.0.0.1;localhost;<-loopback>',
@@ -181,7 +195,7 @@ export async function launchChrome({ width = 1440, height = 1000, chromeBin } = 
       `--user-data-dir=${userDataDir}`,
       'about:blank',
     ],
-    { env: ensureLoopbackNoProxy({ ...process.env }), stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32' },
+    { env: chromeEnv, stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32' },
   );
 
   let stderr = '';
