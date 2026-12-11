@@ -12,7 +12,7 @@ import {
   Target,
   TrendingUp,
 } from 'lucide-react';
-import { Fragment, type ReactNode, type RefObject } from 'react';
+import { Fragment, type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from 'react';
 import type { ProgressiveHint } from '../../../shared/cognitiveScheduler.ts';
 import { LEECH_LAPSE_THRESHOLD } from '../../../shared/constants.ts';
 import type { MiniGradeMode, UnifiedStreamMode } from '../../../shared/miniSystem.ts';
@@ -31,6 +31,10 @@ import { AudioClipPlayer, MathInline } from '../../ui/RichRenderers.tsx';
 import { EmptyState, FlashcardSkeleton } from '../../ui/Skeleton.tsx';
 import { ReviewCardActions, ReviewTopicCard } from './ReviewCardActions.tsx';
 import type { InsightTab } from './ReviewInsightDrawer.tsx';
+import {
+  REVIEW_HEADER_MIN_HEIGHT_PX,
+  computeStableCardMinHeight,
+} from './reviewRhythm.ts';
 import {
   buildCardMoveTitle,
   buildOcclusionStage,
@@ -317,7 +321,7 @@ function ReviewCardHeader({ props, card }: { props: ReviewCardCanvasProps; card:
   );
 
   return (
-    <header className="mem-card-meta">
+    <header className="mem-card-meta" style={{ minHeight: REVIEW_HEADER_MIN_HEIGHT_PX }}>
       <div className="mem-card-origin">
         {card.topic_id ? (
           <button
@@ -450,6 +454,25 @@ function ReviewCardBack({ props, card }: { props: ReviewCardCanvasProps; card: C
 }
 
 export function ReviewCardCanvas(props: ReviewCardCanvasProps) {
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const activeCardId = props.activeCard?.id ?? null;
+  const [bodyHeightLock, setBodyHeightLock] = useState<{
+    cardId: string | null;
+    minHeight: number;
+  }>({ cardId: activeCardId, minHeight: 0 });
+
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    if (!el || activeCardId === null) return;
+    const measured = el.getBoundingClientRect().height;
+    setBodyHeightLock((prev) => {
+      const cardChanged = prev.cardId !== activeCardId;
+      const nextMinHeight = computeStableCardMinHeight(prev.minHeight, measured, cardChanged);
+      if (!cardChanged && nextMinHeight === prev.minHeight) return prev;
+      return { cardId: activeCardId, minHeight: nextMinHeight };
+    });
+  }, [activeCardId, props.revealed]);
+
   if (props.streamLoading && !props.activeCard && !props.activeTopicItem) {
     return <FlashcardSkeleton />;
   }
@@ -482,12 +505,18 @@ export function ReviewCardCanvas(props: ReviewCardCanvasProps) {
 
   const card = props.activeCard;
   const occlusionStage = card.kind === 'occlusion' ? buildOcclusionStage(card.front, props.revealed) : null;
+  const lockedBodyMinHeight = bodyHeightLock.cardId === card.id ? bodyHeightLock.minHeight : 0;
 
   return (
     <article className="mem-flashcard" aria-live="polite">
       <ReviewCardHeader props={props} card={card} />
 
-      <div key={card.id} className="mem-card-body is-card-enter">
+      <div
+        ref={bodyRef}
+        key={card.id}
+        className="mem-card-body is-card-enter"
+        style={lockedBodyMinHeight > 0 ? { minHeight: lockedBodyMinHeight } : undefined}
+      >
         {card.kind === 'occlusion' && occlusionStage !== null ? (
           <div className="io-review-stage">
             <img src={occlusionStage.imageUrl} alt="图像遮挡题目" className="io-review-img" />
@@ -536,7 +565,14 @@ export function ReviewCardCanvas(props: ReviewCardCanvasProps) {
           </div>
         )}
 
-        {props.revealed && <ReviewCardBack props={props} card={card} />}
+        <div
+          style={{
+            opacity: props.revealed ? 1 : 0,
+            transition: 'opacity var(--dur-base) var(--ease-out)',
+          }}
+        >
+          {Boolean(props.revealed) && <ReviewCardBack props={props} card={card} />}
+        </div>
       </div>
 
       <ReviewCardActions

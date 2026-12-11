@@ -30,6 +30,7 @@ import type { MoveElementTarget } from '../../app/MoveElementDialog.tsx';
 import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import { fmtCompactInterval } from '../../ui/Formatters.ts';
 import { UiPopover, UiPopoverContent, UiPopoverTrigger } from '../../ui/Primitives.tsx';
+import { REVIEW_ACTIONS_MIN_HEIGHT_PX } from './reviewRhythm.ts';
 import type { InsightTab } from './ReviewInsightDrawer.tsx';
 import {
   computeTopicTopPercent,
@@ -290,7 +291,7 @@ export function ReviewCardActions({
   ) : null;
 
   return (
-    <footer className="mem-card-actions">
+    <footer className="mem-card-actions" style={{ minHeight: REVIEW_ACTIONS_MIN_HEIGHT_PX }}>
       {!revealed ? (
         <div className="mem-reveal-stack">
           <div className="mem-reveal-primary">
@@ -366,6 +367,10 @@ export function ReviewCardActions({
                 <button
                   type="button"
                   className={`mem-rate-btn tone-again is-binary-btn${pressedRating === 1 || pressedRating === 2 ? ' is-kbd-press' : ''}`}
+                  style={{
+                    transform: pressedRating === 1 || pressedRating === 2 ? 'scale(var(--press-scale))' : undefined,
+                    transition: 'transform var(--dur-fast) var(--ease-out)',
+                  }}
                   disabled={submitting}
                   onClick={() => void onSubmitRating(mapBinaryGradeToRating('bad'))}
                 >
@@ -381,6 +386,10 @@ export function ReviewCardActions({
                 <button
                   type="button"
                   className={`mem-rate-btn tone-good is-binary-btn${pressedRating === 3 || pressedRating === 4 ? ' is-kbd-press' : ''}`}
+                  style={{
+                    transform: pressedRating === 3 || pressedRating === 4 ? 'scale(var(--press-scale))' : undefined,
+                    transition: 'transform var(--dur-fast) var(--ease-out)',
+                  }}
                   disabled={submitting}
                   onClick={() => void onSubmitRating(mapBinaryGradeToRating('good'))}
                 >
@@ -403,6 +412,10 @@ export function ReviewCardActions({
                       key={r.rating}
                       type="button"
                       className={`mem-rate-btn tone-${r.tone}${pressedRating === r.rating ? ' is-kbd-press' : ''}`}
+                      style={{
+                        transform: pressedRating === r.rating ? 'scale(var(--press-scale))' : undefined,
+                        transition: 'transform var(--dur-fast) var(--ease-out)',
+                      }}
                       disabled={submitting}
                       onClick={() => void onSubmitRating(r.rating)}
                     >

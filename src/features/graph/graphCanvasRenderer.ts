@@ -3,6 +3,9 @@ import type {
   KnowledgeGraphEdge,
   KnowledgeGraphNode,
 } from '../../../shared/knowledgeGraph.ts';
+import { nodeRadius, type GraphViewport } from './graphViewport.ts';
+
+export { nodeRadius, type GraphViewport };
 
 export interface GraphPalette {
   bg: string;
@@ -17,12 +20,6 @@ export interface GraphPalette {
   tag: string;
   board: string;
   labelBg: string;
-}
-
-export interface GraphViewport {
-  x: number;
-  y: number;
-  zoom: number;
 }
 
 export function readGraphThemePalette(): GraphPalette {
@@ -62,10 +59,6 @@ export function readGraphThemePalette(): GraphPalette {
   };
 }
 
-function nodeRadius(degree: number): number {
-  return Math.min(18, 7 + Math.sqrt(degree + 1) * 2.4);
-}
-
 function nodeFill(node: KnowledgeGraphNode, pal: GraphPalette): string {
   if (node.kind === 'whiteboard') return pal.board;
   if (node.kind === 'tag') return pal.tag;
@@ -85,6 +78,9 @@ export function hitTestGraphNode(
   size: { w: number; h: number },
   viewport: GraphViewport,
 ): KnowledgeGraphNode | null {
+  if (!Number.isFinite(sx) || !Number.isFinite(sy) || !Number.isFinite(viewport.zoom) || viewport.zoom <= 0) {
+    return null;
+  }
   const wx = (sx - size.w / 2 - viewport.x) / viewport.zoom;
   const wy = (sy - size.h / 2 - viewport.y) / viewport.zoom;
   for (let i = nodes.length - 1; i >= 0; i--) {
@@ -104,16 +100,20 @@ export function drawKnowledgeGraphCanvas(
   hovered: KnowledgeGraphNode | null,
   size: { w: number; h: number },
   viewport: GraphViewport,
+  palette?: GraphPalette,
 ): void {
   const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+  if (!ctx || size.w <= 0 || size.h <= 0) return;
 
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  canvas.width = Math.round(size.w * dpr);
-  canvas.height = Math.round(size.h * dpr);
+  const dpr = Math.min(2, (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1);
+  const targetW = Math.max(1, Math.round(size.w * dpr));
+  const targetH = Math.max(1, Math.round(size.h * dpr));
+  if (canvas.width !== targetW) canvas.width = targetW;
+  if (canvas.height !== targetH) canvas.height = targetH;
+
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  const pal = readGraphThemePalette();
+  const pal = palette ?? readGraphThemePalette();
   ctx.fillStyle = pal.bg;
   ctx.fillRect(0, 0, size.w, size.h);
 
@@ -151,7 +151,6 @@ export function drawKnowledgeGraphCanvas(
     }
   }
 
-  // Second pass: draw priority-sorted capsule labels with bounding-box collision avoidance
   const fontSize = Math.max(10, Math.round(11 / Math.sqrt(viewport.zoom)));
   ctx.font = `500 ${fontSize}px sans-serif`;
   ctx.textAlign = 'center';

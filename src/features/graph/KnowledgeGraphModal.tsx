@@ -3,6 +3,7 @@ import { Minus, Plus, RotateCcw, Search, Sparkles, X } from 'lucide-react';
 import {
   type PointerEvent,
   type WheelEvent,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -26,8 +27,21 @@ import { usePinboard } from '../pinboard/PinboardContext.tsx';
 import {
   drawKnowledgeGraphCanvas,
   hitTestGraphNode,
+  readGraphThemePalette,
+  type GraphPalette,
   type GraphViewport,
 } from './graphCanvasRenderer.ts';
+import {
+  GRAPH_ELASTIC_OVERSCROLL_PX,
+  clampGraphViewport,
+  clampGraphZoom,
+  computeGraphWorldBounds,
+  createOnDemandRafScheduler,
+  stepViewportSnap,
+  zoomViewportAtPoint,
+  type GraphWorldBounds,
+  type OnDemandRafScheduler,
+} from './graphViewport.ts';
 
 export interface KnowledgeGraphModalProps {
   open: boolean;
@@ -71,6 +85,12 @@ export function KnowledgeGraphModal({
   const [hovered, setHovered] = useState<KnowledgeGraphNode | null>(null);
   const [size, setSize] = useState({ w: 860, h: 520 });
   const dragRef = useRef({ active: false, moved: false, sx: 0, sy: 0, vx: 0, vy: 0 });
+  const viewportRef = useRef<GraphViewport>(viewport);
+  const sizeRef = useRef(size);
+  const hoveredRef = useRef<KnowledgeGraphNode | null>(hovered);
+  const paletteRef = useRef<GraphPalette | null>(null);
+  const snapTargetRef = useRef<GraphViewport | null>(null);
+  const schedulerRef = useRef<OnDemandRafScheduler | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -133,14 +153,108 @@ export function KnowledgeGraphModal({
     [cards, kindFilter, notes, query, topics, wbItems, whiteboards],
   );
 
+  const worldBounds = useMemo(() => computeGraphWorldBounds(graph.nodes), [graph.nodes]);
+  const graphRef = useRef(graph);
+  const boundsRef = useRef<GraphWorldBounds | null>(worldBounds);
+
+  viewportRef.current = viewport;
+  sizeRef.current = size;
+  hoveredRef.current = hovered;
+  graphRef.current = graph;
+  boundsRef.current = worldBounds;
+
+  const requestDraw = useCallback(() => {
+    schedulerRef.current?.schedule();
+  }, []);
+
+  const triggerSnapToBounds = useCallback((sourceViewport?: GraphViewport) => {
+    const current = sourceViewport ?? viewportRef.current;
+    const target = clampGraphViewport(current, boundsRef.current, sizeRef.current, 0);
+    const { settled } = stepViewportSnap(current, target);
+    if (settled) {
+      snapTargetRef.current = null;
+      if (current.x !== target.x || current.y !== target.y || current.zoom !== target.zoom) {
+        viewportRef.current = target;
+        setViewport(target);
+      }
+      schedulerRef.current?.schedule();
+      return;
+    }
+    snapTargetRef.current = target;
+    schedulerRef.current?.schedule();
+  }, []);
+
   useEffect(() => {
-    if (!open || !canvasRef.current) return;
-    drawKnowledgeGraphCanvas(canvasRef.current, graph.nodes, graph.edges, hovered, size, viewport);
-  }, [graph.edges, graph.nodes, hovered, open, size, viewport]);
+    if (!open) return;
+    paletteRef.current = readGraphThemePalette();
+    const scheduler = createOnDemandRafScheduler(() => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      if (paletteRef.current === null) {
+        paletteRef.current = readGraphThemePalette();
+      }
+      const snapTarget = snapTargetRef.current;
+      if (snapTarget !== null) {
+        const { next, settled } = stepViewportSnap(viewportRef.current, snapTarget);
+        viewportRef.current = next;
+        if (settled) {
+          snapTargetRef.current = null;
+          setViewport(next);
+        } else {
+          scheduler.schedule();
+        }
+      }
+      drawKnowledgeGraphCanvas(
+        canvas,
+        graphRef.current.nodes,
+        graphRef.current.edges,
+        hoveredRef.current,
+        sizeRef.current,
+        viewportRef.current,
+        paletteRef.current,
+      );
+    });
+    schedulerRef.current = scheduler;
+    scheduler.schedule();
+
+    const observer = new MutationObserver(() => {
+      paletteRef.current = readGraphThemePalette();
+      scheduler.schedule();
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'class'],
+    });
+
+    return () => {
+      observer.disconnect();
+      snapTargetRef.current = null;
+      scheduler.dispose();
+      schedulerRef.current = null;
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    requestDraw();
+  }, [graph.edges, graph.nodes, hovered, open, requestDraw, size, viewport]);
+
+  useEffect(() => {
+    if (!open || size.w <= 0 || size.h <= 0) return;
+    triggerSnapToBounds(viewportRef.current);
+  }, [open, size.h, size.w, triggerSnapToBounds, worldBounds]);
 
   const handlePointerDown = (e: PointerEvent<HTMLCanvasElement>) => {
+    snapTargetRef.current = null;
     e.currentTarget.setPointerCapture(e.pointerId);
-    dragRef.current = { active: true, moved: false, sx: e.clientX, sy: e.clientY, vx: viewport.x, vy: viewport.y };
+    dragRef.current = {
+      active: true,
+      moved: false,
+      sx: e.clientX,
+      sy: e.clientY,
+      vx: viewportRef.current.x,
+      vy: viewportRef.current.y,
+    };
   };
 
   const handlePointerMove = (e: PointerEvent<HTMLCanvasElement>) => {
@@ -151,18 +265,41 @@ export function KnowledgeGraphModal({
       const dx = e.clientX - dragRef.current.sx;
       const dy = e.clientY - dragRef.current.sy;
       if (Math.abs(dx) + Math.abs(dy) > 4) dragRef.current.moved = true;
-      setViewport((vp) => ({ ...vp, x: dragRef.current.vx + dx, y: dragRef.current.vy + dy }));
+      const clamped = clampGraphViewport(
+        { x: dragRef.current.vx + dx, y: dragRef.current.vy + dy, zoom: viewportRef.current.zoom },
+        boundsRef.current,
+        sizeRef.current,
+        GRAPH_ELASTIC_OVERSCROLL_PX,
+      );
+      viewportRef.current = clamped;
+      requestDraw();
       return;
     }
-    setHovered(hitTestGraphNode(graph.nodes, sx, sy, size, viewport));
+    const nextHover = hitTestGraphNode(graphRef.current.nodes, sx, sy, sizeRef.current, viewportRef.current);
+    if (nextHover?.id !== hoveredRef.current?.id) {
+      hoveredRef.current = nextHover;
+      setHovered(nextHover);
+      requestDraw();
+    }
   };
 
   const handlePointerUp = (e: PointerEvent<HTMLCanvasElement>) => {
     const wasMoved = dragRef.current.moved;
     dragRef.current.active = false;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    setViewport(viewportRef.current);
+    triggerSnapToBounds(viewportRef.current);
     if (wasMoved) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const hit = hitTestGraphNode(graph.nodes, e.clientX - rect.left, e.clientY - rect.top, size, viewport);
+    const hit = hitTestGraphNode(
+      graphRef.current.nodes,
+      e.clientX - rect.left,
+      e.clientY - rect.top,
+      sizeRef.current,
+      viewportRef.current,
+    );
     if (!hit) return;
 
     if (e.shiftKey && pinboard?.enabled && (hit.kind === 'topic' || hit.kind === 'note')) {
@@ -186,8 +323,48 @@ export function KnowledgeGraphModal({
 
   const handleWheel = (e: WheelEvent<HTMLCanvasElement>) => {
     e.preventDefault();
+    snapTargetRef.current = null;
+    const rect = e.currentTarget.getBoundingClientRect();
     const factor = e.deltaY < 0 ? 1.12 : 0.89;
-    setViewport((vp) => ({ ...vp, zoom: Math.max(0.35, Math.min(2.6, vp.zoom * factor)) }));
+    const anchored = zoomViewportAtPoint(
+      viewportRef.current,
+      clampGraphZoom(viewportRef.current.zoom * factor),
+      e.clientX - rect.left,
+      e.clientY - rect.top,
+      sizeRef.current,
+    );
+    const clamped = clampGraphViewport(
+      anchored,
+      boundsRef.current,
+      sizeRef.current,
+      GRAPH_ELASTIC_OVERSCROLL_PX,
+    );
+    viewportRef.current = clamped;
+    setViewport(clamped);
+    triggerSnapToBounds(clamped);
+  };
+
+  const handleStepZoom = (delta: number) => {
+    snapTargetRef.current = null;
+    const anchored = zoomViewportAtPoint(
+      viewportRef.current,
+      clampGraphZoom(viewportRef.current.zoom + delta),
+      sizeRef.current.w / 2,
+      sizeRef.current.h / 2,
+      sizeRef.current,
+    );
+    const target = clampGraphViewport(anchored, boundsRef.current, sizeRef.current, 0);
+    viewportRef.current = target;
+    setViewport(target);
+    requestDraw();
+  };
+
+  const handleResetView = () => {
+    snapTargetRef.current = null;
+    const target = clampGraphViewport({ x: 0, y: 0, zoom: 1 }, boundsRef.current, sizeRef.current, 0);
+    viewportRef.current = target;
+    setViewport(target);
+    requestDraw();
   };
 
   useEffect(() => {
@@ -268,7 +445,7 @@ export function KnowledgeGraphModal({
               type="button"
               className="kg-zoom-btn"
               aria-label="放大星图"
-              onClick={() => setViewport((vp) => ({ ...vp, zoom: Math.min(2.6, vp.zoom + 0.2) }))}
+              onClick={() => handleStepZoom(0.2)}
             >
               <Plus size={13} strokeWidth={1.8} />
             </button>
@@ -276,7 +453,7 @@ export function KnowledgeGraphModal({
               type="button"
               className="kg-zoom-btn"
               aria-label="缩小星图"
-              onClick={() => setViewport((vp) => ({ ...vp, zoom: Math.max(0.35, vp.zoom - 0.2) }))}
+              onClick={() => handleStepZoom(-0.2)}
             >
               <Minus size={13} strokeWidth={1.8} />
             </button>
@@ -284,7 +461,7 @@ export function KnowledgeGraphModal({
               type="button"
               className="kg-zoom-btn"
               aria-label="重置视图"
-              onClick={() => setViewport({ x: 0, y: 0, zoom: 1 })}
+              onClick={handleResetView}
             >
               <RotateCcw size={13} strokeWidth={1.8} />
             </button>

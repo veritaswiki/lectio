@@ -1,8 +1,7 @@
-import { type Dispatch, type RefObject, type SetStateAction, useEffect, useRef } from 'react';
+import { type Dispatch, type MutableRefObject, type RefObject, type SetStateAction, useEffect, useRef } from 'react';
 import {
   canStepHistoryBack,
   canStepHistoryForward,
-  mapBinaryGradeToRating,
   stepReviewHistory,
   type MiniGradeMode,
   type ReviewHistoryStack,
@@ -13,6 +12,12 @@ import type { ElementParametersTarget } from '../../app/ElementParametersDialog.
 import type { MoveElementTarget } from '../../app/MoveElementDialog.tsx';
 import { isEditableElement } from '../../lib/dom.ts';
 import type { InsightTab } from './ReviewInsightDrawer.tsx';
+import {
+  isDiscreteReviewActionKey,
+  resolveKeyboardRating,
+  shouldAcceptRatingShortcut,
+  shouldAcceptRevealShortcut,
+} from './reviewRhythm.ts';
 
 export interface UseReviewShortcutsOptions {
   activeTopicItem: Topic | null;
@@ -31,6 +36,8 @@ export interface UseReviewShortcutsOptions {
   focusScreen: boolean;
   isSpeaking: boolean;
   typeInputRef: RefObject<HTMLInputElement | null>;
+  cardShownAtRef?: MutableRefObject<number>;
+  revealedAtRef?: MutableRefObject<number>;
 
   onSetParamsTarget: (target: ElementParametersTarget | null) => void;
   onSetMoveTarget: (target: MoveElementTarget | null) => void;
@@ -54,14 +61,31 @@ export interface UseReviewShortcutsOptions {
   onSkipCard: () => void;
 }
 
-/**
- * Keyboard shortcuts for ReviewStage:
- * Space/Enter reveal, 1-4 rating ONLY when revealed === true, Cmd/Ctrl+Z local undo,
- * Q edit, R speech, J/⌘J interval picker, T type-check, S skip, Alt+←/→ history, Ctrl+↑ source topic.
- * Keeps latest handler in a ref so the window listener binds ONCE on mount.
- */
 export function useReviewShortcuts(options: UseReviewShortcutsOptions): void {
   const keydownRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  const internalCardShownAtRef = useRef<number>(Date.now());
+  const internalRevealedAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!options.cardShownAtRef) {
+      internalCardShownAtRef.current = Date.now();
+    }
+    if (!options.revealedAtRef) {
+      internalRevealedAtRef.current = 0;
+    }
+  }, [options.activeCard?.id, options.cardShownAtRef, options.revealedAtRef]);
+
+  useEffect(() => {
+    if (options.revealedAtRef) return;
+    if (!options.revealed) {
+      internalRevealedAtRef.current = 0;
+      return;
+    }
+    if (internalRevealedAtRef.current === 0) {
+      internalRevealedAtRef.current = Date.now();
+    }
+  }, [options.activeCard?.id, options.revealed, options.revealedAtRef]);
+
   keydownRef.current = (e: KeyboardEvent) => {
     if (document.querySelector('.scrim')) return;
     if (isEditableElement(e.target)) {
@@ -168,6 +192,11 @@ export function useReviewShortcuts(options: UseReviewShortcutsOptions): void {
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
 
+    if (e.repeat && isDiscreteReviewActionKey(e.key)) {
+      e.preventDefault();
+      return;
+    }
+
     if (e.key === 'Escape') {
       if (advOpen || horizonMenuOpen || speechMenuOpen) {
         e.preventDefault();
@@ -205,20 +234,56 @@ export function useReviewShortcuts(options: UseReviewShortcutsOptions): void {
       return;
     }
 
+    const nowMs = Date.now();
+    const cardShownAtMs = options.cardShownAtRef
+      ? options.cardShownAtRef.current
+      : internalCardShownAtRef.current;
+    const revealedAtMs = options.revealedAtRef
+      ? options.revealedAtRef.current
+      : internalRevealedAtRef.current;
+    const hasActiveCard = Boolean(activeCard);
+
     if ((e.code === 'Space' || e.key === 'Enter') && activeCard && !revealed) {
       e.preventDefault();
-      options.onReveal();
-      return;
-    }
-    // 菜五 MN-3-9：二档模式下按 Enter 直接评「知道 (Good)」
-    if (e.key === 'Enter' && revealed && activeCard && gradeMode === 'binary' && !submitting) {
-      e.preventDefault();
-      options.onTriggerRating(mapBinaryGradeToRating('good'));
+      if (
+        shouldAcceptRevealShortcut({
+          repeat: e.repeat,
+          revealed,
+          submitting,
+          hasActiveCard,
+          nowMs,
+          cardShownAtMs,
+        })
+      ) {
+        if (!options.revealedAtRef) {
+          internalRevealedAtRef.current = nowMs;
+        }
+        options.onReveal();
+      }
       return;
     }
 
+    if (revealed && activeCard) {
+      const rating = resolveKeyboardRating(e.key, gradeMode);
+      if (rating !== null) {
+        e.preventDefault();
+        if (
+          shouldAcceptRatingShortcut({
+            repeat: e.repeat,
+            revealed,
+            submitting,
+            hasActiveCard,
+            nowMs,
+            revealedAtMs,
+          })
+        ) {
+          options.onTriggerRating(rating);
+        }
+        return;
+      }
+    }
+
     const low = e.key.toLowerCase();
-    // SuperMemo & 菜五高频复习流：按 Q 立即就地编辑/精简当前卡片
     if (low === 'q' && activeCard && !submitting) {
       e.preventDefault();
       options.onEditCard(activeCard);
@@ -247,21 +312,6 @@ export function useReviewShortcuts(options: UseReviewShortcutsOptions): void {
       e.preventDefault();
       options.onSkipCard();
       return;
-    }
-
-    if (revealed && activeCard) {
-      if (gradeMode === 'binary') {
-        if (e.key === '1' || e.key === '2') {
-          e.preventDefault();
-          options.onTriggerRating(mapBinaryGradeToRating('bad'));
-        } else if (e.key === '3' || e.key === '4') {
-          e.preventDefault();
-          options.onTriggerRating(mapBinaryGradeToRating('good'));
-        }
-      } else if (e.key === '1' || e.key === '2' || e.key === '3' || e.key === '4') {
-        e.preventDefault();
-        options.onTriggerRating(Number(e.key) as ReviewRating);
-      }
     }
   };
 

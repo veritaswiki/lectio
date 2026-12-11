@@ -25,6 +25,14 @@ import { ConfirmDialog } from '../../ui/Dialog.tsx';
 import { errorMessage } from '../../ui/Formatters.ts';
 import { Stepper } from '../../ui/Stepper.tsx';
 import type { ToastFn } from '../../ui/Toast.tsx';
+import {
+  buildFlatHeadStyle,
+  buildFlatSectionStyle,
+  buildFlushTableCellStyle,
+  buildHairlineListStyle,
+  buildHairlineRowStyle,
+  buildSectionStackStyle,
+} from './outlineRhythm.ts';
 
 export const DAILY_PLAN_KEY_PREFIX = STORAGE_KEYS.dailyPlanPrefix;
 const DAILY_PLAN_RETENTION_DAYS = 14;
@@ -205,11 +213,12 @@ export function PlannerDailyTab({
     }
   };
 
+  const visibleQueueRows = rankedQueue.slice(0, 10);
+
   return (
-    <div className="planner-tab-stack">
-      {/* 1. Proportional Daily Plan */}
-      <section className="planner-flat-section" aria-label="今日比例时间块">
-        <div className="planner-flat-head">
+    <div className="planner-tab-stack" style={buildSectionStackStyle()}>
+      <section className="planner-flat-section" aria-label="今日比例时间块" style={buildFlatSectionStyle(0)}>
+        <div className="planner-flat-head" style={buildFlatHeadStyle()}>
           <div className="planner-flat-title">
             <h3>今日比例时间块</h3>
             <p className="adv-muted">提前完成或超时后，剩余弹性块自动按比例分配今日预算</p>
@@ -239,8 +248,8 @@ export function PlannerDailyTab({
           </div>
         </div>
 
-        <div className="planner-hairline-list">
-          {planSlots.map((slot) => {
+        <div className="planner-hairline-list" style={buildHairlineListStyle()}>
+          {planSlots.map((slot, slotIdx) => {
             const isRunning = activeSlotId === slot.id;
             const liveMin = Math.floor(activeSlotSec / 60);
             const liveSec = activeSlotSec % 60;
@@ -248,6 +257,7 @@ export function PlannerDailyTab({
               <div
                 key={slot.id}
                 className={`planner-hairline-row sm18-plan-row${slot.done ? ' is-done' : ''}${isRunning ? ' is-running' : ''}`}
+                style={buildHairlineRowStyle(slotIdx, planSlots.length, { isRunning })}
               >
                 <button
                   type="button"
@@ -300,9 +310,8 @@ export function PlannerDailyTab({
         </div>
       </section>
 
-      {/* 2. Incremental Tasklists (Value / Time) */}
-      <section className="planner-flat-section" aria-label="渐进任务表">
-        <div className="planner-flat-head">
+      <section className="planner-flat-section" aria-label="渐进任务表" style={buildFlatSectionStyle(1)}>
+        <div className="planner-flat-head" style={buildFlatHeadStyle()}>
           <div className="planner-flat-title">
             <h3>渐进任务表</h3>
             <p className="adv-muted num">按单位时间价值排序 · 当前 {openTasksCount} 项待办</p>
@@ -349,11 +358,12 @@ export function PlannerDailyTab({
             按单位时间价值自动优先排列任务，先做性价比最高的知识产出。
           </div>
         ) : (
-          <div className="planner-hairline-list">
-            {tasks.map((t) => (
+          <div className="planner-hairline-list" style={buildHairlineListStyle()}>
+            {tasks.map((t, taskIdx) => (
               <div
                 key={t.id}
                 className={`planner-hairline-row planner-task-row${t.status === 'done' ? ' is-done' : ''}`}
+                style={buildHairlineRowStyle(taskIdx, tasks.length)}
               >
                 <button
                   type="button"
@@ -392,9 +402,8 @@ export function PlannerDailyTab({
         )}
       </section>
 
-      {/* 3. Priority Queue & Protected Auto-Postpone */}
-      <section className="planner-flat-section" aria-label="优先级队列与保护性自动延迟">
-        <div className="planner-flat-head">
+      <section className="planner-flat-section" aria-label="优先级队列与保护性自动延迟" style={buildFlatSectionStyle(2)}>
+        <div className="planner-flat-head" style={buildFlatHeadStyle()}>
           <div className="planner-flat-title">
             <h3>优先级队列与保护性自动延迟</h3>
             <p className="planner-meta-line mono tabular-nums">
@@ -432,72 +441,85 @@ export function PlannerDailyTab({
             暂无开放中的渐进阅读材料。通过「+ 入库」导入文章后，将在此自动按优先级队列排序。
           </div>
         ) : (
-          <div className="sm18-pq-table-wrap">
+          <div
+            className="sm18-pq-table-wrap"
+            style={{
+              borderTop: 'none',
+              borderRight: 'none',
+              borderBottom: 'none',
+              borderLeft: 'none',
+              borderRadius: 0,
+              background: 'transparent',
+            }}
+          >
             <table className="sm18-pq-table">
               <thead>
                 <tr>
-                  <th>排位</th>
-                  <th>队列百分位</th>
-                  <th>阅读材料</th>
-                  <th>P值 / AF</th>
-                  <th>状态</th>
-                  <th>快速调位</th>
+                  <th style={buildFlushTableCellStyle(0, 6, false)}>排位</th>
+                  <th style={buildFlushTableCellStyle(1, 6, false)}>队列百分位</th>
+                  <th style={buildFlushTableCellStyle(2, 6, false)}>阅读材料</th>
+                  <th style={buildFlushTableCellStyle(3, 6, false)}>P值 / AF</th>
+                  <th style={buildFlushTableCellStyle(4, 6, false)}>状态</th>
+                  <th style={buildFlushTableCellStyle(5, 6, false)}>快速调位</th>
                 </tr>
               </thead>
               <tbody>
-                {rankedQueue.slice(0, 10).map((row) => (
-                  <tr key={row.topic.id}>
-                    <td className="mono tabular-nums">#{row.rank}</td>
-                    <td className="mono tabular-nums">
-                      <span className={`sm18-tier-text is-${row.tier}`}>
-                        Top {row.topPercent.toFixed(0)}%
-                      </span>
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="btn-link sm18-pq-title"
-                        onClick={() => onOpenTopic(row.topic.id)}
-                      >
-                        {row.topic.title}
-                      </button>
-                    </td>
-                    <td className="mono tabular-nums">
-                      P{row.topic.priority} · AF {row.topic.a_factor.toFixed(1)}
-                    </td>
-                    <td className="mono tabular-nums">
-                      {postponedDaysById.has(row.topic.id)
-                        ? `将后移 +${postponedDaysById.get(row.topic.id)}d`
-                        : row.tier === 'protected'
-                          ? row.isDue
-                            ? '核心保护 · 到期'
-                            : '核心保护'
-                          : row.isDue
-                            ? '今日配额'
-                            : '排期中'}
-                    </td>
-                    <td>
-                      <div className="adv-control-row">
+                {visibleQueueRows.map((row, rowIdx) => {
+                  const isLastRow = rowIdx === visibleQueueRows.length - 1;
+                  return (
+                    <tr key={row.topic.id}>
+                      <td className="mono tabular-nums" style={buildFlushTableCellStyle(0, 6, isLastRow)}>#{row.rank}</td>
+                      <td className="mono tabular-nums" style={buildFlushTableCellStyle(1, 6, isLastRow)}>
+                        <span className={`sm18-tier-text is-${row.tier}`}>
+                          Top {row.topPercent.toFixed(0)}%
+                        </span>
+                      </td>
+                      <td style={buildFlushTableCellStyle(2, 6, isLastRow)}>
                         <button
                           type="button"
-                          className="btn btn-sm"
-                          disabled={pqBusyId === row.topic.id || row.topPercent <= 10}
-                          onClick={() => void handleSetTopicTopPercent(row.topic.id, 5)}
+                          className="btn-link sm18-pq-title"
+                          onClick={() => onOpenTopic(row.topic.id)}
                         >
-                          提至 Top 5%
+                          {row.topic.title}
                         </button>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={pqBusyId === row.topic.id || row.topPercent >= 65}
-                          onClick={() => void handleSetTopicTopPercent(row.topic.id, 70)}
-                        >
-                          降至缓冲
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="mono tabular-nums" style={buildFlushTableCellStyle(3, 6, isLastRow)}>
+                        P{row.topic.priority} · AF {row.topic.a_factor.toFixed(1)}
+                      </td>
+                      <td className="mono tabular-nums" style={buildFlushTableCellStyle(4, 6, isLastRow)}>
+                        {postponedDaysById.has(row.topic.id)
+                          ? `将后移 +${postponedDaysById.get(row.topic.id)}d`
+                          : row.tier === 'protected'
+                            ? row.isDue
+                              ? '核心保护 · 到期'
+                              : '核心保护'
+                            : row.isDue
+                              ? '今日配额'
+                              : '排期中'}
+                      </td>
+                      <td style={buildFlushTableCellStyle(5, 6, isLastRow)}>
+                        <div className="adv-control-row">
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={pqBusyId === row.topic.id || row.topPercent <= 10}
+                            onClick={() => void handleSetTopicTopPercent(row.topic.id, 5)}
+                          >
+                            提至 Top 5%
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={pqBusyId === row.topic.id || row.topPercent >= 65}
+                            onClick={() => void handleSetTopicTopPercent(row.topic.id, 70)}
+                          >
+                            降至缓冲
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
