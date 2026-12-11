@@ -36,6 +36,7 @@ export interface UseReadingShortcutsOptions {
     blockUid: string | null,
     opts?: { asChildTopic?: boolean; openChildAfter?: boolean },
   ) => Promise<void> | void;
+  onCreateInlineClozeFromSelection?: () => Promise<void> | void;
   onStartClozeFromSelection: () => void;
   onStartQaFromSelection: () => void;
   onSplitFromSelection: () => void;
@@ -73,6 +74,7 @@ export function useReadingShortcuts({
   onOpenConfirmDone,
   onOpenBranchStats,
   onCreateExtractFromText,
+  onCreateInlineClozeFromSelection,
   onStartClozeFromSelection,
   onStartQaFromSelection,
   onSplitFromSelection,
@@ -100,7 +102,11 @@ export function useReadingShortcuts({
             });
           } else if (e.code === 'KeyZ') {
             e.preventDefault();
-            onStartClozeFromSelection();
+            if (!e.shiftKey && onCreateInlineClozeFromSelection) {
+              void onCreateInlineClozeFromSelection();
+            } else {
+              onStartClozeFromSelection();
+            }
           } else if (e.code === 'KeyQ') {
             e.preventDefault();
             onStartQaFromSelection();
@@ -203,6 +209,7 @@ export function useReadingShortcuts({
     hasVocabTarget,
     onCloseFind,
     onCreateExtractFromText,
+    onCreateInlineClozeFromSelection,
     onJumpToBlock,
     onOpenBranchStats,
     onOpenConfirmDone,

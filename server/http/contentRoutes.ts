@@ -6,6 +6,7 @@ import {
   VOCAB_STATUSES,
 } from '../../shared/constants.ts';
 import type { ReviewRating, VocabLevel } from '../../shared/types.ts';
+import { ValidationError } from '../errors.ts';
 import type { SymbioteStore } from '../store.ts';
 import {
   decodePathParam,
@@ -243,8 +244,33 @@ export async function handleVocabAndNoteRoutes(
       translation: optionalString(body, 'translation'),
       sourceApp: optionalString(body, 'sourceApp'),
       sourceUrl: optionalString(body, 'sourceUrl'),
-      kind: optionalEnum(body, 'kind', ['vocab', 'extract'] as const, 'kind'),
+      kind: optionalEnum(body, 'kind', ['vocab', 'extract', 'url'] as const, 'kind'),
       idempotencyKey: optionalString(body, 'idempotencyKey') || headerKey,
+    });
+    return okJson(res, result, result.deduplicated ? 200 : 201);
+  }
+
+  if (method === 'GET' && pathname === ROUTE_PATHS.captureInbox) {
+    const rawStatus = url.searchParams.get('status') ?? undefined;
+    const status =
+      rawStatus === 'pending' || rawStatus === 'triaged' || rawStatus === 'archived' || rawStatus === 'all'
+        ? rawStatus
+        : undefined;
+    const limit = optionalQueryNumber(url, 'limit', { min: 1, max: 200 });
+    return okJson(res, store.listCaptureInbox({ status, limit }));
+  }
+
+  if (method === 'POST' && pathname === ROUTE_PATHS.captureTriage) {
+    const body = await readObjectBody(req);
+    const action = optionalEnum(body, 'action', ['cloze', 'reading', 'vocab', 'archive'] as const, 'action');
+    if (!action) {
+      throw new ValidationError('action must be cloze, reading, vocab, or archive');
+    }
+    const result = await store.triageCaptureItem({
+      item_id: requireString(body, 'item_id', 'item_id'),
+      action,
+      cloze_text: optionalString(body, 'cloze_text'),
+      title: optionalString(body, 'title'),
     });
     return okJson(res, result, result.deduplicated ? 200 : 201);
   }

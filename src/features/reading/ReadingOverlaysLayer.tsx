@@ -172,6 +172,7 @@ export function ReadingOverlaysLayer(p: ReadingOverlaysLayerProps) {
             onExtract={() => extractSelection({ asChildTopic: true, openChildAfter: false })}
             onExtractChildTopic={() => extractSelection({ asChildTopic: true, openChildAfter: true })}
             onAnnotate={() => extractSelection({ asChildTopic: false, openNoteAfter: true })}
+            onInlineCloze={() => void overlays.createInlineClozeFromSelection()}
             onCloze={overlays.startClozeFromSelection}
             onQaCard={overlays.startQaFromSelection}
             onSynthesizeNote={overlays.synthesizeNoteFromSelection}
@@ -228,6 +229,21 @@ export function ReadingOverlaysLayer(p: ReadingOverlaysLayerProps) {
             onClose={vocabCtrl.closeVocabPopover}
           />
         </Suspense>
+      )}
+
+      {overlays.inlineClozeConfirm && (
+        <div
+          className="inline-cloze-confirm"
+          role="status"
+          aria-live="polite"
+          data-inline-cloze-confirm="true"
+          onClick={overlays.dismissInlineClozeConfirm}
+        >
+          <span className="inline-cloze-confirm-badge">
+            {overlays.inlineClozeConfirm.deduplicated ? '已同步' : '已挖空'}
+          </span>
+          <code className="inline-cloze-confirm-token">{overlays.inlineClozeConfirm.token}</code>
+        </div>
       )}
 
       {dialogsOpenedRef.current && (

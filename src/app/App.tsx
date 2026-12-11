@@ -374,7 +374,9 @@ export function App() {
               activeMode={store.mode}
               marginOpen={layout.marginOpen}
               onSelectStep={handleGuestStepSelect}
+              onPreviewTopic={store.openGuestPreviewTopic}
               onOpenAuth={store.openAuthModal}
+              toast={toast}
             />
           )}
 

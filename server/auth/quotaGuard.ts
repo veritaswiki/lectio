@@ -34,6 +34,7 @@ const CARD_CREATION_EXACT = new Set<string>([
   ROUTE_PATHS.cardsBatch,
   ROUTE_PATHS.cardsOcclusion,
   ROUTE_PATHS.capture,
+  ROUTE_PATHS.captureTriage,
   ROUTE_PATHS.importExternal,
   ROUTE_PATHS.importBundle,
 ]);
@@ -58,6 +59,7 @@ const CARD_MUTATE_CREATE_PATTERNS = [
   ROUTE_PATTERNS.mediaAudioCard,
   ROUTE_PATTERNS.tagSchemaGenerateCards,
   ROUTE_PATTERNS.tagsGenerateCards,
+  ROUTE_PATTERNS.topicInlineCloze,
 ] as const;
 
 const MAX_DIR_CACHE_ENTRIES = 256;
@@ -141,6 +143,7 @@ export function shouldInvalidateStorageCache(method: string, pathname: string): 
     STORAGE_UPLOAD_EXACT.has(pathname) ||
     TOPIC_CREATION_EXACT.has(pathname) ||
     pathname === ROUTE_PATHS.capture ||
+    pathname === ROUTE_PATHS.captureTriage ||
     pathname === ROUTE_PATHS.workspaceReset ||
     pathname === ROUTE_PATHS.vaultSync
   );

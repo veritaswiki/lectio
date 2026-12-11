@@ -18,6 +18,16 @@ export const authAdminApi = {
 
   getGuestSnapshot: () => request<WorkspaceSnapshot>('/api/guest/snapshot'),
 
+  previewGuestContent: (input: { markdown?: string; url?: string; title?: string }) =>
+    postJson<{
+      topic: import('../../shared/types.ts').Topic;
+      cloze_count: number;
+      source_mode: 'markdown' | 'url';
+      read_only: true;
+      extracted_chars: number;
+      site_name?: string;
+    }>('/api/guest/preview', input),
+
   registerAuth: (input: {
     username: string;
     password: string;

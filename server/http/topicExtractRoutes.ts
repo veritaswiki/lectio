@@ -159,6 +159,24 @@ export async function handleTopicAndExtractRoutes(
     );
   }
 
+  const inlineClozeId = matchParam(
+    method,
+    'POST',
+    ROUTE_PATTERNS.topicInlineCloze,
+    pathname,
+    'topic_id',
+  );
+  if (inlineClozeId !== null) {
+    const body = await readObjectBody(req);
+    const result = await store.createInlineCloze(inlineClozeId, {
+      selected_text: requireString(body, 'selected_text', 'selected_text'),
+      block_index: optionalNumber(body, 'block_index'),
+      block_uid: optionalNullableString(body, 'block_uid'),
+      hint: optionalString(body, 'hint'),
+    });
+    return okJson(res, result, result.deduplicated ? 200 : 201);
+  }
+
   const topicIdMatch = ROUTE_PATTERNS.topicById.exec(pathname);
   if (topicIdMatch) {
     const id = decodePathParam(topicIdMatch[1]!, 'topic_id');

@@ -21,6 +21,9 @@ export const ROUTE_PATHS = {
   vocabLookup: '/api/vocab/lookup',
   vocabBatchKnown: '/api/vocab/batch-known',
   capture: '/api/capture',
+  captureInbox: '/api/capture/inbox',
+  captureTriage: '/api/capture/triage',
+  guestPreview: '/api/guest/preview',
   notes: '/api/notes',
 
   // Vault & workspace import/export
@@ -62,6 +65,7 @@ export const ROUTE_PATTERNS = {
   topicBranchStats: /^\/api\/topics\/([^/]+)\/branch-stats$/,
   topicBranchAction: /^\/api\/topics\/([^/]+)\/branch-action$/,
   topicMove: /^\/api\/topics\/([^/]+)\/move$/,
+  topicInlineCloze: /^\/api\/topics\/([^/]+)\/inline-cloze$/,
   topicById: /^\/api\/topics\/([^/]+)$/,
   extractPromoteTopic: /^\/api\/extracts\/([^/]+)\/promote-topic$/,
   extractById: /^\/api\/extracts\/([^/]+)$/,

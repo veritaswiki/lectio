@@ -623,9 +623,13 @@ export function useStore(toast: ToastFn) {
     };
   }, [horizonSec, retention, streamScopeKey, toast]);
 
-  const activeVocab: VocabPayload | null = activeTopic
-    ? vocabByTopic[activeTopic.id] ?? null
-    : vocabByTopic.__global__ ?? null;
+  const activeVocab: VocabPayload | null = activeTopic ? vocabByTopic[activeTopic.id] ?? null : vocabByTopic.__global__ ?? null;
+
+  const openGuestPreviewTopic = useCallback((topic: WorkspaceSnapshot['topics'][number]) => {
+    cacheTopicBody(topic);
+    setSnapshot((prev) => prev ? { ...prev, topics: [topic, ...prev.topics.filter((t) => t.id !== topic.id)], reading_queue: [topic, ...prev.reading_queue.filter((t) => t.id !== topic.id)] } : prev);
+    navPublic.openTopic(topic.id); navPublic.setMode('read');
+  }, [cacheTopicBody, navPublic]);
 
   return {
     ...authPublic, ...navPublic, ...undoPublic,
@@ -636,7 +640,7 @@ export function useStore(toast: ToastFn) {
     theme, setTheme, readFontFamily, readFontCustomFamily, customFonts,
     setReadFontFamily, refreshCustomFonts, activeHookTopicId, setActiveHookTopicId,
     importTextbook, refreshSnapshot, refreshCards, refreshVocab,
-    patchTopicOptimistic, createTopic, duplicateTopic, moveTopic, deleteTopic,
+    patchTopicOptimistic, createTopic, duplicateTopic, moveTopic, deleteTopic, openGuestPreviewTopic,
   };
 }
 

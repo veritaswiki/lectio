@@ -21,6 +21,7 @@ export interface SelectionBarProps {
   onExtract: () => void;
   onExtractChildTopic: () => void;
   onAnnotate: () => void;
+  onInlineCloze?: () => void;
   onCloze: () => void;
   onQaCard: () => void;
   onSynthesizeNote: () => void;
@@ -37,6 +38,7 @@ export function SelectionBar({
   onExtract,
   onExtractChildTopic,
   onAnnotate,
+  onInlineCloze,
   onCloze,
   onQaCard,
   onSynthesizeNote,
@@ -136,8 +138,8 @@ export function SelectionBar({
         <button
           type="button"
           disabled={busy}
-          onClick={onCloze}
-          title="制作挖空卡片：生成后直接挂接在当前文档下级 (⌥Z)"
+          onClick={onInlineCloze ?? onCloze}
+          title="原地挖空并同步复习卡 (⌥Z；⇧⌥Z 打开制卡工坊)"
         >
           挖空
         </button>
@@ -179,6 +181,18 @@ export function SelectionBar({
 
       {moreOpen && (
         <div className="selection-overflow" role="menu" aria-label="更多划选操作">
+          {onInlineCloze && (
+            <button
+              type="button"
+              role="menuitem"
+              disabled={busy}
+              title="在侧边挖空工坊精细编辑提示与多空 (⇧⌥Z)"
+              onClick={() => runMore(onCloze)}
+            >
+              <span>挖空工坊</span>
+              <kbd className="selection-kbd">⇧⌥Z</kbd>
+            </button>
+          )}
           <button
             type="button"
             role="menuitem"

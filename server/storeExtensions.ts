@@ -1,5 +1,16 @@
 import type { StoreContext } from './db/context.ts';
-import { captureQuickItem, type QuickCaptureInput } from './domains/captureService.ts';
+import {
+  captureQuickItem,
+  listCaptureInbox,
+  triageCaptureItem,
+  type CaptureInboxStatus,
+  type CaptureTriageInput,
+  type QuickCaptureInput,
+} from './domains/captureService.ts';
+import {
+  createInlineCloze,
+  type CreateInlineClozeInput,
+} from './domains/inlineClozeService.ts';
 import { exportMarkdownBundleZip, exportRoamJson } from './vault/roamAndBundleExport.ts';
 import {
   exportFullBundleJson,
@@ -89,6 +100,15 @@ export class SymbioteStoreExtensions {
   }
   async captureQuickItem(input: QuickCaptureInput) {
     return captureQuickItem(this.ctx, input);
+  }
+  listCaptureInbox(opts?: { status?: CaptureInboxStatus | 'all'; limit?: number }) {
+    return listCaptureInbox(this.ctx, opts);
+  }
+  async triageCaptureItem(input: CaptureTriageInput) {
+    return triageCaptureItem(this.ctx, input);
+  }
+  async createInlineCloze(topicId: string, input: CreateInlineClozeInput) {
+    return createInlineCloze(this.ctx, topicId, input);
   }
   batchMutateTopics(input: Parameters<typeof batchMutateTopics>[1]) {
     return batchMutateTopics(this.ctx, input);

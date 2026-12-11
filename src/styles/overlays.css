@@ -300,6 +300,15 @@ button.vocab-pos-badge:hover:not(:disabled){border-color:color-mix(in srgb,var(-
 .pin-mobile-sheet-head{padding:10px 14px;border-bottom:var(--bs);background:var(--bg-sheet)}
 .pin-mobile-sheet-list{flex:auto;min-height:0;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
 .sym-toast{--normal-bg:var(--bg-sheet);--normal-border:var(--border-strong);--normal-text:var(--ink-1);--error-bg:var(--bg-sheet);--error-border:var(--danger);--error-text:var(--danger)}
+.inline-cloze-confirm{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:var(--z-popover);display:inline-flex;align-items:center;gap:8px;max-width:min(460px,calc(100vw - 24px));padding:7px 12px;border-radius:var(--r-pill);border:var(--b2);background:var(--bg-sheet);color:var(--ink-1);box-shadow:var(--shadow-pop);font-size:var(--text-xs);cursor:pointer}
+.inline-cloze-confirm-badge{padding:2px 7px;border-radius:var(--r-pill);background:var(--accent-soft);color:var(--accent);font-weight:600;white-space:nowrap}
+.inline-cloze-confirm-token{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-2)}
+.capture-triage-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px;max-height:280px;overflow-y:auto}
+.capture-triage-row{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:var(--r-md);border:var(--b);background:var(--bg-surface)}
+.capture-triage-row.is-active{border-color:var(--accent);background:var(--accent-soft)}
+.capture-triage-head,.capture-triage-actions{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.capture-triage-text{margin:0;font-size:var(--text-sm);color:var(--ink-1);line-height:1.5;overflow-wrap:anywhere}
+.capture-triage-meta{font-size:var(--text-xs);color:var(--ink-3)}
 @media (max-width:960px){.resize-handle{display:none}}
 @media (max-width:600px){.topbar{padding:0 10px;gap:6px}.doc-tabs{display:none}.form-grid{grid-template-columns:1fr}.span-2{grid-column:span 1}.preset-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:560px){.auth-gate-modal{padding:20px 18px 18px}.auth-field-row{grid-template-columns:1fr}.auth-token-create{flex-direction:column;align-items:stretch}}

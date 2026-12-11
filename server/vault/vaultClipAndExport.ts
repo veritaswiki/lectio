@@ -233,19 +233,20 @@ async function readCappedText(res: Response, maxBytes: number): Promise<string> 
   return Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength))).toString('utf8');
 }
 
-export async function importVaultUrl(
-  ctx: StoreContext,
-  input: VaultUrlClipInput,
-  opts?: { allowLoopbackForTest?: boolean },
-): Promise<VaultUrlClipResult> {
+export async function fetchSafePublicHtml(
+  rawUrl: string,
+  opts?: { allowLoopbackForTest?: boolean; maxBytes?: number },
+): Promise<{ rawHtml: string; finalHref: string; parsedUrl: URL }> {
   const allowLoopback = Boolean(opts?.allowLoopbackForTest);
-  const parsedUrl = assertSafeExternalUrl(assertNonEmptyString(input.url, '网页链接'), allowLoopback);
+  const maxBytes = opts?.maxBytes ?? MAX_CLIP_HTML_BYTES;
+  const parsedUrl = assertSafeExternalUrl(assertNonEmptyString(rawUrl, '网页链接'), allowLoopback);
 
   let rawHtml = '';
   let currentUrl = parsedUrl;
   let finalHref = parsedUrl.href;
   try {
     let res: Response | null = null;
+    // pack3-l1-allow: await-in-loop (sequential redirect hops with per-hop SSRF DNS validation)
     for (let hop = 0; hop <= MAX_CLIP_REDIRECTS; hop += 1) {
       await assertResolvedHostSafe(currentUrl, allowLoopback);
       res = await fetch(currentUrl.href, {
@@ -275,13 +276,24 @@ export async function importVaultUrl(
         `无法抓取该链接（HTTP ${res.status}），可直接复制网页正文到「粘贴文本」导入`,
       );
     }
-    rawHtml = await readCappedText(res, MAX_CLIP_HTML_BYTES);
+    rawHtml = await readCappedText(res, maxBytes);
   } catch (err) {
     if (err instanceof ValidationError) throw err;
     throw new ValidationError(
       '无法抓取该链接（网络受限或目标站点拒绝连接），可直接复制网页正文到「粘贴文本」导入',
     );
   }
+  return { rawHtml, finalHref, parsedUrl };
+}
+
+export async function importVaultUrl(
+  ctx: StoreContext,
+  input: VaultUrlClipInput,
+  opts?: { allowLoopbackForTest?: boolean },
+): Promise<VaultUrlClipResult> {
+  const { rawHtml, finalHref, parsedUrl } = await fetchSafePublicHtml(input.url, {
+    allowLoopbackForTest: opts?.allowLoopbackForTest,
+  });
 
   ensureVaultDirs(ctx.vaultDir);
   const conv = htmlToCleanMarkdown(rawHtml, finalHref);

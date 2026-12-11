@@ -267,4 +267,77 @@ export const contentApi = {
     postJson<{ created_count: number; cards: Card[] }>(
       `/api/tag-schemas/${encodeURIComponent(schemaId)}/generate-cards`,
     ),
+
+  createInlineCloze: (
+    topicId: string,
+    input: {
+      selected_text: string;
+      block_index?: number;
+      block_uid?: string | null;
+      hint?: string;
+    },
+  ) =>
+    postJson<{
+      topic: Topic;
+      cards: Card[];
+      created_count: number;
+      deduplicated: boolean;
+      cloze_token: string;
+      sync_key: string;
+    }>(`/api/topics/${encodeURIComponent(topicId)}/inline-cloze`, input),
+
+  captureQuickItem: (input: {
+    text: string;
+    context?: string;
+    translation?: string;
+    sourceApp?: string;
+    sourceUrl?: string;
+    kind?: 'vocab' | 'extract' | 'url';
+    idempotencyKey?: string;
+  }) =>
+    postJson<{
+      kind: 'vocab' | 'extract' | 'url';
+      deduplicated: boolean;
+      idempotency_key: string;
+      daily_note_id: string | null;
+      entry_markdown: string | null;
+      inbox_item?: CaptureInboxItemDto | null;
+    }>('/api/capture', input),
+
+  listCaptureInbox: (opts?: { status?: 'pending' | 'triaged' | 'archived' | 'all'; limit?: number }) =>
+    request<{
+      items: CaptureInboxItemDto[];
+      pending_count: number;
+      total_count: number;
+    }>(withQuery('/api/capture/inbox', { status: opts?.status, limit: opts?.limit })),
+
+  triageCaptureItem: (input: {
+    item_id: string;
+    action: 'cloze' | 'reading' | 'vocab' | 'archive';
+    cloze_text?: string;
+    title?: string;
+  }) =>
+    postJson<{
+      item: CaptureInboxItemDto;
+      deduplicated: boolean;
+      action: 'cloze' | 'reading' | 'vocab' | 'archive';
+      card?: Card | null;
+      topic?: Topic | null;
+    }>('/api/capture/triage', input),
 };
+
+export interface CaptureInboxItemDto {
+  id: string;
+  kind: 'vocab' | 'extract' | 'url';
+  text: string;
+  context?: string;
+  translation?: string;
+  sourceApp?: string;
+  sourceUrl?: string;
+  idempotency_key: string;
+  status: 'pending' | 'triaged' | 'archived';
+  triaged_action?: 'cloze' | 'reading' | 'vocab' | 'archive';
+  result_id?: string;
+  created_at: number;
+  updated_at: number;
+}
