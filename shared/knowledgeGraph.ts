@@ -1,11 +1,3 @@
-/**
- * Lectio Knowledge Graph Builder & Deterministic Layout (Wave H5–H6 / R4)
- *
- * Pure zero-dependency module shared by Canvas2D KnowledgeGraphModal and unit tests.
- * Builds a unified graph across Topics, AtomicNotes, [[links]], ((block_refs)), #tags,
- * and Whiteboards, annotated with FSRS mastery heat tones.
- */
-
 import { parseBlockRefs } from './blockRefs.ts';
 import { extractWikiLinks } from './parser.ts';
 import type {
@@ -67,32 +59,37 @@ export interface KnowledgeGraphInput {
 }
 
 const HASH_TAG_RE = /(?:^|[\s(（[【])#([a-zA-Z0-9_\u4e00-\u9fa5/-]{1,40})/g;
-
 const TAG_HAS_ALNUM_RE = /[\p{L}\p{N}]/u;
+const GOLDEN_ANGLE = 2.399963229728653;
+
+const TAG_TRIM_EDGE_RE = /[\s,，;；]/;
 
 function cleanSingleTag(raw: string): string | null {
-  const cleaned = raw.trim().replace(/^#+/, '').replace(/^[\s,，;；]+|[\s,，;；]+$/g, '');
-  if (!cleaned || !TAG_HAS_ALNUM_RE.test(cleaned)) return null;
-  if (/^[,，;；.。!！?？:：/\\|()\[\]{}]+$/.test(cleaned)) return null;
-  return cleaned;
+  const stripped = raw.trim().replace(/^#+/, '');
+  let start = 0;
+  let end = stripped.length;
+  while (start < end && TAG_TRIM_EDGE_RE.test(stripped[start]!)) start += 1;
+  while (end > start && TAG_TRIM_EDGE_RE.test(stripped[end - 1]!)) end -= 1;
+  const cleaned = stripped.slice(start, end);
+  return cleaned && TAG_HAS_ALNUM_RE.test(cleaned) ? cleaned : null;
 }
 
-/**
- * Robustly normalizes tag collections stored as string[], JSON array strings,
- * or comma/whitespace-delimited strings without ever iterating string characters.
- */
 export function parseTagList(raw: unknown): string[] {
   const seen = new Map<string, string>();
+  const visited = new WeakSet<object>();
   const add = (candidate: string) => {
+    if (seen.size >= 256) return;
     const clean = cleanSingleTag(candidate);
     if (!clean) return;
     const key = clean.toLowerCase();
     if (!seen.has(key)) seen.set(key, clean);
   };
-  const visit = (val: unknown) => {
-    if (val === null || val === undefined) return;
+  const visit = (val: unknown, depth: number) => {
+    if (val === null || val === undefined || depth > 8 || seen.size >= 256) return;
     if (Array.isArray(val)) {
-      for (const item of val) visit(item);
+      if (visited.has(val)) return;
+      visited.add(val);
+      for (const item of val) visit(item, depth + 1);
       return;
     }
     if (typeof val !== 'string') return;
@@ -100,20 +97,16 @@ export function parseTagList(raw: unknown): string[] {
     if (!trimmed) return;
     if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
       try {
-        const parsed = JSON.parse(trimmed);
+        const parsed: unknown = JSON.parse(trimmed);
         if (Array.isArray(parsed)) {
-          visit(parsed);
+          visit(parsed, depth + 1);
           return;
         }
-      } catch {
-        // Fall through to delimiter splitting.
-      }
+      } catch {}
     }
-    for (const part of trimmed.split(/[,，;；\s]+/)) {
-      add(part);
-    }
+    for (const part of trimmed.split(/[,，;；\s]+/)) add(part);
   };
-  visit(raw);
+  visit(raw, 0);
   return Array.from(seen.values());
 }
 
@@ -149,7 +142,7 @@ function aggregateCardMastery(
     map.set(key, prev);
   };
   for (const c of cards) {
-    const recall =
+    const rawRecall =
       typeof c.rwkv_recall === 'number' && Number.isFinite(c.rwkv_recall)
         ? c.rwkv_recall
         : typeof c.fsrs_retrievability === 'number' && Number.isFinite(c.fsrs_retrievability)
@@ -157,11 +150,50 @@ function aggregateCardMastery(
           : c.reps > 0
             ? 0.78
             : 0.45;
+    const recall = Math.max(0, Math.min(1, rawRecall));
     const isDue = c.due_at > 0 && c.due_at <= nowMs;
     if (c.topic_id) record(`topic:${c.topic_id}`, recall, isDue);
     if (c.note_id) record(`note:${c.note_id}`, recall, isDue);
   }
   return map;
+}
+
+function isHubNode(nd: KnowledgeGraphNode): boolean {
+  return nd.degree >= 2 || nd.kind === 'topic' || nd.kind === 'note';
+}
+
+function separatePairwise(
+  nodes: KnowledgeGraphNode[],
+  hard: boolean,
+): void {
+  const n = nodes.length;
+  for (let i = 0; i < n; i++) {
+    const a = nodes[i]!;
+    const aHub = isHubNode(a);
+    for (let j = i + 1; j < n; j++) {
+      const b = nodes[j]!;
+      const bHub = isHubNode(b);
+      const minDist = hard
+        ? (aHub && bHub ? 112 : 68)
+        : (aHub && bHub ? 175 : aHub || bHub ? 145 : 115);
+      let dx = b.x - a.x;
+      let dy = b.y - a.y;
+      const dist = hard ? Math.sqrt(dx * dx + dy * dy) : Math.sqrt(dx * dx + dy * dy + 4);
+      if (dist >= minDist) continue;
+      if (hard ? dist < 0.01 : Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) {
+        const ang = hard ? ((i + 1) * 1.618 + j) % (Math.PI * 2) : ((i * 31 + j * 17) % 360) * (Math.PI / 180);
+        dx = Math.cos(ang);
+        dy = Math.sin(ang);
+      }
+      const scale = hard
+        ? ((minDist - dist) * 0.52) / (Math.sqrt(dx * dx + dy * dy) || 1)
+        : ((minDist - dist) / dist) * 0.24;
+      a.x -= dx * scale;
+      a.y -= dy * scale;
+      b.x += dx * scale;
+      b.y += dy * scale;
+    }
+  }
 }
 
 export function computeGraphLayout(
@@ -170,8 +202,7 @@ export function computeGraphLayout(
 ): void {
   const n = nodes.length;
   if (n === 0) return;
-  const sorted = [...nodes].sort((a, b) => b.degree - a.degree || a.id.localeCompare(b.id));
-  const ringStep = 165;
+  const sorted = [...nodes].sort((a, b) => b.degree - a.degree || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   sorted.forEach((node, idx) => {
     if (idx === 0 && n > 1) {
       node.x = 0;
@@ -179,41 +210,19 @@ export function computeGraphLayout(
       return;
     }
     const ring = Math.floor(Math.sqrt(idx)) + 1;
-    const angle = idx * 2.399963229728653; // Golden angle spiral
-    const radius = (ring + 0.3) * ringStep * 0.72;
+    const angle = idx * GOLDEN_ANGLE;
+    const radius = (ring + 0.3) * 118.8;
     node.x = Math.round(Math.cos(angle) * radius * 10) / 10;
     node.y = Math.round(Math.sin(angle) * radius * 10) / 10;
   });
 
   if (n > 160) return;
-  const byId = new Map(nodes.map((nd) => [nd.id, nd]));
+  const byId = new Map(sorted.map((nd) => [nd.id, nd]));
+  const sortedEdges = [...edges].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const iterations = Math.min(44, Math.max(16, Math.floor(900 / Math.max(1, n))));
   for (let iter = 0; iter < iterations; iter++) {
-    for (let i = 0; i < n; i++) {
-      const a = nodes[i]!;
-      const aHub = a.degree >= 2 || a.kind === 'topic' || a.kind === 'note';
-      for (let j = i + 1; j < n; j++) {
-        const b = nodes[j]!;
-        const bHub = b.degree >= 2 || b.kind === 'topic' || b.kind === 'note';
-        const minDist = aHub && bHub ? 175 : aHub || bHub ? 145 : 115;
-        let dx = b.x - a.x;
-        let dy = b.y - a.y;
-        const dist = Math.sqrt(dx * dx + dy * dy + 4);
-        if (dist < minDist) {
-          if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) {
-            const seedAngle = ((i * 31 + j * 17) % 360) * (Math.PI / 180);
-            dx = Math.cos(seedAngle);
-            dy = Math.sin(seedAngle);
-          }
-          const push = ((minDist - dist) / dist) * 0.24;
-          a.x -= dx * push;
-          a.y -= dy * push;
-          b.x += dx * push;
-          b.y += dy * push;
-        }
-      }
-    }
-    for (const e of edges) {
+    separatePairwise(sorted, false);
+    for (const e of sortedEdges) {
       const s = byId.get(e.source);
       const t = byId.get(e.target);
       if (!s || !t) continue;
@@ -228,35 +237,7 @@ export function computeGraphLayout(
       t.y -= dy * pull;
     }
   }
-
-  // Final deterministic hard separation pass so center hubs never overlap each other
-  for (let pass = 0; pass < 8; pass++) {
-    for (let i = 0; i < n; i++) {
-      const a = nodes[i]!;
-      const aHub = a.degree >= 2 || a.kind === 'topic' || a.kind === 'note';
-      for (let j = i + 1; j < n; j++) {
-        const b = nodes[j]!;
-        const bHub = b.degree >= 2 || b.kind === 'topic' || b.kind === 'note';
-        const hardMin = aHub && bHub ? 112 : 68;
-        let dx = b.x - a.x;
-        let dy = b.y - a.y;
-        const dist = Math.sqrt(dx * dx + dy * dy);
-        if (dist < hardMin) {
-          if (dist < 0.01) {
-            const ang = ((i + 1) * 1.618 + j) % (Math.PI * 2);
-            dx = Math.cos(ang);
-            dy = Math.sin(ang);
-          }
-          const norm = Math.sqrt(dx * dx + dy * dy) || 1;
-          const shift = (hardMin - dist) * 0.52;
-          a.x -= (dx / norm) * shift;
-          a.y -= (dy / norm) * shift;
-          b.x += (dx / norm) * shift;
-          b.y += (dy / norm) * shift;
-        }
-      }
-    }
-  }
+  for (let pass = 0; pass < 8; pass++) separatePairwise(sorted, true);
 }
 
 export function buildKnowledgeGraph(input: KnowledgeGraphInput): KnowledgeGraphData {
@@ -297,8 +278,13 @@ export function buildKnowledgeGraph(input: KnowledgeGraphInput): KnowledgeGraphD
   const addEdge = (source: string, target: string, kind: KnowledgeGraphEdgeKind) => {
     if (source === target || !nodeMap.has(source) || !nodeMap.has(target)) return;
     const edgeId = `${kind}:${source}->${target}`;
-    if (edgeMap.has(edgeId)) return;
-    edgeMap.set(edgeId, { id: edgeId, source, target, kind });
+    if (!edgeMap.has(edgeId)) edgeMap.set(edgeId, { id: edgeId, source, target, kind });
+  };
+
+  const linkTag = (sourceNodeId: string, tag: string) => {
+    const tagNodeId = `tag:${tag.toLowerCase()}`;
+    ensureNode(tagNodeId, tag, 'tag', `#${tag}`);
+    addEdge(sourceNodeId, tagNodeId, 'tag');
   };
 
   for (const t of input.topics) {
@@ -307,13 +293,11 @@ export function buildKnowledgeGraph(input: KnowledgeGraphInput): KnowledgeGraphD
     ensureNode(nid, t.id, 'topic', t.title);
     titleToNodeId.set(t.title.trim().toLowerCase(), nid);
   }
-
   for (const n of input.notes) {
     const nid = `note:${n.id}`;
     ensureNode(nid, n.id, 'note', n.title);
     titleToNodeId.set(n.title.trim().toLowerCase(), nid);
   }
-
   for (const b of input.outlinerBlocks ?? []) {
     const docNodeId = nodeMap.has(`note:${b.doc_id}`)
       ? `note:${b.doc_id}`
@@ -332,53 +316,33 @@ export function buildKnowledgeGraph(input: KnowledgeGraphInput): KnowledgeGraphD
       const targetDocNode = blockToDocNodeId.get(ref.targetId);
       if (targetDocNode) addEdge(sourceNodeId, targetDocNode, 'block_ref');
     }
-    for (const tag of extractHashTagsFromText(text)) {
-      const tagKey = tag.toLowerCase();
-      const tagNodeId = `tag:${tagKey}`;
-      ensureNode(tagNodeId, tag, 'tag', `#${tag}`);
-      addEdge(sourceNodeId, tagNodeId, 'tag');
-    }
+    for (const tag of extractHashTagsFromText(text)) linkTag(sourceNodeId, tag);
   };
 
   for (const t of input.topics) {
-    if (t.is_folder) continue;
-    if (t.body) scanTextConnections(`topic:${t.id}`, t.body);
+    if (!t.is_folder && t.body) scanTextConnections(`topic:${t.id}`, t.body);
   }
-
   for (const n of input.notes) {
     const nid = `note:${n.id}`;
-    for (const clean of parseTagList(n.tags)) {
-      const tagNodeId = `tag:${clean.toLowerCase()}`;
-      ensureNode(tagNodeId, clean, 'tag', `#${clean}`);
-      addEdge(nid, tagNodeId, 'tag');
-    }
+    for (const clean of parseTagList(n.tags)) linkTag(nid, clean);
     if (n.body) scanTextConnections(nid, n.body);
   }
-
   for (const blk of input.outlinerBlocks ?? []) {
     const srcNodeId = blockToDocNodeId.get(blk.id);
     if (srcNodeId && blk.text) scanTextConnections(srcNodeId, blk.text);
   }
-
   for (const wb of input.whiteboards ?? []) {
     ensureNode(`whiteboard:${wb.id}`, wb.id, 'whiteboard', wb.title);
   }
-
   for (const item of input.whiteboardItems ?? []) {
     const wbNodeId = `whiteboard:${item.board_id}`;
     if (!nodeMap.has(wbNodeId)) continue;
     if (item.ref_id) {
       const refNodeId =
-        item.kind === 'topic'
-          ? `topic:${item.ref_id}`
-          : item.kind === 'card'
-            ? `note:${item.ref_id}`
-            : item.kind === 'subboard'
-              ? `whiteboard:${item.ref_id}`
-              : null;
-      if (refNodeId && nodeMap.has(refNodeId)) {
-        addEdge(wbNodeId, refNodeId, 'whiteboard');
-      }
+        item.kind === 'topic' ? `topic:${item.ref_id}`
+          : item.kind === 'card' ? `note:${item.ref_id}`
+            : item.kind === 'subboard' ? `whiteboard:${item.ref_id}` : null;
+      if (refNodeId && nodeMap.has(refNodeId)) addEdge(wbNodeId, refNodeId, 'whiteboard');
     }
     if (item.content) scanTextConnections(wbNodeId, item.content);
   }
@@ -414,19 +378,15 @@ export function buildKnowledgeGraph(input: KnowledgeGraphInput): KnowledgeGraphD
     degreeMap.set(e.source, (degreeMap.get(e.source) ?? 0) + 1);
     degreeMap.set(e.target, (degreeMap.get(e.target) ?? 0) + 1);
   }
-  for (const nd of nodes) nd.degree = degreeMap.get(nd.id) ?? 0;
+  const stats = { topicCount: 0, noteCount: 0, tagCount: 0, whiteboardCount: 0, edgeCount: edges.length };
+  for (const nd of nodes) {
+    nd.degree = degreeMap.get(nd.id) ?? 0;
+    if (nd.kind === 'topic') stats.topicCount += 1;
+    else if (nd.kind === 'note') stats.noteCount += 1;
+    else if (nd.kind === 'tag') stats.tagCount += 1;
+    else stats.whiteboardCount += 1;
+  }
 
   computeGraphLayout(nodes, edges);
-
-  return {
-    nodes,
-    edges,
-    stats: {
-      topicCount: nodes.filter((nd) => nd.kind === 'topic').length,
-      noteCount: nodes.filter((nd) => nd.kind === 'note').length,
-      tagCount: nodes.filter((nd) => nd.kind === 'tag').length,
-      whiteboardCount: nodes.filter((nd) => nd.kind === 'whiteboard').length,
-      edgeCount: edges.length,
-    },
-  };
+  return { nodes, edges, stats };
 }
