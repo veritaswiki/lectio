@@ -9,6 +9,7 @@ import type {
 } from '../../shared/types.ts';
 import { ErrorBoundary } from '../ui/ErrorBoundary.tsx';
 import { fmtCompactCount } from '../ui/Formatters.ts';
+import { computeMobileDrawerGeometry } from '../ui/mobileErgonomics.ts';
 import { CardLibrarySkeleton } from '../ui/Skeleton.tsx';
 import type { ToastFn } from '../ui/Toast.tsx';
 import { prefetchTrashDialog } from './AppModals.tsx';
@@ -198,6 +199,15 @@ export const KnowledgeDrawer = memo(function KnowledgeDrawer({
     onSidebarWidthChange(SIDEBAR_WIDTH_DEFAULT);
   }, [onSidebarWidthChange]);
 
+  const drawerGeom = useMemo(
+    () =>
+      computeMobileDrawerGeometry(
+        typeof window !== 'undefined' ? window.innerWidth : 1280,
+        sidebarWidth,
+      ),
+    [sidebarWidth],
+  );
+
   if (!mounted) return null;
 
   return (
@@ -213,6 +223,7 @@ export const KnowledgeDrawer = memo(function KnowledgeDrawer({
       <aside
         className={`knowledge-drawer${pinned ? ' is-pinned' : ''}`}
         data-state={state}
+        data-drawer-width={drawerGeom.width}
         aria-label="资料库"
       >
         <div className="knowledge-drawer-head">
@@ -226,6 +237,7 @@ export const KnowledgeDrawer = memo(function KnowledgeDrawer({
           <div className="knowledge-drawer-actions">
             <button
               type="button"
+              data-touch-target="true"
               className={`icon-btn${pinned ? ' is-on' : ''}`}
               title={
                 pinned
@@ -240,6 +252,7 @@ export const KnowledgeDrawer = memo(function KnowledgeDrawer({
             </button>
             <button
               type="button"
+              data-touch-target="true"
               className="icon-btn"
               title="收起资料库侧栏 (⌘\ / Esc)"
               aria-label="收起资料库侧栏"

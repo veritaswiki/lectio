@@ -172,6 +172,12 @@ export const SYMBIOTE_SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         label: '段落聚光聚焦模式',
         description: '淡化非当前阅读段落，配合 J/K 键沉浸逐段精读',
       },
+      {
+        id: 'split-pane-focus',
+        keys: ['F6', '/', '⌥]'],
+        label: '切换正文与右侧摘录/挖空栏焦点',
+        description: '在原文与右侧研读栏之间无缝切换键盘焦点并保留精确光标与滚动锚点',
+      },
     ],
   },
   {
