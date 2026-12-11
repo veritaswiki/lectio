@@ -1,13 +1,5 @@
-import {
-  Copy,
-  Download,
-  HardDrive,
-  Import,
-  RefreshCw,
-  Search,
-  Upload,
-} from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Copy, Download, HardDrive, Import, RefreshCw, Search, Upload } from 'lucide-react';
+import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ExternalImportResult,
   VaultFileNode,
@@ -21,8 +13,22 @@ import type { ToastFn } from '../../ui/Toast.tsx';
 import { VaultExternalFoldersSection } from './VaultExternalFoldersSection.tsx';
 import { VaultFileDialog } from './VaultFileDialog.tsx';
 import { VaultSemanticSection } from './VaultSemanticSection.tsx';
+import {
+  ALL_VAULT_PANELS,
+  deriveImportDeckName,
+  type ExternalImportFormat,
+  filterVaultFiles,
+  formatImportSummary,
+  formatVaultStatusSummary,
+  IMPORT_FORMAT_LABELS,
+  IMPORT_FORMAT_OPTIONS,
+  VAULT_FILTER_OPTIONS,
+  VAULT_TIER_LABELS,
+  type VaultAdvancedPanel,
+  type VaultFilter,
+} from './vaultStudioModel.ts';
 
-export type VaultAdvancedPanel = 'importer' | 'files' | 'folders' | 'semantic';
+export type { VaultAdvancedPanel } from './vaultStudioModel.ts';
 
 export interface VaultStudioProps {
   snapshot: WorkspaceSnapshot;
@@ -31,43 +37,10 @@ export interface VaultStudioProps {
   onOpenNote: (noteId: string) => void;
   onOpenQuickCapture: () => void;
   toast: ToastFn;
-  /** When true, omits the top Vault sync & export hero (rendered in Data Basic layer). */
   hideHero?: boolean;
-  /** Restricts which advanced panels render (used by Settings cross-group instant search). */
   visiblePanels?: readonly VaultAdvancedPanel[];
-  /** Highlights rendered panels as active search hits when Settings search is active. */
   highlightSearchHits?: boolean;
 }
-
-type VaultFilter = 'all' | 'L0' | 'L1' | 'reading' | 'notes' | 'inbox' | 'raw';
-
-const VAULT_FILTER_OPTIONS: ReadonlyArray<{ value: VaultFilter; label: string }> = [
-  { value: 'all', label: '全部' },
-  { value: 'L0', label: '总索引' },
-  { value: 'L1', label: '目录概览' },
-  { value: 'reading', label: '阅读库' },
-  { value: 'notes', label: '笔记' },
-  { value: 'inbox', label: '收集箱' },
-  { value: 'raw', label: '原始文件' },
-];
-
-const IMPORT_FORMAT_LABELS: Record<ExternalImportResult['format'], string> = {
-  'anki-tsv': 'Anki 表格',
-  'anki-json': 'Anki JSON',
-  'kindle-clippings': 'Kindle 标注',
-};
-
-const VAULT_TIER_LABELS: Record<VaultFileNode['tier'], string> = {
-  L0: '索引',
-  L1: '概览',
-  L2: '正文',
-  SCHEMA: '结构',
-  LOG: '日志',
-  RAW: '原始',
-  ASSET: '附件',
-};
-
-const ALL_PANELS: readonly VaultAdvancedPanel[] = ['importer', 'files', 'folders', 'semantic'];
 
 export function VaultStudio({
   snapshot,
@@ -76,7 +49,7 @@ export function VaultStudio({
   onOpenNote,
   toast,
   hideHero = false,
-  visiblePanels = ALL_PANELS,
+  visiblePanels = ALL_VAULT_PANELS,
   highlightSearchHits = false,
 }: VaultStudioProps) {
   const showImporter = visiblePanels.includes('importer');
@@ -89,15 +62,10 @@ export function VaultStudio({
   const [statusLoading, setStatusLoading] = useState(true);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
-
   const [tierFilter, setTierFilter] = useState<VaultFilter>('all');
   const [fileQuery, setFileQuery] = useState('');
   const [previewFile, setPreviewFile] = useState<VaultFileNode | null>(null);
-
-  // Multi-source external importer (Anki TSV/JSON + Kindle Clippings)
-  const [importFormat, setImportFormat] = useState<
-    'auto' | 'anki_tsv' | 'anki_json' | 'kindle_clippings'
-  >('auto');
+  const [importFormat, setImportFormat] = useState<ExternalImportFormat>('auto');
   const [importDeck, setImportDeck] = useState('外部导入');
   const [importContent, setImportContent] = useState('');
   const [replayRevlog, setReplayRevlog] = useState(true);
@@ -109,8 +77,7 @@ export function VaultStudio({
     setStatusLoading(true);
     setStatusError(null);
     try {
-      const next = await api.getVaultStatus();
-      setStatus(next);
+      setStatus(await api.getVaultStatus());
     } catch (err) {
       setStatusError(errorMessage(err, '获取本地文件夹状态失败'));
     } finally {
@@ -119,9 +86,7 @@ export function VaultStudio({
   }, []);
 
   useEffect(() => {
-    if (!hideHero || showFiles) {
-      void loadVaultStatus();
-    }
+    if (!hideHero || showFiles) void loadVaultStatus();
   }, [hideHero, loadVaultStatus, showFiles]);
 
   const handleRunExternalImport = async () => {
@@ -173,27 +138,28 @@ export function VaultStudio({
     }
   }, [status?.vault_dir, toast]);
 
-  const filteredFiles = useMemo(() => {
-    const list = status?.files ?? [];
-    const q = fileQuery.trim().toLowerCase();
-    return list.filter((f) => {
-      if (tierFilter === 'L0') {
-        if (f.tier !== 'L0' && f.tier !== 'SCHEMA' && f.tier !== 'LOG') return false;
-      } else if (tierFilter === 'L1') {
-        if (f.tier !== 'L1') return false;
-      } else if (tierFilter === 'reading') {
-        if (f.kind !== 'reading') return false;
-      } else if (tierFilter === 'notes') {
-        if (f.kind !== 'note') return false;
-      } else if (tierFilter === 'inbox') {
-        if (f.kind !== 'inbox') return false;
-      } else if (tierFilter === 'raw') {
-        if (f.kind !== 'raw' && f.kind !== 'asset') return false;
-      }
-      if (!q) return true;
-      return f.rel_path.toLowerCase().includes(q) || f.title.toLowerCase().includes(q);
+  const handlePickImportFile = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    void file.text().then((txt) => {
+      setImportContent(txt);
+      setImportDeck((prev) => deriveImportDeckName(file.name, prev));
+      toast(`已载入文件 ${file.name} (${fmtBytes(file.size)})`);
     });
-  }, [fileQuery, status?.files, tierFilter]);
+    e.target.value = '';
+  };
+
+  const filteredFiles = useMemo(
+    () => filterVaultFiles(status?.files ?? [], tierFilter, fileQuery),
+    [fileQuery, status?.files, tierFilter],
+  );
+
+  const exportLinks = [
+    { href: api.getExportVaultZipUrl(), download: 'lectio-vault.zip', label: '导出 Markdown (.zip)' },
+    { href: api.getExportAnkiTsvUrl(), download: 'lectio-anki.tsv', label: 'Anki (.tsv)' },
+    { href: api.getExportRevlogUrl(), download: 'lectio-revlog.csv', label: '复习记录 (.csv)' },
+    { href: api.exportBundleUrl, download: 'lectio-bundle.json', label: '全量数据 (.json)' },
+  ];
 
   return (
     <div className="settings-vault-flat">
@@ -202,55 +168,29 @@ export function VaultStudio({
           <div className="settings-subblock-head">
             <div>
               <strong>本地 Markdown 文件夹</strong>
-              <small className="mono">
-                {status
-                  ? `Markdown ${status.total_md_files} · 阅读库 ${status.reading_count} · 笔记 ${status.notes_count} · 收集箱 ${status.inbox_count} · 上次同步 ${
-                      status.last_synced_at ? fmtAgo(status.last_synced_at) : '尚未同步'
-                    }`
-                  : '正在读取本地文件夹状态…'}
-              </small>
+              <small className="mono">{formatVaultStatusSummary(status, fmtAgo)}</small>
             </div>
-            <button
-              type="button"
-              className="btn btn-solid"
-              disabled={syncing}
-              onClick={() => void handleSyncVault()}
-            >
+            <button type="button" className="btn btn-solid" disabled={syncing} onClick={() => void handleSyncVault()}>
               <RefreshCw size={14} strokeWidth={1.75} className={syncing ? 'is-spin' : ''} />
               <span>{syncing ? '正在同步…' : '立即双向同步'}</span>
             </button>
           </div>
-
           {statusError && <div className="banner is-error">{statusError}</div>}
-
           <div className="settings-path-line mono">
             <HardDrive size={13} strokeWidth={1.75} />
             <code>{status?.vault_dir || '读取路径中…'}</code>
             {status?.vault_dir && (
-              <button
-                type="button"
-                className="btn-link"
-                title="复制本地文件夹路径"
-                onClick={() => void handleCopyVaultDir()}
-              >
+              <button type="button" className="btn-link" title="复制本地文件夹路径" onClick={() => void handleCopyVaultDir()}>
                 <Copy size={12} strokeWidth={1.75} /> 复制
               </button>
             )}
           </div>
-
           <div className="sys-action-bar">
-            <a className="btn btn-sm" href={api.getExportVaultZipUrl()} download="lectio-vault.zip">
-              <Download size={13} strokeWidth={1.75} /> 导出 Markdown (.zip)
-            </a>
-            <a className="btn btn-sm" href={api.getExportAnkiTsvUrl()} download="lectio-anki.tsv">
-              <Download size={13} strokeWidth={1.75} /> Anki (.tsv)
-            </a>
-            <a className="btn btn-sm" href={api.getExportRevlogUrl()} download="lectio-revlog.csv">
-              <Download size={13} strokeWidth={1.75} /> 复习记录 (.csv)
-            </a>
-            <a className="btn btn-sm" href={api.exportBundleUrl} download="lectio-bundle.json">
-              <Download size={13} strokeWidth={1.75} /> 全量数据 (.json)
-            </a>
+            {exportLinks.map((item) => (
+              <a key={item.download} className="btn btn-sm" href={item.href} download={item.download}>
+                <Download size={13} strokeWidth={1.75} /> {item.label}
+              </a>
+            ))}
           </div>
         </section>
       )}
@@ -260,55 +200,26 @@ export function VaultStudio({
           <div className="settings-subblock-head">
             <div>
               <strong>导入外部笔记与卡片（Anki / Kindle）</strong>
-              <small>
-                上传或粘贴 Anki 导出的卡片文件（支持附带复习历史）或 Kindle 标注文件 My Clippings.txt，自动转换为文章与记忆卡片。
-              </small>
+              <small>上传或粘贴 Anki 导出的卡片文件（支持附带复习历史）或 Kindle 标注文件 My Clippings.txt，自动转换为文章与记忆卡片。</small>
             </div>
             <div>
-              <input
-                ref={importFileRef}
-                type="file"
-                accept=".tsv,.txt,.json,.csv"
-                className="sr-only"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
-                  void file.text().then((txt) => {
-                    setImportContent(txt);
-                    if (!importDeck || importDeck === '外部导入') {
-                      setImportDeck(file.name.replace(/\.[^.]+$/, ''));
-                    }
-                    toast(`已载入文件 ${file.name} (${fmtBytes(file.size)})`);
-                  });
-                  e.target.value = '';
-                }}
-              />
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => importFileRef.current?.click()}
-              >
+              <input ref={importFileRef} type="file" accept=".tsv,.txt,.json,.csv" className="sr-only" onChange={handlePickImportFile} />
+              <button type="button" className="btn btn-sm" onClick={() => importFileRef.current?.click()}>
                 <Upload size={13} strokeWidth={1.75} /> 选择本地文件
               </button>
             </div>
           </div>
-
           <div className="vault-import-grid">
             <div className="vault-import-controls">
               <select
                 className="adv-select"
                 aria-label="导入格式"
                 value={importFormat}
-                onChange={(e) =>
-                  setImportFormat(
-                    e.target.value as 'auto' | 'anki_tsv' | 'anki_json' | 'kindle_clippings',
-                  )
-                }
+                onChange={(e) => setImportFormat(e.target.value as ExternalImportFormat)}
               >
-                <option value="auto">自动识别格式</option>
-                <option value="anki_tsv">Anki 表格文件 (.tsv / .txt)</option>
-                <option value="anki_json">Anki JSON 文件（含复习历史）</option>
-                <option value="kindle_clippings">Kindle 标注文件 (My Clippings.txt)</option>
+                {IMPORT_FORMAT_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
               </select>
               <input
                 type="text"
@@ -319,15 +230,10 @@ export function VaultStudio({
                 aria-label="导入后的分类名称"
               />
               <label className="leech-checkbox">
-                <input
-                  type="checkbox"
-                  checked={replayRevlog}
-                  onChange={(e) => setReplayRevlog(e.target.checked)}
-                />
+                <input type="checkbox" checked={replayRevlog} onChange={(e) => setReplayRevlog(e.target.checked)} />
                 <span>包含历史复习记录时，自动还原记忆进度</span>
               </label>
             </div>
-
             <textarea
               className="adv-textarea mono"
               rows={4}
@@ -335,7 +241,6 @@ export function VaultStudio({
               onChange={(e) => setImportContent(e.target.value)}
               placeholder="粘贴 Anki 表格内容（正面<Tab>背面<Tab>标签）、Anki JSON，或 Kindle 的 My Clippings.txt 内容…"
             />
-
             <div className="sys-action-bar">
               <button
                 type="button"
@@ -347,11 +252,7 @@ export function VaultStudio({
                 <span>{importingBundle ? '正在导入…' : '开始导入'}</span>
               </button>
               {lastImportResult && (
-                <span className="settings-inline-meta mono">
-                  上次导入：{IMPORT_FORMAT_LABELS[lastImportResult.format]} · +
-                  {lastImportResult.created_topics} 篇文章 · +{lastImportResult.created_cards} 张卡
-                  {' · '}+{lastImportResult.imported_revlogs} 条复习记录
-                </span>
+                <span className="settings-inline-meta mono">上次导入：{formatImportSummary(lastImportResult)}</span>
               )}
             </div>
           </div>
@@ -365,14 +266,11 @@ export function VaultStudio({
               <strong>本地 Markdown 文件浏览</strong>
               <small>
                 点击任意文件即可预览内容，或复制路径供其他 Markdown 编辑器打开。
-                {status
-                  ? ` · 共 ${status.total_md_files} 篇文档 · 概览 ${status.overview_count} · 原始文件 ${status.raw_count}`
-                  : ''}
+                {status ? ` · 共 ${status.total_md_files} 篇文档 · 概览 ${status.overview_count} · 原始文件 ${status.raw_count}` : ''}
               </small>
             </div>
             <span className="settings-inline-meta mono">{filteredFiles.length} 个文件</span>
           </div>
-
           <div className="vault-browser-bar">
             <UiSegmentedControl<VaultFilter>
               size="sm"
@@ -393,7 +291,6 @@ export function VaultStudio({
               />
             </div>
           </div>
-
           <div className="vault-file-list">
             {statusLoading && !status ? (
               <div className="vault-empty">正在扫描本地文件夹…</div>
@@ -401,22 +298,13 @@ export function VaultStudio({
               <div className="vault-empty">当前筛选条件下没有文件。</div>
             ) : (
               filteredFiles.map((file) => (
-                <button
-                  key={file.rel_path}
-                  type="button"
-                  className="vault-file-row"
-                  onClick={() => setPreviewFile(file)}
-                >
+                <button key={file.rel_path} type="button" className="vault-file-row" onClick={() => setPreviewFile(file)}>
                   <span className="settings-tier-tag">{VAULT_TIER_LABELS[file.tier]}</span>
                   <span className="vault-file-main">
                     <span className="vault-file-path mono">{file.rel_path}</span>
-                    {file.title && file.title !== file.rel_path && (
-                      <span className="vault-file-title">{file.title}</span>
-                    )}
+                    {file.title && file.title !== file.rel_path && <span className="vault-file-title">{file.title}</span>}
                   </span>
-                  <span className="vault-file-meta mono">
-                    {fmtBytes(file.size_bytes)} · {fmtAgo(file.updated_at)}
-                  </span>
+                  <span className="vault-file-meta mono">{fmtBytes(file.size_bytes)} · {fmtAgo(file.updated_at)}</span>
                 </button>
               ))
             )}
@@ -436,22 +324,10 @@ export function VaultStudio({
       )}
 
       {showSemantic && (
-        <VaultSemanticSection
-          searchHitCls={searchHitCls}
-          onOpenTopic={onOpenTopic}
-          onOpenNote={onOpenNote}
-          toast={toast}
-        />
+        <VaultSemanticSection searchHitCls={searchHitCls} onOpenTopic={onOpenTopic} onOpenNote={onOpenNote} toast={toast} />
       )}
 
-      <VaultFileDialog
-        file={previewFile}
-        onClose={() => setPreviewFile(null)}
-        onOpenTopic={onOpenTopic}
-        onOpenNote={onOpenNote}
-        toast={toast}
-      />
-
+      <VaultFileDialog file={previewFile} onClose={() => setPreviewFile(null)} onOpenTopic={onOpenTopic} onOpenNote={onOpenNote} toast={toast} />
     </div>
   );
 }
