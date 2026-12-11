@@ -30,7 +30,7 @@ import {
 } from './outlinerMachine.ts';
 import { OutlinerRow } from './OutlinerRow.tsx';
 import { OutlinerToolbar } from './OutlinerToolbar.tsx';
-import { extractRoamTemplatesFromNotes, filterOutlinerTemplates } from './outlinerTypes.ts';
+import { extractRoamTemplatesFromNotes, filterOutlinerTemplates, isOutlinerAuthError } from './outlinerTypes.ts';
 import { sendOutlinerItemToWhiteboard } from './outlinerWhiteboardSync.ts';
 
 export interface OutlinerWorkspaceProps {
@@ -169,6 +169,10 @@ export function OutlinerWorkspace({
         if (res.synced_cards_count > 0 || isVirtualDoc) void onRefreshSnapshot();
       } catch (err: unknown) {
         if (activeDocIdRef.current === targetDocId) {
+          if (isOutlinerAuthError(err)) {
+            dispatch({ type: 'SET_SAVE_STATE', saveState: 'idle' });
+            return;
+          }
           dispatch({ type: 'SET_SAVE_STATE', saveState: 'error' });
           toast(errorMessage(err, '保存大纲失败'), true);
         }
@@ -196,7 +200,6 @@ export function OutlinerWorkspace({
     };
   }, [persistNodes, state.docId, state.nodes, state.proseDraft, state.saveState, state.viewMode]);
 
-  // Live block search for `((` autocomplete popover
   useEffect(() => {
     if (!state.blockRefPicker) {
       setBlockRefHits([]);
@@ -384,7 +387,6 @@ export function OutlinerWorkspace({
 
   const handleRowKeyCommand = useCallback(
     (e: KeyboardEvent<HTMLTextAreaElement>, nodeId: string, text: string) => {
-      // Roam chord: Ctrl+C followed by Ctrl+L cycles namespace display (a/b/c -> c -> a/…/c)
       if (e.ctrlKey && !e.metaKey && !e.altKey) {
         const keyLower = e.key.toLowerCase();
         if (keyLower === 'c' && e.currentTarget.selectionStart === e.currentTarget.selectionEnd) {
@@ -470,7 +472,7 @@ export function OutlinerWorkspace({
 
   return (
     <section
-      className={`ol-workspace${state.focusMode ? ' is-focus-mode' : ''}`}
+      className={`ol-workspace ol-workspace-fluid${state.focusMode ? ' is-focus-mode' : ''}`}
       aria-label="双向大纲工作区"
     >
       <OutlinerToolbar
