@@ -42,6 +42,19 @@ export const SIDEBAR_WIDTH_MIN = 220;
 export const SIDEBAR_WIDTH_MAX = 420;
 export const SIDEBAR_WIDTH_DEFAULT = 288;
 
+export function resolveActiveLayoutPreset(
+  layout: Pick<LayoutConfig, 'marginOpen' | 'marginDock' | 'marginTabOrder'>,
+): LayoutPresetId | null {
+  if (!layout.marginOpen) return 'focus';
+  if (layout.marginDock === 'bottom') return 'research';
+  if (layout.marginDock === 'float') return 'floating';
+  if (layout.marginDock === 'left') return 'mirrored';
+  if (layout.marginDock === 'right') {
+    return layout.marginTabOrder[0] === 'vocab' ? 'language' : 'standard';
+  }
+  return null;
+}
+
 export function createDefaultLayout(): LayoutConfig {
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 900;

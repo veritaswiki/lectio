@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { GOLDEN_PATH_COPY, useUiLocale } from '../lib/i18n.ts';
 import { fmtCompactCount } from '../ui/Formatters.ts';
 import { MODULE_BY_ID } from './moduleRegistry.ts';
@@ -12,7 +13,7 @@ export interface FloatingLearningDockProps {
 
 const FLOW_STAGE_IDS: readonly WorkspaceMode[] = ['read', 'daily', 'whiteboard', 'memory', 'lexicon'];
 
-export function FloatingLearningDock({
+export const FloatingLearningDock = memo(function FloatingLearningDock({
   mode,
   onMode,
   onPrefetchMode,
@@ -36,8 +37,10 @@ export function FloatingLearningDock({
                 key={stageId}
                 type="button"
                 data-stage-id={stageId}
+                data-touch-target="true"
                 className={`floating-dock-item${active ? ' is-active' : ''}`}
                 aria-current={active ? 'page' : undefined}
+                aria-label={cnt !== null ? `${label} (${fmtCompactCount(cnt)})` : label}
                 title={`${label} (${spec.chordLabel})`}
                 onMouseEnter={() => onPrefetchMode?.(stageId)}
                 onFocus={() => onPrefetchMode?.(stageId)}
@@ -55,4 +58,4 @@ export function FloatingLearningDock({
       </div>
     </nav>
   );
-}
+});

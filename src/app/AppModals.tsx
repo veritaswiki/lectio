@@ -11,6 +11,7 @@ import type { MarginTab, WorkspaceMode } from './workspaceTypes.ts';
 interface ConnectedCommandPaletteProps {
   open: boolean;
   initialTab: PaletteTab;
+  activeMode?: WorkspaceMode;
   onClose: () => void;
   onNavigate: (mode: WorkspaceMode) => void;
   commandOptions: UseAppCommandsOptions;
@@ -155,6 +156,7 @@ export interface AppModalsProps {
 
   paletteOpen: boolean;
   paletteTab: PaletteTab;
+  activeMode?: WorkspaceMode;
   onClosePalette: () => void;
   onNavigate: (mode: WorkspaceMode) => void;
   commandOptions: UseAppCommandsOptions;
@@ -195,6 +197,7 @@ export function AppModals({
   onResetLayout,
   paletteOpen,
   paletteTab,
+  activeMode,
   onClosePalette,
   onNavigate,
   commandOptions,
@@ -220,7 +223,6 @@ export function AppModals({
   onOpenWhiteboard,
   toast,
 }: AppModalsProps) {
-  // Lazy-mount modals on first open and keep mounted so Dialog exit animations play smoothly
   const openedRef = useRef({
     customizer: false,
     palette: false,
@@ -262,6 +264,7 @@ export function AppModals({
           <CommandPalette
             open={paletteOpen}
             initialTab={paletteTab}
+            activeMode={activeMode}
             onClose={onClosePalette}
             onNavigate={onNavigate}
             commandOptions={commandOptions}

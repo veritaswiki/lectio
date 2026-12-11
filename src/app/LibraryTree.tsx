@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Card, Extract, RevisionEntityType, Topic, TopicStatus } from '../../shared/types.ts';
 import { readStorageString, STORAGE_KEYS, writeStorageString } from '../lib/storage.ts';
 import { errorMessage } from '../ui/Formatters.ts';
@@ -67,7 +67,7 @@ export interface LibraryTreeProps {
   toast: ToastFn;
 }
 
-export function LibraryTree({
+export const LibraryTree = memo(function LibraryTree({
   topics,
   extracts,
   cards,
@@ -111,15 +111,24 @@ export function LibraryTree({
   );
   const treeListRef = useRef<HTMLDivElement | null>(null);
   const treeScrollRafRef = useRef<number | null>(null);
+  const treeResizeRafRef = useRef<number | null>(null);
+  const dragIdRef = useRef<string | null>(null);
+  const rowPitchRef = useRef(31);
+  const scrollBucketRef = useRef(0);
   const [treeScrollTop, setTreeScrollTop] = useState(0);
   const [treeViewportH, setTreeViewportH] = useState(640);
   const [treeRowPitch, setTreeRowPitch] = useState(31);
   const [hoistedId, setHoistedId] = useState<string | null>(null);
   const [menu, setMenu] = useState<LibraryTreeMenuState | null>(null);
   const [extractMenu, setExtractMenu] = useState<{ node: LibraryNode; x: number; y: number } | null>(null);
-  const [dragId, setDragId] = useState<string | null>(null);
+  const [dragId, setDragIdState] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTargetState>(null);
   const [dropRootHot, setDropRootHot] = useState(false);
+
+  const setDragId = useCallback((id: string | null) => {
+    dragIdRef.current = id;
+    setDragIdState(id);
+  }, []);
 
   const hoistedNode = useMemo(() => (hoistedId ? findTreeNode(tree, hoistedId) : null), [hoistedId, tree]);
   const hoistAncestors = useMemo(() => (hoistedNode ? ancestorNodesOf(tree, hoistedNode.id) : []), [hoistedNode, tree]);
@@ -128,7 +137,6 @@ export function LibraryTree({
     if (hoistedId && !hoistedNode) setHoistedId(null);
   }, [hoistedId, hoistedNode]);
 
-  // Auto-expand ONLY the ancestor chain of the active Extract / Card / Document without exploding unrelated branches
   const activeTargetId = activeCardId ?? activeTopicId;
   useEffect(() => {
     if (!activeTargetId) return;
@@ -155,8 +163,18 @@ export function LibraryTree({
     [expanded, filteredTree, query],
   );
   const rows = useMemo(() => visibleLibraryRows(filteredTree, effectiveExpanded), [filteredTree, effectiveExpanded]);
+  const rowIndexById = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let i = 0; i < rows.length; i += 1) {
+      map.set(rows[i]!.node.id, i);
+    }
+    return map;
+  }, [rows]);
   const allExpandable = useMemo(() => allExpandableIds(activeRoots), [activeRoots]);
-  const allExpanded = allExpandable.length > 0 && allExpandable.every((id) => expanded.has(id));
+  const allExpanded = useMemo(
+    () => allExpandable.length > 0 && allExpandable.every((id) => expanded.has(id)),
+    [allExpandable, expanded],
+  );
 
   const TREE_VIRTUAL_THRESHOLD = 80;
   const TREE_OVERSCAN = 10;
@@ -165,18 +183,37 @@ export function LibraryTree({
   useEffect(() => {
     const el = treeListRef.current;
     if (!el) return;
-    const syncMetrics = () => {
-      if (el.clientHeight > 0) setTreeViewportH(el.clientHeight);
+    const syncPitchOnce = () => {
       const rawRowH = parseFloat(window.getComputedStyle(el).getPropertyValue('--tree-row-h'));
       if (Number.isFinite(rawRowH) && rawRowH >= 20) {
-        setTreeRowPitch(Math.round(rawRowH) + 1);
+        const nextPitch = Math.round(rawRowH) + 1;
+        rowPitchRef.current = nextPitch;
+        setTreeRowPitch((prev) => (prev === nextPitch ? prev : nextPitch));
       }
     };
-    syncMetrics();
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncMetrics) : null;
+    syncPitchOnce();
+    if (el.clientHeight > 0) {
+      setTreeViewportH((prev) => (Math.abs(prev - el.clientHeight) >= 1 ? el.clientHeight : prev));
+    }
+    const ro =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver((entries) => {
+            const nextH = entries[0]?.contentRect.height ?? 0;
+            if (nextH <= 0) return;
+            if (treeResizeRafRef.current !== null) cancelAnimationFrame(treeResizeRafRef.current);
+            treeResizeRafRef.current = requestAnimationFrame(() => {
+              treeResizeRafRef.current = null;
+              setTreeViewportH((prev) => (Math.abs(prev - nextH) >= 1 ? nextH : prev));
+            });
+          })
+        : null;
     ro?.observe(el);
     return () => {
       ro?.disconnect();
+      if (treeResizeRafRef.current !== null) {
+        cancelAnimationFrame(treeResizeRafRef.current);
+        treeResizeRafRef.current = null;
+      }
       if (treeScrollRafRef.current !== null) {
         cancelAnimationFrame(treeScrollRafRef.current);
         treeScrollRafRef.current = null;
@@ -189,7 +226,13 @@ export function LibraryTree({
     treeScrollRafRef.current = requestAnimationFrame(() => {
       treeScrollRafRef.current = null;
       const el = treeListRef.current;
-      if (el) setTreeScrollTop(el.scrollTop);
+      if (!el) return;
+      const nextTop = el.scrollTop;
+      const bucket = Math.floor(nextTop / Math.max(1, rowPitchRef.current));
+      if (bucket !== scrollBucketRef.current || nextTop === 0) {
+        scrollBucketRef.current = bucket;
+        setTreeScrollTop(nextTop);
+      }
     });
   }, []);
 
@@ -321,7 +364,7 @@ export function LibraryTree({
           return;
         }
         if (!listEl) return;
-        const idx = rows.findIndex((r) => r.node.id === targetId);
+        const idx = rowIndexById.get(targetId) ?? -1;
         if (idx < 0) return;
         listEl.scrollTop = Math.max(0, idx * treeRowPitch - Math.floor(treeViewportH / 2));
         setTreeScrollTop(listEl.scrollTop);
@@ -366,9 +409,15 @@ export function LibraryTree({
     [
       activateNode, activeRoots, deleteInlineExtract, handleDoneNode, handleDuplicateNode,
       onDuplicateTopic, onMoveTopic, onRandomTestBranch, onReviewBranch, openMoveDialogForNode,
-      openParamsDialogForNode, renamingId, rows, toast, toggleDismissNode, toggleExpand,
+      openParamsDialogForNode, renamingId, rowIndexById, rows, toast, toggleDismissNode, toggleExpand,
+      treeRowPitch, treeViewportH,
     ],
   );
+
+  const handleCancelRename = useCallback(() => setRenamingId(null), [setRenamingId]);
+  const handleToggleShowCards = useCallback(() => setShowCards((v) => !v), []);
+  const handleCloseExtractMenu = useCallback(() => setExtractMenu(null), []);
+  const handleCloseMenu = useCallback(() => setMenu(null), []);
 
   const showTools = toolsOpen || query.length > 0;
   const deleteHasDescendants = Boolean(deleteNode && deleteNode.children.some(isTopicBackedNode));
@@ -382,7 +431,7 @@ export function LibraryTree({
           sort={sort}
           onCycleSort={cycleSort}
           showCards={showCards}
-          onToggleShowCards={() => setShowCards((v) => !v)}
+          onToggleShowCards={handleToggleShowCards}
           hasExpandable={allExpandable.length > 0}
           allExpanded={allExpanded}
           onToggleAllFolders={toggleAllFolders}
@@ -454,35 +503,45 @@ export function LibraryTree({
             {isTreeVirtualized && treeWindow.topPad > 0 && (
               <div style={{ height: `${treeWindow.topPad}px`, pointerEvents: 'none' }} aria-hidden="true" />
             )}
-            {rows.slice(treeWindow.start, treeWindow.end).map(({ node, depth }, sliceIdx) => (
-              <LibraryTreeRow
-                key={node.id}
-                node={node}
-                depth={depth}
-                rowIdx={treeWindow.start + sliceIdx}
-                hoistDepthOffset={hoistDepthOffset}
-                activeTopicId={activeTopicId}
-                activeCardId={activeCardId}
-                activeTargetId={activeTargetId}
-                effectiveExpanded={effectiveExpanded}
-                renamingId={renamingId}
-                renameDraft={renameDraft}
-                dragId={dragId}
-                dropTarget={dropTarget}
-                onSetDragId={setDragId}
-                onSetDropTarget={setDropTarget}
-                onSetDropRootHot={setDropRootHot}
-                onMoveTopic={onMoveTopic}
-                onActivateNode={activateNode}
-                onRowKeyDown={handleRowKeyDown}
-                onOpenMenuForNode={openMenuForNode}
-                onToggleExpand={toggleExpand}
-                onRenameDraftChange={setRenameDraft}
-                onCommitRename={commitRename}
-                onCancelRename={() => setRenamingId(null)}
-                toast={toast}
-              />
-            ))}
+            {rows.slice(treeWindow.start, treeWindow.end).map(({ node, depth }, sliceIdx) => {
+              const rowIdx = treeWindow.start + sliceIdx;
+              const isFolder = node.kind === 'folder';
+              const isCard = node.kind === 'card';
+              const isTopicBacked = isTopicBackedNode(node);
+              const isExpanded = node.children.length > 0 && effectiveExpanded.has(node.id);
+              const isActive = isCard
+                ? Boolean(activeCardId && node.id === activeCardId)
+                : isTopicBacked && !isFolder && !activeCardId && node.id === activeTopicId;
+              const isRenaming = isTopicBacked && renamingId === node.id;
+              return (
+                <LibraryTreeRow
+                  key={node.id}
+                  node={node}
+                  depth={depth}
+                  rowIdx={rowIdx}
+                  hoistDepthOffset={hoistDepthOffset}
+                  isActive={isActive}
+                  isTabStop={isActive || (!activeTargetId && rowIdx === 0)}
+                  isExpanded={isExpanded}
+                  isRenaming={isRenaming}
+                  renameDraft={isRenaming ? renameDraft : ''}
+                  dragIdRef={dragIdRef}
+                  dropPos={dropTarget?.id === node.id ? dropTarget.pos : null}
+                  onSetDragId={setDragId}
+                  onSetDropTarget={setDropTarget}
+                  onSetDropRootHot={setDropRootHot}
+                  onMoveTopic={onMoveTopic}
+                  onActivateNode={activateNode}
+                  onRowKeyDown={handleRowKeyDown}
+                  onOpenMenuForNode={openMenuForNode}
+                  onToggleExpand={toggleExpand}
+                  onRenameDraftChange={setRenameDraft}
+                  onCommitRename={commitRename}
+                  onCancelRename={handleCancelRename}
+                  toast={toast}
+                />
+              );
+            })}
             {isTreeVirtualized && treeWindow.bottomPad > 0 && (
               <div style={{ height: `${treeWindow.bottomPad}px`, pointerEvents: 'none' }} aria-hidden="true" />
             )}
@@ -492,7 +551,7 @@ export function LibraryTree({
 
       <LibraryTreeExtractMenu
         extractMenu={extractMenu}
-        onClose={() => setExtractMenu(null)}
+        onClose={handleCloseExtractMenu}
         onOpenParentTopic={onOpenTopic}
         onPromoteExtract={promoteInlineExtract}
         onDeleteExtract={deleteInlineExtract}
@@ -502,7 +561,7 @@ export function LibraryTree({
         menu={menu}
         activeHookTopicId={activeHookTopicId}
         isHoisted={Boolean(menu && hoistedId === menu.node.id)}
-        onClose={() => setMenu(null)}
+        onClose={handleCloseMenu}
         onReviewBranch={(node) => onReviewBranch(node.id, node.title)}
         onRandomTestBranch={onRandomTestBranch ? (node) => onRandomTestBranch(node.id, node.title) : undefined}
         onHoistBranch={(node) => {
@@ -582,4 +641,4 @@ export function LibraryTree({
       />
     </div>
   );
-}
+});

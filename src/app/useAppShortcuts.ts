@@ -21,11 +21,6 @@ export interface UseAppShortcutsOptions {
   triggerRedo: () => Promise<void>;
 }
 
-/**
- * Global keyboard shortcuts:
- * ⌘K palette, ⌘/ shortcuts, ⌘\ knowledge drawer, ⌘. margin, ⌘Z/⇧⌘Z undo/redo,
- * Esc drawer close, and G+R/M/L/S workspace chords.
- */
 export function useAppShortcuts({
   currentMode,
   setMode,
@@ -48,7 +43,6 @@ export function useAppShortcuts({
   triggerUndoRef.current = triggerUndo;
   triggerRedoRef.current = triggerRedo;
 
-  // Clean up pending chord timer on unmount
   useEffect(() => {
     return () => {
       if (chordTimerRef.current !== null) {
@@ -111,7 +105,7 @@ export function useAppShortcuts({
           });
         } else if (e.code === 'Backslash' || e.key === '\\') {
           e.preventDefault();
-          if (currentMode === 'read' || currentMode === 'memory') {
+          if (currentMode !== 'system') {
             setDrawerOpen(!drawerOpen);
           }
         } else if (e.code === 'Period' || e.key === '.') {

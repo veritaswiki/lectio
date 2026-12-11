@@ -6,7 +6,7 @@ import type { PaletteCommand } from './CommandPalette.tsx';
 import type { LayoutConfig } from './useLayoutConfig.ts';
 import type { ReadingPrefs } from './useReadingPrefs.ts';
 import type { SymbioteStoreHandle } from './useStore.ts';
-import type { LexiconSubTab } from './workspaceTypes.ts';
+import type { LexiconSubTab, WorkspaceMode } from './workspaceTypes.ts';
 
 export type StateSetter<T> = (value: T | ((prev: T) => T)) => void;
 
@@ -34,6 +34,7 @@ export interface UseAppCommandsOptions {
   setCustomizerOpen: StateSetter<boolean>;
   setLexiconSubTab?: StateSetter<LexiconSubTab>;
   onOpenGraph?: () => void;
+  currentMode?: WorkspaceMode;
   toast: ToastFn;
 }
 
@@ -53,9 +54,10 @@ const TTS_RATES = [1, 1.25, 1.5] as const;
 
 const MODE_NAV_SPECS = [
   ['open-reading-atelier', '切换到精读工作台（Reading Atelier）', 'G R', 'read reading atelier 精读 阅读 文档 摘录', 'read'],
-  ['open-daily-outliner', '打开今日日记与嵌套大纲', 'G D', 'daily journal outliner 日记 大纲 缩放 模板', 'daily'],
-  ['open-spatial-whiteboard', '打开空间白板（Whiteboard）', 'G W', 'whiteboard canvas spatial 白板 画布 卡片 空间', 'whiteboard'],
+  ['open-daily-outliner', '打开今日日记与嵌套大纲（Outliner）', 'G D', 'daily journal outliner 日记 大纲 缩放 模板 块编辑', 'daily'],
+  ['open-spatial-whiteboard', '打开空间白板（Canvas Whiteboard）', 'G W', 'whiteboard canvas spatial 白板 画布 卡片 空间', 'whiteboard'],
   ['open-memory-workspace', '切换到复习记忆（FSRS / RWKV）', 'G M', 'memory review fsrs rwkv 复习 记忆 闪卡', 'memory'],
+  ['open-system-settings', '前往系统与偏好设置', 'G S', 'system settings preferences 设置 偏好 引擎 同步 外观', 'system'],
 ] as const;
 
 const THEME_PRESET_SPECS = [
@@ -136,15 +138,89 @@ export function buildAppCommands(
   }
 
   list.push(
-    ...MODE_NAV_SPECS.map(([id, label, hint, keywords, mode]) => ({ id, label, hint, keywords, run: () => setMode(mode) })),
+    ...MODE_NAV_SPECS.map(([id, label, hint, keywords, mode]) => ({
+      id,
+      label,
+      hint,
+      keywords,
+      scope: 'global' as const,
+      transfersFocus: true,
+      run: () => setMode(mode),
+    })),
     {
       id: 'open-lexicon-studio',
       label: '打开多语词库工作台（Lexicon）',
       hint: 'G L',
       keywords: 'lexicon vocab word 词库 生词 词汇',
+      scope: 'global',
+      transfersFocus: true,
       run: () => {
         setLexiconSubTab?.('vocab');
         setMode('lexicon');
+      },
+    },
+    {
+      id: 'outliner-focus-today',
+      label: '日记大纲 · 聚焦今日大纲块',
+      hint: 'Outliner',
+      keywords: 'daily outliner focus today block 日记 大纲 聚焦 今日',
+      scope: 'daily',
+      transfersFocus: true,
+      run: () => {
+        setMode('daily');
+        if (typeof window !== 'undefined') {
+          window.requestAnimationFrame(() => {
+            window.dispatchEvent(new CustomEvent('lectio:outliner-action', { detail: { action: 'focus-today' } }));
+          });
+        }
+      },
+    },
+    {
+      id: 'outliner-new-block',
+      label: '日记大纲 · 新建今日大纲节点',
+      hint: 'Outliner',
+      keywords: 'daily outliner new block insert 日记 大纲 新建 节点',
+      scope: 'daily',
+      transfersFocus: true,
+      run: () => {
+        setMode('daily');
+        if (typeof window !== 'undefined') {
+          window.requestAnimationFrame(() => {
+            window.dispatchEvent(new CustomEvent('lectio:outliner-action', { detail: { action: 'new-block' } }));
+          });
+        }
+      },
+    },
+    {
+      id: 'whiteboard-fit-view',
+      label: '空间白板 · 自适应居中全部画布节点',
+      hint: 'Canvas',
+      keywords: 'whiteboard canvas fit zoom center 白板 画布 居中 缩放',
+      scope: 'whiteboard',
+      transfersFocus: false,
+      run: () => {
+        setMode('whiteboard');
+        if (typeof window !== 'undefined') {
+          window.requestAnimationFrame(() => {
+            window.dispatchEvent(new CustomEvent('lectio:whiteboard-action', { detail: { action: 'fit-view' } }));
+          });
+        }
+      },
+    },
+    {
+      id: 'whiteboard-new-card',
+      label: '空间白板 · 在当前画布新建便签卡片',
+      hint: 'Canvas',
+      keywords: 'whiteboard canvas new card note 白板 画布 新建 卡片 便签',
+      scope: 'whiteboard',
+      transfersFocus: true,
+      run: () => {
+        setMode('whiteboard');
+        if (typeof window !== 'undefined') {
+          window.requestAnimationFrame(() => {
+            window.dispatchEvent(new CustomEvent('lectio:whiteboard-action', { detail: { action: 'new-card' } }));
+          });
+        }
       },
     },
     ...(onOpenGraph
@@ -153,6 +229,8 @@ export function buildAppCommands(
           label: '打开知识星图（Graph Overview · FSRS 热色图谱）',
           hint: 'Graph',
           keywords: 'graph overview canvas star map 星图 图谱 关系 知识网络',
+          scope: 'whiteboard' as const,
+          transfersFocus: true,
           run: () => onOpenGraph(),
         }]
       : []),
@@ -236,6 +314,7 @@ export function buildAppCommands(
       label: layout.marginOpen ? '收起右侧研读边栏' : '展开右侧研读边栏',
       hint: '⌘.',
       keywords: 'margin rail sidebar 研读栏 边栏 摘录 目录',
+      scope: 'read',
       run: () => {
         setMode('read');
         updateLayout({ marginOpen: !layout.marginOpen });
@@ -246,6 +325,7 @@ export function buildAppCommands(
       label: zenMode ? '退出沉浸专注模式 (Zen)' : '进入沉浸专注模式 (Zen)',
       hint: 'Z',
       keywords: 'zen focus distraction free 专注 沉浸 隐藏 全屏',
+      scope: 'read',
       run: () => {
         setMode('read');
         setZenMode((v) => !v);
@@ -256,6 +336,7 @@ export function buildAppCommands(
       label: '切换阅读段落聚光模式（柔和淡化非聚焦段落）',
       hint: 'F',
       keywords: 'focus dim spotlight 聚光 聚焦 段落',
+      scope: 'read',
       run: () => {
         setMode('read');
         window.requestAnimationFrame(() => {
@@ -268,6 +349,7 @@ export function buildAppCommands(
       label: readingPrefs.showUnseenVocab ? '关闭正文生词透视高亮' : '开启正文生词透视高亮',
       hint: 'L',
       keywords: 'vocab highlight unseen 生词 高亮 透视 词汇',
+      scope: 'read',
       run: () => {
         const next = !readingPrefs.showUnseenVocab;
         updateReadingPrefs({ showUnseenVocab: next });
@@ -279,6 +361,7 @@ export function buildAppCommands(
       label: `切换语音朗读语速（当前 ${readingPrefs.defaultTtsRate}×）`,
       hint: 'TTS',
       keywords: 'tts speech audio voice rate 朗读 语音 语速',
+      scope: 'read',
       run: () => {
         const idx = TTS_RATES.indexOf(readingPrefs.defaultTtsRate as 1 | 1.25 | 1.5);
         const next = TTS_RATES[(idx + 1) % TTS_RATES.length]!;
@@ -305,7 +388,27 @@ export function buildAppCommands(
       label: '快速入库（速记 / 剪藏 / 导入 / 智能分章）',
       hint: 'Capture',
       keywords: 'capture import new 入库 剪藏 导入 分章',
+      scope: 'capture',
+      transfersFocus: true,
       run: () => setCaptureOpen(true),
+    },
+    {
+      id: 'quick-capture-inbox',
+      label: '快速入库 · 整理收件箱速记（Inbox Triage）',
+      hint: 'Inbox',
+      keywords: 'capture inbox triage note 收件箱 速记 整理 入库',
+      scope: 'capture',
+      transfersFocus: true,
+      run: () => setCaptureOpen(true),
+    },
+    {
+      id: 'layout-customizer',
+      label: '自定义画布与研读栏停靠布局',
+      hint: 'Layout',
+      keywords: 'layout customizer dock margin sidebar 布局 停靠 自定义',
+      scope: 'read',
+      transfersFocus: true,
+      run: () => setCustomizerOpen(true),
     },
     ...SETTINGS_TAB_SPECS.map(([id, label, hint, keywords, tab]) => ({
       id, label, hint, keywords,
@@ -320,13 +423,6 @@ export function buildAppCommands(
       hint: 'Textbook',
       keywords: 'textbook nyu starter import 教科书 导入 原著',
       run: () => void importTextbook(),
-    },
-    {
-      id: 'layout-customizer',
-      label: '自定义画布与研读栏停靠布局',
-      hint: 'Layout',
-      keywords: 'layout customizer dock margin sidebar 布局 停靠 自定义',
-      run: () => setCustomizerOpen(true),
     },
     {
       id: 'sync-vault',
