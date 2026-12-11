@@ -14,7 +14,7 @@ export function ReviewProgressHairline(props: {
     <div
       className="mem-progress-hairline"
       role="progressbar"
-      aria-label="复习主轨与错题巩固进度"
+      aria-label="今日复习进度"
       aria-valuenow={Math.round(blueRatio * 100)}
       aria-valuemin={0}
       aria-valuemax={100}
@@ -48,7 +48,7 @@ export function ReviewHistoryBanner(props: {
         </span>
       </div>
       <button type="button" className="btn btn-sm" onClick={onExitHistory}>
-        返回实时队列
+        返回今日复习
       </button>
     </div>
   );
@@ -66,8 +66,7 @@ export function ReviewFinalDrillBanner(props: {
         <Target size={13} strokeWidth={1.75} />
         <span>
           <strong>错题巩固演练</strong> · 剩余{' '}
-          <span className="mono tabular-nums">{remainingCount}</span> 张 · 评 3/4 出列，评 1/2
-          回到队尾，不改变长期记忆间隔
+          <span className="mono tabular-nums">{remainingCount}</span> 张 · 答对即通过，答错移至队尾重练，不影响长期计划
         </span>
       </div>
       <div className="sm18-drill-banner-actions">
@@ -78,7 +77,7 @@ export function ReviewFinalDrillBanner(props: {
           </button>
         )}
         <button type="button" className="btn btn-sm" onClick={onExitDrill}>
-          返回实时流
+          返回今日复习
         </button>
       </div>
     </div>

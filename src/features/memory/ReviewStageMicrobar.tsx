@@ -22,6 +22,7 @@ import {
   type UnifiedStreamMode,
 } from '../../../shared/miniSystem.ts';
 import type { Card } from '../../../shared/types.ts';
+import type { DailyQuotaOption, TodayFlowState } from '../../app/todayFlowModel.ts';
 import type { ReviewScope } from '../../app/useStore.ts';
 import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import { fmtIntervalDays, pct } from '../../ui/Formatters.ts';
@@ -38,6 +39,11 @@ export interface ReviewStageMicrobarProps {
   onEnterFocusScreen: () => void;
   onExitFocusScreen: () => void;
   dualTrackRemaining: number;
+  todayFlow: TodayFlowState;
+  dailyQuota: DailyQuotaOption;
+  continueBeyondQuota: boolean;
+  onChangeDailyQuota: (quota: number) => void;
+  onToggleContinueBeyondQuota: (next: boolean) => void;
   reviewScope: ReviewScope | null;
   onClearScope: () => void;
   nonDefaultModePill: NonDefaultModePill | null;
@@ -110,6 +116,11 @@ export function ReviewStageMicrobar(props: ReviewStageMicrobarProps) {
     onEnterFocusScreen,
     onExitFocusScreen,
     dualTrackRemaining,
+    todayFlow,
+    dailyQuota,
+    continueBeyondQuota,
+    onChangeDailyQuota,
+    onToggleContinueBeyondQuota,
     reviewScope,
     onClearScope,
     nonDefaultModePill,
@@ -241,6 +252,38 @@ export function ReviewStageMicrobar(props: ReviewStageMicrobarProps) {
       </button>
     );
 
+  const renderProgressIndicator = () => {
+    if (todayFlow.todayFlowActive) {
+      return (
+        <>
+          <span
+            className="mem-micro-remain is-today-flow mono tabular-nums"
+            data-today-flow-progress="true"
+          >
+            {todayFlow.continueBeyondQuota
+              ? memCopy.extraPractice(dualTrackRemaining)
+              : memCopy.todayProgress(todayFlow.effectiveTodayCompleted, todayFlow.dailyQuota)}
+          </span>
+          {todayFlow.continueBeyondQuota && (
+            <button
+              type="button"
+              className="mem-mode-pill"
+              title={memCopy.returnToTodayFlow}
+              onClick={() => onToggleContinueBeyondQuota(false)}
+            >
+              <span>{memCopy.returnToTodayFlow}</span>
+            </button>
+          )}
+        </>
+      );
+    }
+    return (
+      <span className="mem-micro-remain mono tabular-nums" data-today-flow-progress="true">
+        {dualTrackRemaining > 0 ? memCopy.remaining(dualTrackRemaining) : memCopy.remainingZero}
+      </span>
+    );
+  };
+
   if (focusScreen) {
     return (
       <div
@@ -249,11 +292,7 @@ export function ReviewStageMicrobar(props: ReviewStageMicrobarProps) {
         aria-label="专注复习微栏"
       >
         <div className="mem-microbar is-focus">
-          <div className="mem-microbar-left">
-            <span className="mem-micro-remain mono tabular-nums">
-              {dualTrackRemaining > 0 ? memCopy.remaining(dualTrackRemaining) : memCopy.remainingZero}
-            </span>
-          </div>
+          <div className="mem-microbar-left">{renderProgressIndicator()}</div>
           <div className="mem-microbar-controls">
             {renderHistoryGroup(true)}
             {renderSpeakButton(false)}
@@ -262,7 +301,7 @@ export function ReviewStageMicrobar(props: ReviewStageMicrobarProps) {
                 type="button"
                 className={`mem-tool-btn${showFocusTelemetry ? ' is-on' : ''}`}
                 aria-pressed={showFocusTelemetry}
-                title="展开或隐藏当前卡片记忆参数"
+                title="展开或隐藏卡片状态"
                 onClick={onToggleFocusTelemetry}
               >
                 <Activity size={12} strokeWidth={1.75} />
@@ -289,7 +328,7 @@ export function ReviewStageMicrobar(props: ReviewStageMicrobarProps) {
     <div
       className={`mem-microbar-zone${microbarPinned ? ' is-pinned' : ''}`}
       role="toolbar"
-      aria-label="记忆流控制微栏"
+      aria-label="复习控制栏"
     >
       <div className="mem-microbar">
         <div className="mem-microbar-left">
@@ -299,7 +338,7 @@ export function ReviewStageMicrobar(props: ReviewStageMicrobarProps) {
                 {reviewScope.kind === 'random_branch'
                   ? '分支抽测'
                   : reviewScope.kind === 'neural'
-                    ? '神经流'
+                    ? '关联复习'
                     : '范围'}
                 · {reviewScope.title}
               </span>
@@ -323,8 +362,8 @@ export function ReviewStageMicrobar(props: ReviewStageMicrobarProps) {
               <button
                 type="button"
                 className="mem-mode-clear"
-                aria-label="返回默认实时记忆流"
-                title="一键返回默认实时流"
+                aria-label="返回今日复习"
+                title="返回今日复习"
                 onClick={nonDefaultModePill.onClear}
               >
                 ×
@@ -332,9 +371,7 @@ export function ReviewStageMicrobar(props: ReviewStageMicrobarProps) {
             </span>
           )}
 
-          <span className="mem-micro-remain mono tabular-nums">
-            {dualTrackRemaining > 0 ? memCopy.remaining(dualTrackRemaining) : memCopy.remainingZero}
-          </span>
+          {renderProgressIndicator()}
         </div>
 
         <div className="mem-microbar-controls">
@@ -352,7 +389,7 @@ export function ReviewStageMicrobar(props: ReviewStageMicrobarProps) {
               className={`mem-tool-btn mem-horizon-trigger mono tabular-nums${horizonSec > 0 ? ' is-accent' : ''}${horizonMenuOpen ? ' is-open' : ''}`}
               aria-haspopup="menu"
               aria-expanded={horizonMenuOpen}
-              title="切换时间推演视野"
+              title="预习未来到期内容"
               onClick={() => {
                 onCancelHorizonClose();
                 onSetAdvOpen(false);
@@ -368,7 +405,7 @@ export function ReviewStageMicrobar(props: ReviewStageMicrobarProps) {
                 className="mem-hover-menu is-row"
                 data-state={horizonPresence.state}
                 role="menu"
-                aria-label="时间推演视野选项"
+                aria-label="预习时间范围"
                 onMouseEnter={onCancelHorizonClose}
                 onMouseLeave={onScheduleHorizonClose}
               >
@@ -399,8 +436,8 @@ export function ReviewStageMicrobar(props: ReviewStageMicrobarProps) {
             type="button"
             className={`mem-tool-btn mem-insight-trigger${insightTab !== null ? ' is-on' : ''}`}
             aria-pressed={insightTab !== null}
-            aria-label="打开或关闭记忆洞察抽屉"
-            title="洞察（观测台 / 知识图谱 / 遗忘曲线）"
+            aria-label="打开或关闭复习洞察抽屉"
+            title="复习洞察（统计 / 关系图 / 记忆曲线）"
             onClick={onToggleInsightDrawer}
           >
             <Activity size={13} strokeWidth={1.75} />
@@ -437,6 +474,10 @@ export function ReviewStageMicrobar(props: ReviewStageMicrobarProps) {
 
             <ReviewAdvancedPopover
               open={advOpen}
+              dailyQuota={dailyQuota}
+              continueBeyondQuota={continueBeyondQuota}
+              onChangeDailyQuota={onChangeDailyQuota}
+              onToggleContinueBeyondQuota={onToggleContinueBeyondQuota}
               drillMode={drillMode}
               sessionDrillCount={sessionDrillCount}
               horizonSec={horizonSec}
@@ -493,22 +534,22 @@ export function FocusCardTelemetryFloat({
   currentRecall: number | null;
 }) {
   return (
-    <aside className="mini-card-data-float mono tabular-nums" aria-label="卡片实时数据浮窗">
+    <aside className="mini-card-data-float mono tabular-nums" aria-label="卡片状态浮窗">
       <div className="mini-data-float-head">
-        <span>卡片数据 #{card.numeric_id}</span>
+        <span>卡片状态 #{card.numeric_id}</span>
         <span>{KIND_LABELS[card.kind]}</span>
       </div>
       <div className="mini-data-float-grid">
         <div>
-          <small>稳定度 S</small>
+          <small>记忆时长</small>
           <strong>{card.stability ? fmtIntervalDays(card.stability) : '新卡'}</strong>
         </div>
         <div>
-          <small>提取率 R</small>
+          <small>记忆度</small>
           <strong>{card.reps === 0 ? '新卡' : pct(currentRecall)}</strong>
         </div>
         <div>
-          <small>难度 D</small>
+          <small>难度</small>
           <strong>{card.difficulty !== null ? card.difficulty.toFixed(1) : '-'}</strong>
         </div>
         <div>

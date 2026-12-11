@@ -387,12 +387,12 @@ export function formatFinalDrillToast(res: {
 }): string {
   if (res.graduated) {
     return res.nextQueue.length === 0
-      ? '巩固演练全部通关，已返回实时记忆流'
-      : `已巩固出列，剩余 ${res.nextQueue.length} 张待演练`;
+      ? '错题巩固全部通关，已返回今日复习'
+      : `已巩固通过，剩余 ${res.nextQueue.length} 张待重练`;
   }
   return res.shouldCheck20Rules
-    ? `已放回演练队尾（第 ${res.attempts} 次重试）— 建议对照 20 条原则精简或拆分此卡`
-    : '未通过巩固演练，已移至队尾稍后再次提取';
+    ? `已放回队尾（第 ${res.attempts} 次）— 建议对照 20 条原则精简或拆分卡片`
+    : '未通过，已移至队尾稍后再练';
 }
 
 export function buildSessionTelemetry(params: {
@@ -428,14 +428,14 @@ export function buildSessionTelemetry(params: {
 
 export function formatGradeModeToast(next: MiniGradeMode): string {
   return next === 'binary'
-    ? '已切至极简二档映射（不知道→1 / 知道→3）'
-    : '已切至 RWKV 原生四档评分（1 重来 · 2 困难 · 3 良好 · 4 轻松）';
+    ? '已切换为简洁二档评分（忘记 / 记得）'
+    : '已切换为精细四档评分（重来 · 困难 · 良好 · 轻松）';
 }
 
 export function formatMixModeToast(next: UnifiedStreamMode, cardsPerTopic: number): string {
-  if (next === 'mixed') return `已切至混合学习流（卡片与到期阅读主题按 ${cardsPerTopic}:1 交织）`;
-  if (next === 'topics') return '已切至纯阅读主题流（仅展示到期渐进阅读文档）';
-  return '已切至纯记忆卡流';
+  if (next === 'mixed') return `已切换为混合复习（卡片与阅读按 ${cardsPerTopic}:1 交替）`;
+  if (next === 'topics') return '已切换为仅阅读复习';
+  return '已切换为仅复习卡片';
 }
 
 export function resolveNonDefaultModePill(params: {

@@ -5,7 +5,18 @@ import {
   dispatchClientEvent,
   subscribeClientEvent,
 } from '../lib/clientEvents.ts';
-import { readStorageString, STORAGE_KEYS, writeStorageString } from '../lib/storage.ts';
+import {
+  readStorageString,
+  removeStorageKey,
+  STORAGE_KEYS,
+  writeStorageString,
+} from '../lib/storage.ts';
+import {
+  type DailyQuotaOption,
+  getTodayDateKey,
+  isContinueBeyondQuotaActive,
+  normalizeDailyQuota,
+} from './todayFlowModel.ts';
 
 export type CardsPerTopicOption = 1 | 3 | 5 | 10;
 
@@ -13,6 +24,8 @@ export interface ReviewPrefs {
   gradeMode: MiniGradeMode;
   streamMixMode: UnifiedStreamMode;
   cardsPerTopic: CardsPerTopicOption;
+  dailyQuota: DailyQuotaOption;
+  continueBeyondQuota: boolean;
 }
 
 export function normalizeGradeMode(raw: unknown): MiniGradeMode {
@@ -42,6 +55,10 @@ export function readReviewPrefs(): ReviewPrefs {
         STORAGE_KEYS.legacyUnifiedCardsPerTopic,
       ),
     ),
+    dailyQuota: normalizeDailyQuota(readStorageString(STORAGE_KEYS.dailyReviewQuota)),
+    continueBeyondQuota: isContinueBeyondQuotaActive(
+      readStorageString(STORAGE_KEYS.todayFlowExtraDate),
+    ),
   };
 }
 
@@ -49,7 +66,9 @@ function reviewPrefsEqual(a: ReviewPrefs, b: ReviewPrefs): boolean {
   return (
     a.gradeMode === b.gradeMode &&
     a.streamMixMode === b.streamMixMode &&
-    a.cardsPerTopic === b.cardsPerTopic
+    a.cardsPerTopic === b.cardsPerTopic &&
+    a.dailyQuota === b.dailyQuota &&
+    a.continueBeyondQuota === b.continueBeyondQuota
   );
 }
 
@@ -98,13 +117,39 @@ export function useReviewPrefs() {
     dispatchClientEvent<ReviewPrefs>(CLIENT_EVENTS.reviewPrefsChanged, updated);
   }, []);
 
+  const setDailyQuota = useCallback((next: number) => {
+    const normalized = normalizeDailyQuota(next);
+    const updated: ReviewPrefs = { ...prefsRef.current, dailyQuota: normalized };
+    prefsRef.current = updated;
+    setPrefs(updated);
+    writeStorageString(STORAGE_KEYS.dailyReviewQuota, String(normalized));
+    dispatchClientEvent<ReviewPrefs>(CLIENT_EVENTS.reviewPrefsChanged, updated);
+  }, []);
+
+  const setContinueBeyondQuota = useCallback((next: boolean) => {
+    const enabled = Boolean(next);
+    const updated: ReviewPrefs = { ...prefsRef.current, continueBeyondQuota: enabled };
+    prefsRef.current = updated;
+    setPrefs(updated);
+    if (enabled) {
+      writeStorageString(STORAGE_KEYS.todayFlowExtraDate, getTodayDateKey());
+    } else {
+      removeStorageKey(STORAGE_KEYS.todayFlowExtraDate);
+    }
+    dispatchClientEvent<ReviewPrefs>(CLIENT_EVENTS.reviewPrefsChanged, updated);
+  }, []);
+
   return {
     prefs,
     gradeMode: prefs.gradeMode,
     streamMixMode: prefs.streamMixMode,
     cardsPerTopic: prefs.cardsPerTopic,
+    dailyQuota: prefs.dailyQuota,
+    continueBeyondQuota: prefs.continueBeyondQuota,
     setGradeMode,
     setStreamMixMode,
     setCardsPerTopic,
+    setDailyQuota,
+    setContinueBeyondQuota,
   };
 }

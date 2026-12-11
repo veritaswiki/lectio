@@ -13,6 +13,11 @@ import {
 } from 'react';
 import { ACCEPTED_IMAGE_MIME_RE, buildImageMarkdown } from '../../../shared/assets.ts';
 import { useWorkspaceCopy } from '../../lib/i18n.ts';
+import {
+  findNearestScrollContainer,
+  focusWithoutScroll,
+  preserveScrollTop,
+} from '../../ui/scrollLock.ts';
 import { BlockContent } from './BlockContent.tsx';
 import {
   caretTextBefore,
@@ -170,7 +175,6 @@ export const BlockRow = memo(function BlockRow({
 
   const parsed = useMemo(() => parseBlock(raw), [raw]);
 
-  // Place caret accurately when entering edit mode — ZERO DOM swap, same .blk-body!
   useLayoutEffect(() => {
     if (!isEditing) return;
     const el = bodyRef.current;
@@ -181,16 +185,23 @@ export const BlockRow = memo(function BlockRow({
     caretRef.current = null;
     caretEdgeRef.current = null;
 
-    el.focus({ preventScroll: true });
+    const scrollEl = findNearestScrollContainer(el);
+    const savedScrollTop = scrollEl?.scrollTop ?? 0;
+    focusWithoutScroll(el, scrollEl);
     const sel = window.getSelection();
-    if (!sel) return;
+    if (!sel) {
+      preserveScrollTop(scrollEl, savedScrollTop);
+      return;
+    }
     sel.removeAllRanges();
 
     if (pendingRange && el.contains(pendingRange.startContainer)) {
       sel.addRange(pendingRange);
+      preserveScrollTop(scrollEl, savedScrollTop);
       return;
     }
     placeCaretAtEdge(el, edge === 'start' ? 'start' : 'end');
+    preserveScrollTop(scrollEl, savedScrollTop);
   }, [isEditing, caretRef, caretEdgeRef, raw]);
 
   const inlineOpts = useMemo(

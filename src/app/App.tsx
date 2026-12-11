@@ -42,6 +42,8 @@ import { useAppShortcuts } from './useAppShortcuts.ts';
 import { useAppViewport } from './useAppViewport.ts';
 import { useLayoutConfig } from './useLayoutConfig.ts';
 import { useReadingPrefs } from './useReadingPrefs.ts';
+import { useReviewPrefs } from './useReviewPrefs.ts';
+import { computeTodayFlowState } from './todayFlowModel.ts';
 import { useStore } from './useStore.ts';
 import type { LexiconSubTab } from './workspaceTypes.ts';
 
@@ -65,6 +67,7 @@ export function App() {
   const { layout, updateLayout, reorderMarginTabs, applyPreset, resetLayout } = useLayoutConfig();
   const { prefs: readingPrefs, updatePrefs: updateReadingPrefs, resetPrefs: resetReadingPrefs } =
     useReadingPrefs();
+  const { dailyQuota, continueBeyondQuota } = useReviewPrefs();
 
   const [zenMode, setZenMode] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -324,6 +327,13 @@ export function App() {
   if (!snap) return null;
 
   const dueCardsCount = computeDueCardsCount(snap.stream);
+  const todayFlow = computeTodayFlowState({
+    todayCompleted: snap.telemetry.today_reviews_completed,
+    sessionReviewed: 0,
+    rawDueCount: dueCardsCount,
+    dailyQuota,
+    continueBeyondQuota,
+  });
 
   const knowledgeDrawerNode = supportsLibraryDrawer && (
     <KnowledgeDrawer
@@ -382,7 +392,8 @@ export function App() {
               mode={store.mode}
               drawerOpen={effectiveDrawerOpen}
               showDrawerToggle={supportsLibraryDrawer}
-              dueCount={dueCardsCount}
+              dueCount={todayFlow.calmBadgeCount}
+              todayQuotaMet={todayFlow.quotaMet && !todayFlow.continueBeyondQuota}
               showDocTabs={layout.showDocTabs}
               openDocs={store.openDocs}
               activeTopicId={store.activeTopic?.id ?? null}
@@ -522,7 +533,8 @@ export function App() {
               mode={store.mode}
               onMode={store.setMode}
               onPrefetchMode={prefetchWorkspace}
-              dueCount={dueCardsCount}
+              dueCount={todayFlow.calmBadgeCount}
+              todayQuotaMet={todayFlow.quotaMet && !todayFlow.continueBeyondQuota}
             />
           )}
         </div>

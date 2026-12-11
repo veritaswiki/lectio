@@ -24,6 +24,7 @@ export interface AppTopbarProps {
   drawerOpen: boolean;
   showDrawerToggle: boolean;
   dueCount: number;
+  todayQuotaMet?: boolean;
   showDocTabs: boolean;
   openDocs: OpenDocTab[];
   activeTopicId: string | null;
@@ -51,6 +52,7 @@ export const AppTopbar = memo(function AppTopbar({
   drawerOpen,
   showDrawerToggle,
   dueCount,
+  todayQuotaMet = false,
   showDocTabs,
   openDocs,
   activeTopicId,
@@ -159,7 +161,7 @@ export const AppTopbar = memo(function AppTopbar({
                     setOverTabId(null);
                   }}
                   className={`doc-tab${active ? ' is-active' : ''}${isDragOver ? ' is-drag-over' : ''}`}
-                  title="点击切换文档 · 拖拽调整标签顺序"
+                  title={topbarCopy.docTabTitle}
                 >
                   <button
                     type="button"
@@ -209,6 +211,15 @@ export const AppTopbar = memo(function AppTopbar({
               {stageId === 'memory' && dueCount > 0 && (
                 <span className="topbar-nav-cnt num">{fmtCompactCount(dueCount)}</span>
               )}
+              {stageId === 'memory' && dueCount === 0 && todayQuotaMet && (
+                <span
+                  className="topbar-nav-cnt is-done"
+                  title={topbarCopy.todayGoalDoneAria}
+                  aria-label={topbarCopy.todayGoalDoneAria}
+                >
+                  ✓
+                </span>
+              )}
             </button>
           );
         })}
@@ -235,8 +246,8 @@ export const AppTopbar = memo(function AppTopbar({
             type="button"
             className={`icon-btn topbar-quiet-btn pin-topbar-btn${pinCount > 0 ? ' is-on' : ''}`}
             data-pin-topbar-trigger="true"
-            title={pinCount > 0 ? `已置顶 ${pinCount} 项 · 点击置顶今日日记` : '置顶今日日记（Quick-Look Pin）'}
-            aria-label={pinCount > 0 ? `已置顶 ${pinCount} 张卡片，点击打开今日日记` : '置顶今日日记'}
+            title={pinCount > 0 ? topbarCopy.pinCountTitle(pinCount) : topbarCopy.pinTodayTitle}
+            aria-label={pinCount > 0 ? topbarCopy.pinCountAria(pinCount) : topbarCopy.pinTodayAria}
             onClick={() => {
               if (pinboard.state.mode === 'collapsed_mobile' && pinCount > 0) {
                 pinboard.setMobileSheetOpen(!pinboard.state.mobileSheetOpen);
