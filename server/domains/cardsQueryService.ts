@@ -1,8 +1,4 @@
-import {
-  computeMedianRtMs,
-  disperseReviewQueue,
-  orderForCognitiveFlow,
-} from '../../shared/cognitiveScheduler.ts';
+import { computeMedianRtMs } from '../../shared/cognitiveScheduler.ts';
 import { DAY_MS } from '../../shared/constants.ts';
 import type { Card, CardKind } from '../../shared/types.ts';
 import { SQL_IN_CHUNK_SIZE } from '../config.ts';
@@ -16,8 +12,10 @@ import {
   mapJoinedCardRow,
   type CardRow,
   type JoinedCardRow,
+  type TopicPriorityRow,
 } from '../db/rows.ts';
 import { getFsrsKernel } from '../scheduler/fsrsAdapter.ts';
+import { disperseReviewQueueFast, orderForCognitiveFlowFast } from './cognitiveFlowFast.ts';
 
 const CARD_JSON_BATCH_SIZE = Math.max(SQL_IN_CHUNK_SIZE, 1000);
 const SQL_JOINED_CARDS_BY_JSON_IDS = `SELECT c.*, COALESCE(t.title, n.title, '独立卡片') AS deck_name,
@@ -27,6 +25,12 @@ const SQL_JOINED_CARDS_BY_JSON_IDS = `SELECT c.*, COALESCE(t.title, n.title, '�
  LEFT JOIN notes n ON n.id = c.note_id
  WHERE c.id IN (SELECT value FROM json_each(?))
  ORDER BY c.created_at DESC`;
+const SQL_JOINED_CARDS_BY_JSON_IDS_UNORDERED = `SELECT c.*, COALESCE(t.title, n.title, '独立卡片') AS deck_name,
+        t.reference AS topic_reference
+ FROM cards c
+ LEFT JOIN topics t ON t.id = c.topic_id
+ LEFT JOIN notes n ON n.id = c.note_id
+ WHERE c.id IN (SELECT value FROM json_each(?))`;
 const SQL_JOINED_CARDS_ALL = `SELECT c.*, COALESCE(t.title, n.title, '独立卡片') AS deck_name,
         t.reference AS topic_reference
  FROM cards c
@@ -87,6 +91,7 @@ export function sortDueCardsForCognitiveFlow(input: {
   targetRetention: number;
   topicPriorityMap?: ReadonlyMap<string, number>;
   queryTimestampMs: number;
+  resultLimit?: number;
 }): Card[] {
   const {
     urgentCards,
@@ -95,41 +100,98 @@ export function sortDueCardsForCognitiveFlow(input: {
     targetRetention,
     topicPriorityMap,
     queryTimestampMs,
+    resultLimit,
   } = input;
 
   const MAX_FULL_DISPERSE = 600;
   const ACTIVE_HEAD_CAP = 240;
+  const INTERLEAVED_WINDOW = 16;
 
-  const optimizeSeen = (list: ReadonlyArray<Card>): Card[] => {
+  const hasResultLimit = resultLimit !== undefined && resultLimit > 0;
+  const effectiveLimit = hasResultLimit ? Math.trunc(resultLimit) : undefined;
+  const useUnseen = includeUnseen && unseenCards.length > 0;
+
+  const optimizeSeen = (list: ReadonlyArray<Card>, maxOutput?: number): Card[] => {
     if (list.length <= 1) return [...list];
     if (list.length <= MAX_FULL_DISPERSE) {
-      return orderForCognitiveFlow(list, {
+      return orderForCognitiveFlowFast(list, {
         targetRetention,
         topicPriorityById: topicPriorityMap,
         nowMs: queryTimestampMs,
+        maxOutput,
       });
     }
-    const head = orderForCognitiveFlow(list.slice(0, ACTIVE_HEAD_CAP), {
+    const head = orderForCognitiveFlowFast(list.slice(0, ACTIVE_HEAD_CAP), {
       targetRetention,
       topicPriorityById: topicPriorityMap,
       nowMs: queryTimestampMs,
+      maxOutput: maxOutput !== undefined && maxOutput <= ACTIVE_HEAD_CAP ? maxOutput : undefined,
     });
+    if (maxOutput !== undefined && maxOutput <= ACTIVE_HEAD_CAP) {
+      return head;
+    }
     return [...head, ...list.slice(ACTIVE_HEAD_CAP)];
   };
 
-  const orderedUrgent = optimizeSeen(urgentCards);
-  if (!includeUnseen || unseenCards.length === 0) {
-    return orderedUrgent;
+  if (!useUnseen) {
+    return optimizeSeen(urgentCards, effectiveLimit);
   }
 
+  if (urgentCards.length === 0) {
+    if (unseenCards.length <= MAX_FULL_DISPERSE) {
+      return disperseReviewQueueFast(unseenCards, { maxOutput: effectiveLimit });
+    }
+    if (effectiveLimit !== undefined && effectiveLimit <= ACTIVE_HEAD_CAP) {
+      return disperseReviewQueueFast(unseenCards.slice(0, ACTIVE_HEAD_CAP), {
+        maxOutput: effectiveLimit,
+      });
+    }
+    return [
+      ...disperseReviewQueueFast(unseenCards.slice(0, ACTIVE_HEAD_CAP)),
+      ...unseenCards.slice(ACTIVE_HEAD_CAP),
+    ];
+  }
+
+  const totalUrgent = urgentCards.length;
+  const totalUnseen = unseenCards.length;
+  const totalInterleaved = totalUrgent + totalUnseen;
+  const warmupCount = totalUrgent >= 4 ? Math.min(2, totalUrgent) : 0;
+  const headLimit =
+    totalInterleaved <= MAX_FULL_DISPERSE ? totalInterleaved : ACTIVE_HEAD_CAP;
+
+  let urgentNeeded: number | undefined;
+  let unseenNeeded: number | undefined;
+  let finalDisperseLimit: number | undefined;
+
+  if (effectiveLimit !== undefined && effectiveLimit <= headLimit) {
+    if (effectiveLimit <= warmupCount) {
+      const topUrgent = optimizeSeen(urgentCards, warmupCount);
+      return topUrgent.slice(0, effectiveLimit);
+    }
+    const targetTail = Math.min(headLimit - warmupCount, effectiveLimit - warmupCount);
+    finalDisperseLimit = targetTail;
+    const neededInterleaved = Math.min(
+      headLimit,
+      warmupCount + targetTail + INTERLEAVED_WINDOW - 1,
+    );
+    const scheduledUnseen = Math.floor(neededInterleaved / 4);
+    unseenNeeded = Math.min(totalUnseen, Math.max(scheduledUnseen, neededInterleaved - totalUrgent));
+    urgentNeeded = Math.min(
+      totalUrgent,
+      Math.max(neededInterleaved - scheduledUnseen, neededInterleaved - totalUnseen),
+    );
+  }
+
+  const orderedUrgent = optimizeSeen(urgentCards, urgentNeeded);
   const orderedUnseen =
     unseenCards.length <= MAX_FULL_DISPERSE
-      ? disperseReviewQueue(unseenCards)
-      : [...disperseReviewQueue(unseenCards.slice(0, ACTIVE_HEAD_CAP)), ...unseenCards.slice(ACTIVE_HEAD_CAP)];
-
-  if (orderedUrgent.length === 0) {
-    return orderedUnseen;
-  }
+      ? disperseReviewQueueFast(unseenCards, { maxOutput: unseenNeeded })
+      : unseenNeeded !== undefined && unseenNeeded <= ACTIVE_HEAD_CAP
+        ? disperseReviewQueueFast(unseenCards.slice(0, ACTIVE_HEAD_CAP), { maxOutput: unseenNeeded })
+        : [
+            ...disperseReviewQueueFast(unseenCards.slice(0, ACTIVE_HEAD_CAP)),
+            ...unseenCards.slice(ACTIVE_HEAD_CAP),
+          ];
 
   const interleaved: Card[] = [];
   let uIdx = 0;
@@ -143,22 +205,25 @@ export function sortDueCardsForCognitiveFlow(input: {
     }
   }
 
-  const warmupCount = orderedUrgent.length >= 4 ? Math.min(2, orderedUrgent.length) : 0;
-  const headLimit =
-    interleaved.length <= MAX_FULL_DISPERSE ? interleaved.length : ACTIVE_HEAD_CAP;
-  if (headLimit <= warmupCount + 1) {
-    return interleaved;
+  const effectiveHeadLimit = Math.min(headLimit, interleaved.length);
+  if (effectiveHeadLimit <= warmupCount + 1) {
+    return effectiveLimit !== undefined ? interleaved.slice(0, effectiveLimit) : interleaved;
   }
 
   const warmups = interleaved.slice(0, warmupCount);
-  const dispersedHead = disperseReviewQueue(interleaved.slice(warmupCount, headLimit), {
+  const dispersedHead = disperseReviewQueueFast(interleaved.slice(warmupCount, effectiveHeadLimit), {
     minGap: 3,
-    windowSize: 16,
+    windowSize: INTERLEAVED_WINDOW,
     seedHistory: warmups,
+    maxOutput: finalDisperseLimit,
   });
 
-  return headLimit < interleaved.length
-    ? [...warmups, ...dispersedHead, ...interleaved.slice(headLimit)]
+  if (finalDisperseLimit !== undefined) {
+    return [...warmups, ...dispersedHead];
+  }
+
+  return effectiveHeadLimit < interleaved.length
+    ? [...warmups, ...dispersedHead, ...interleaved.slice(effectiveHeadLimit)]
     : [...warmups, ...dispersedHead];
 }
 
@@ -283,8 +348,58 @@ function mapRawCompactCard(r: RawCompactCardRow): CompactCardMeta {
   };
 }
 
-export function selectCompactCards(ctx: StoreContext): CompactCardMeta[] {
-  const revision = ctx.cacheRevision();
+export function selectTopicPriorityMap(
+  ctx: StoreContext,
+  revisionOverride?: string,
+): ReadonlyMap<string, number> {
+  const revision = revisionOverride ?? ctx.cacheRevision();
+  if (ctx.topicPriorityCache && ctx.topicPriorityCache.revision === revision) {
+    return ctx.topicPriorityCache.map;
+  }
+  const map = new Map<string, number>();
+  const rows = ctx.queryAll<TopicPriorityRow>('SELECT id, priority FROM topics');
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    map.set(String(row.id), Number(row.priority));
+  }
+  ctx.topicPriorityCache = { revision, map };
+  return map;
+}
+
+export function selectJoinedCardsByIdMap(
+  ctx: StoreContext,
+  cardIds: ReadonlyArray<string>,
+  revisionOverride?: string,
+): ReadonlyMap<string, JoinedCardRow> {
+  if (cardIds.length === 0) return new Map<string, JoinedCardRow>();
+  const revision = revisionOverride ?? ctx.cacheRevision();
+  if (ctx.joinedCardsCache && ctx.joinedCardsCache.revision === revision) {
+    const byId = ctx.joinedCardsCache.byId ?? buildJoinedByIdMap(ctx.joinedCardsCache.rows);
+    ctx.joinedCardsCache.byId = byId;
+    return byId;
+  }
+  const byId = new Map<string, JoinedCardRow>();
+  if (cardIds.length === 1) {
+    const one = ctx.queryGet<JoinedCardRow>(SQL_JOINED_CARD_ONE, cardIds[0]!);
+    if (one) byId.set(String(one.id), one);
+    return byId;
+  }
+  for (let offset = 0; offset < cardIds.length; offset += CARD_JSON_BATCH_SIZE) {
+    const chunk = cardIds.slice(offset, offset + CARD_JSON_BATCH_SIZE);
+    const chunkRows = ctx.queryAll<JoinedCardRow>(
+      SQL_JOINED_CARDS_BY_JSON_IDS_UNORDERED,
+      JSON.stringify(chunk),
+    );
+    for (let i = 0; i < chunkRows.length; i += 1) {
+      const row = chunkRows[i]!;
+      byId.set(String(row.id), row);
+    }
+  }
+  return byId;
+}
+
+export function selectCompactCards(ctx: StoreContext, revisionOverride?: string): CompactCardMeta[] {
+  const revision = revisionOverride ?? ctx.cacheRevision();
   if (ctx.compactCardsCache && ctx.compactCardsCache.revision === revision) {
     return ctx.compactCardsCache.list;
   }

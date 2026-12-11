@@ -119,12 +119,13 @@ describe('Backend speed, capture idempotency, and Vault roundtrip invariants', (
         });
         ctx.invalidateCache();
 
-        const probe = instrumentStmtCalls(ctx);
+        let fixedNow = 0;
+        const readProbe = instrumentStmtCalls(ctx);
         try {
           const allIds = createdCards.map((c) => c.id);
-          probe.reset();
+          readProbe.reset();
           const joinedBatch = selectJoinedCards(ctx, allIds);
-          const batchStmtCalls = probe.getCount();
+          const batchStmtCalls = readProbe.getCount();
           assert.equal(joinedBatch.length, 500);
           assert.ok(batchStmtCalls <= 3, `expected bounded batch query, got ${batchStmtCalls} stmt calls`);
           assert.ok(ctx.stmtCacheSize <= STMT_CACHE_MAX);
@@ -135,8 +136,23 @@ describe('Backend speed, capture idempotency, and Vault roundtrip invariants', (
           selectJoinedCards(ctx, allIds.slice(0, 311));
           assert.equal(ctx.stmtCacheSize, beforeCacheSize);
 
+          readProbe.reset();
           const warmStream = await getStreamPayload(ctx, { streamLimit: 60, includeUnseen: true });
-          const fixedNow = warmStream.query_timestamp_ms;
+          const coldStreamStmtCalls = readProbe.getCount();
+          assert.ok(
+            coldStreamStmtCalls <= 5,
+            `expected bounded cold getStreamPayload, got ${coldStreamStmtCalls} stmt calls`,
+          );
+
+          readProbe.reset();
+          await getStreamPayload(ctx, { streamLimit: 60, includeUnseen: true });
+          const warmCompactColdJoinStmtCalls = readProbe.getCount();
+          assert.ok(
+            warmCompactColdJoinStmtCalls <= 2,
+            `expected <= 2 stmt calls with warm compact cache and cold joined cache, got ${warmCompactColdJoinStmtCalls}`,
+          );
+
+          fixedNow = warmStream.query_timestamp_ms;
           const allCardsLive = await listCardsWithLiveRecall(ctx, fixedNow);
           const referenceStream = buildStreamPayload(
             ctx,
@@ -157,31 +173,52 @@ describe('Backend speed, capture idempotency, and Vault roundtrip invariants', (
             referenceStream.stream_queue.map((c) => c.id),
           );
 
-          const samples: number[] = [];
-          for (let run = 0; run < 5; run += 1) {
-            const t0 = performance.now();
-            await getStreamPayload(ctx, { streamLimit: 60, includeUnseen: true });
-            samples.push(performance.now() - t0);
-          }
-          samples.sort((a, b) => a - b);
-          const medianMs = samples[Math.floor(samples.length / 2)]!;
-          assert.ok(medianMs < 15, `expected sub-15ms median review queue retrieval, got ${medianMs.toFixed(2)}ms`);
+          readProbe.reset();
+          await getStreamPayload(ctx, { streamLimit: 60, includeUnseen: true });
+          const warmJoinedStreamStmtCalls = readProbe.getCount();
+          assert.equal(
+            warmJoinedStreamStmtCalls,
+            1,
+            `expected exact 1 stmt call when compact and joined caches are warm, got ${warmJoinedStreamStmtCalls}`,
+          );
+          assert.ok(
+            warmJoinedStreamStmtCalls < warmCompactColdJoinStmtCalls,
+            `expected warm joined cache (${warmJoinedStreamStmtCalls}) < cold join (${warmCompactColdJoinStmtCalls})`,
+          );
+        } finally {
+          readProbe.restore();
+        }
 
-          probe.reset();
+        const samples: number[] = [];
+        for (let run = 0; run < 5; run += 1) {
+          const t0 = performance.now();
+          await getStreamPayload(ctx, { streamLimit: 60, includeUnseen: true });
+          samples.push(performance.now() - t0);
+        }
+        samples.sort((a, b) => a - b);
+        const medianMs = samples[Math.floor(samples.length / 2)]!;
+        assert.ok(
+          medianMs < 15,
+          `expected sub-15ms median review queue retrieval, got ${medianMs.toFixed(2)}ms (samples: ${samples.map((s) => s.toFixed(2)).join(', ')})`,
+        );
+
+        const writeProbe = instrumentStmtCalls(ctx);
+        try {
+          writeProbe.reset();
           const snoozeRes = await snoozeCards(ctx, { all: true, days: 4, spread: true });
-          const snoozeStmtCalls = probe.getCount();
+          const snoozeStmtCalls = writeProbe.getCount();
           assert.ok(snoozeRes.snoozed >= 200);
           assert.ok(snoozeStmtCalls <= 40, `expected bounded snooze batch, got ${snoozeStmtCalls} stmt calls`);
 
-          probe.reset();
+          writeProbe.reset();
           const unsnoozeRes = await snoozeCards(ctx, { all: true, days: 0 });
-          const unsnoozeStmtCalls = probe.getCount();
+          const unsnoozeStmtCalls = writeProbe.getCount();
           assert.ok(unsnoozeRes.cleared >= 200);
           assert.ok(unsnoozeStmtCalls <= 30, `expected bounded unsnooze batch, got ${unsnoozeStmtCalls} stmt calls`);
 
-          probe.reset();
+          writeProbe.reset();
           const batchBacklinks = getBacklinksForTitles(ctx, topicTitles);
-          const backlinkStmtCalls = probe.getCount();
+          const backlinkStmtCalls = writeProbe.getCount();
           assert.equal(backlinkStmtCalls, 1);
           for (const title of topicTitles) {
             const norm = normalizeWikiTitle(title);
@@ -200,7 +237,7 @@ describe('Backend speed, capture idempotency, and Vault roundtrip invariants', (
             0,
           );
         } finally {
-          probe.restore();
+          writeProbe.restore();
         }
       } finally {
         await store.close();

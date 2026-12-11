@@ -36,6 +36,7 @@ import {
   type SqlParam,
   type StaticListsCache,
   type TelemetryCacheEntry,
+  type TopicPriorityCacheEntry,
   type TopicsListCacheEntry,
   type VocabGlobalCacheEntry,
   type VocabTopicCacheEntry,
@@ -67,6 +68,7 @@ export {
   type SqlParam,
   type StaticListsCache,
   type TelemetryCacheEntry,
+  type TopicPriorityCacheEntry,
   type TopicsListCacheEntry,
   type VocabGlobalCacheEntry,
   type VocabTopicCacheEntry,
@@ -156,6 +158,7 @@ export class StoreContext {
   snapshotCache: SnapshotCacheEntry | null = null;
   joinedCardsCache: JoinedCardsCacheEntry | null = null;
   compactCardsCache: CompactCardsCacheEntry | null = null;
+  topicPriorityCache: TopicPriorityCacheEntry | null = null;
   telemetryCache: TelemetryCacheEntry | null = null;
   vocabGlobalCache: VocabGlobalCacheEntry | null = null;
   readonly vocabTopicCache = new Map<string, VocabTopicCacheEntry>();
@@ -474,6 +477,7 @@ export class StoreContext {
     this.snapshotCache = null;
     this.joinedCardsCache = null;
     this.compactCardsCache = null;
+    this.topicPriorityCache = null;
     this.telemetryCache = null;
     this.vocabGlobalCache = null;
     this.vocabTopicCache.clear();

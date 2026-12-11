@@ -81,6 +81,11 @@ export interface CompactCardMeta {
   created_at: number;
 }
 
+export interface TopicPriorityCacheEntry {
+  revision: string;
+  map: Map<string, number>;
+}
+
 export interface CompactCardsCacheEntry {
   revision: string;
   list: CompactCardMeta[];
