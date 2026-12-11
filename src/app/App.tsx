@@ -1,5 +1,9 @@
 import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
-import { requiresHostedSignIn } from '../../shared/runtimeMode.ts';
+import {
+  canPersistWorkspaceMutations,
+  isGuestPreviewMode,
+  requiresHostedSignIn,
+} from '../../shared/runtimeMode.ts';
 import type { AtomicNote, Extract, RevisionEntityType, Topic } from '../../shared/types.ts';
 import { api } from '../api/client.ts';
 import { PinboardProvider } from '../features/pinboard/PinboardContext.tsx';
@@ -36,6 +40,14 @@ import type { PaletteTab } from './CommandPalette.tsx';
 import { FloatingLearningDock } from './FloatingLearningDock.tsx';
 import { GuestPreviewStrip, type GuestPreviewStep } from './GuestPreviewStrip.tsx';
 import { KnowledgeDrawer, prefetchLibraryPanel } from './KnowledgeDrawer.tsx';
+import { TodayFlowBar } from './TodayFlowBar.tsx';
+import {
+  buildTodayFlowSummary,
+  computeSoftReviewBadgeCount,
+  loadTodayFlowPrefs,
+  saveTodayFlowPrefs,
+  type TodayFlowPrefs,
+} from './todayFlowModel.ts';
 import type { UseAppCommandsOptions } from './useAppCommands.ts';
 import { useAppShortcuts } from './useAppShortcuts.ts';
 import { useAppViewport } from './useAppViewport.ts';
@@ -75,6 +87,28 @@ export function App() {
   const [activeWhiteboardId, setActiveWhiteboardId] = useState<string | null>(null);
   const [lexiconSubTab, setLexiconSubTab] = useState<LexiconSubTab>('vocab');
   const [historyTarget, setHistoryTarget] = useState<RevisionHistoryTarget | null>(null);
+  const [todayFlowPrefs, setTodayFlowPrefs] = useState<TodayFlowPrefs>(() => loadTodayFlowPrefs());
+
+  const updateTodayFlowPrefs = useCallback((patch: Partial<TodayFlowPrefs>) => {
+    setTodayFlowPrefs((prev) => {
+      const next: TodayFlowPrefs = { ...prev, ...patch };
+      saveTodayFlowPrefs(next);
+      return next;
+    });
+  }, []);
+
+  const handleSaveInlineExtractNote = useCallback(
+    async (extractId: string, noteAnnotation: string) => {
+      if (!canPersistWorkspaceMutations(store.authStatus)) {
+        store.openAuthModal();
+        return;
+      }
+      await api.updateExtract(extractId, { note_annotation: noteAnnotation.trim() || null });
+      await store.refreshSnapshot();
+      toast('已保存摘录批注');
+    },
+    [store.authStatus, store.openAuthModal, store.refreshSnapshot, toast],
+  );
 
   const {
     drawerOpen,
@@ -286,6 +320,18 @@ export function App() {
   if (!snap) return null;
 
   const dueCardsCount = computeDueCardsCount(snap.stream);
+  const canPersistMutations = canPersistWorkspaceMutations(store.authStatus);
+  const todayFlowSummary = buildTodayFlowSummary({
+    snapshot: snap,
+    activeTopicId: store.activeTopic?.id ?? null,
+    softQuota: todayFlowPrefs.softDailyQuota,
+  });
+  const softReviewBadgeCount = computeSoftReviewBadgeCount({
+    dueTotal: dueCardsCount,
+    reviewedToday: snap.telemetry?.today_reviews_completed ?? 0,
+    softQuota: todayFlowPrefs.softDailyQuota,
+  });
+  const quotaMet = todayFlowSummary.quota.state === 'quota_met';
 
   const knowledgeDrawerNode = supportsLibraryDrawer && (
     <KnowledgeDrawer
@@ -344,7 +390,8 @@ export function App() {
               mode={store.mode}
               drawerOpen={effectiveDrawerOpen}
               showDrawerToggle={supportsLibraryDrawer}
-              dueCount={dueCardsCount}
+              dueCount={softReviewBadgeCount}
+              quotaMet={quotaMet}
               showDocTabs={layout.showDocTabs}
               openDocs={store.openDocs}
               activeTopicId={store.activeTopic?.id ?? null}
@@ -386,8 +433,23 @@ export function App() {
 
           <main key={store.mode} className="workspace-stage ui-view-enter">
             {store.mode === 'read' && (
-              <ErrorBoundary label="精读工作台">
-                <ReadingAtelier
+              <>
+                {!zenMode && !isGuestPreviewMode(store.authStatus) && (
+                  <TodayFlowBar
+                    summary={todayFlowSummary}
+                    prefs={todayFlowPrefs}
+                    activeTopicId={store.activeTopic?.id ?? null}
+                    canPersistMutations={canPersistMutations}
+                    onUpdatePrefs={updateTodayFlowPrefs}
+                    onOpenTopic={openTopicById}
+                    onOpenDaily={() => store.setMode('daily')}
+                    onOpenReview={() => store.setMode('memory')}
+                    onSaveExtractNote={handleSaveInlineExtractNote}
+                    onRequireAuth={store.openAuthModal}
+                  />
+                )}
+                <ErrorBoundary label="今日精读">
+                  <ReadingAtelier
                   topic={store.activeTopic}
                   topics={snap.topics}
                   activeCard={store.activeCard}
@@ -443,7 +505,8 @@ export function App() {
                   onRefreshVocab={store.refreshVocab}
                   toast={toast}
                 />
-              </ErrorBoundary>
+                </ErrorBoundary>
+              </>
             )}
 
             <AppSecondaryWorkspaces
@@ -477,7 +540,8 @@ export function App() {
               mode={store.mode}
               onMode={store.setMode}
               onPrefetchMode={prefetchWorkspace}
-              dueCount={dueCardsCount}
+              dueCount={softReviewBadgeCount}
+              quotaMet={quotaMet}
             />
           )}
         </div>

@@ -123,7 +123,7 @@ export function BranchStatsDialog({
       open={topicId !== null}
       onClose={confirmKind ? () => setConfirmKind(null) : onClose}
       title={`分支统计与治理 · ${title}`}
-      subtitle="无限知识树子树汇总 & Process Branch 批处理（Alt+B）"
+      subtitle="无限知识树子树汇总与批量治理（Alt+B）"
       size="lg"
     >
       {loading && !stats ? (
@@ -152,9 +152,9 @@ export function BranchStatsDialog({
             <span>最大深度 L{stats.max_depth}</span>
           </div>
 
-          <section className="branch-process-box" aria-label="Process Branch 批量治理">
+          <section className="branch-process-box" aria-label="分支批量治理">
             <div className="branch-process-head">
-              <strong><SlidersHorizontal size={12} strokeWidth={1.75} /> 处理分支 (Process Branch)</strong>
+              <strong><SlidersHorizontal size={12} strokeWidth={1.75} /> 批量治理分支</strong>
               <span className="muted-sm">递归作用于此分支下全部无限层级节点</span>
             </div>
 

@@ -1,4 +1,4 @@
-import { useCallback, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { Topic, TopicStatus } from '../../shared/types.ts';
 import { api } from '../api/client.ts';
 import { errorMessage } from '../ui/Formatters.ts';
@@ -47,6 +47,9 @@ export function useLibraryTreeActions({
 }: UseLibraryTreeActionsOptions) {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const [editingExtractId, setEditingExtractId] = useState<string | null>(null);
+  const [extractNoteDraft, setExtractNoteDraft] = useState('');
+  const committingExtractRef = useRef(false);
   const [newDocParent, setNewDocParent] = useState<string | null | undefined>(undefined);
   const [newFolderParent, setNewFolderParent] = useState<string | null | undefined>(undefined);
   const [priorityNode, setPriorityNode] = useState<LibraryNode | null>(null);
@@ -134,6 +137,34 @@ export function useLibraryTreeActions({
       .catch((err: unknown) => toast(errorMessage(err, '升级摘录失败'), true));
   }, [onOpenTopic, refreshTreeData, setExpanded, toast]);
 
+  const startEditExtract = useCallback((node: LibraryNode) => {
+    if (node.kind !== 'extract' || !node.extract) return;
+    setEditingExtractId(node.extract.id);
+    setExtractNoteDraft(node.extract.note_annotation ?? '');
+  }, []);
+
+  const cancelEditExtract = useCallback(() => {
+    setEditingExtractId(null);
+    setExtractNoteDraft('');
+  }, []);
+
+  const commitEditExtract = useCallback(async (extractId: string) => {
+    if (committingExtractRef.current) return;
+    committingExtractRef.current = true;
+    try {
+      const trimmed = extractNoteDraft.trim();
+      await api.updateExtract(extractId, { note_annotation: trimmed.length > 0 ? trimmed : null });
+      await refreshTreeData();
+      setEditingExtractId(null);
+      setExtractNoteDraft('');
+      toast('已更新摘录批注');
+    } catch (err: unknown) {
+      toast(errorMessage(err, '更新摘录批注失败'), true);
+    } finally {
+      committingExtractRef.current = false;
+    }
+  }, [extractNoteDraft, refreshTreeData, toast]);
+
   const deleteInlineExtract = useCallback((node: LibraryNode) => {
     if (!node.extract) return;
     void api.deleteExtract(node.extract.id)
@@ -189,6 +220,12 @@ export function useLibraryTreeActions({
     setRenamingId,
     renameDraft,
     setRenameDraft,
+    editingExtractId,
+    extractNoteDraft,
+    setExtractNoteDraft,
+    startEditExtract,
+    commitEditExtract,
+    cancelEditExtract,
     newDocParent,
     setNewDocParent,
     newFolderParent,

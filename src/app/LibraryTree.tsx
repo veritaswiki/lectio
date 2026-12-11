@@ -237,6 +237,12 @@ export function LibraryTree({
     setRenamingId,
     renameDraft,
     setRenameDraft,
+    editingExtractId,
+    extractNoteDraft,
+    setExtractNoteDraft,
+    startEditExtract,
+    commitEditExtract,
+    cancelEditExtract,
     newDocParent,
     setNewDocParent,
     newFolderParent,
@@ -467,6 +473,11 @@ export function LibraryTree({
                 effectiveExpanded={effectiveExpanded}
                 renamingId={renamingId}
                 renameDraft={renameDraft}
+                editingExtractId={editingExtractId}
+                extractNoteDraft={extractNoteDraft}
+                onExtractNoteDraftChange={setExtractNoteDraft}
+                onCommitEditExtract={commitEditExtract}
+                onCancelEditExtract={cancelEditExtract}
                 dragId={dragId}
                 dropTarget={dropTarget}
                 onSetDragId={setDragId}
@@ -493,6 +504,7 @@ export function LibraryTree({
       <LibraryTreeExtractMenu
         extractMenu={extractMenu}
         onClose={() => setExtractMenu(null)}
+        onEditExtractInline={startEditExtract}
         onOpenParentTopic={onOpenTopic}
         onPromoteExtract={promoteInlineExtract}
         onDeleteExtract={deleteInlineExtract}
