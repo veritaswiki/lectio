@@ -1,23 +1,6 @@
-import {
-  GripVertical,
-  PanelRightClose,
-  PictureInPicture2,
-  X,
-} from 'lucide-react';
-import {
-  type CSSProperties,
-  type DragEvent,
-  useEffect,
-  useMemo,
-  useState,
-} from 'react';
-import type {
-  AtomicNote,
-  Card,
-  Extract,
-  Topic,
-  VocabPayload,
-} from '../../../shared/types.ts';
+import { GripVertical, PanelRightClose, PictureInPicture2, X } from 'lucide-react';
+import { type CSSProperties, type DragEvent, useEffect, useMemo, useState } from 'react';
+import type { AtomicNote, Card, Extract, Topic, VocabPayload } from '../../../shared/types.ts';
 import type { FloatRect, MarginDock } from '../../app/useLayoutConfig.ts';
 import type { CardOpenMode, MarginTab } from '../../app/workspaceTypes.ts';
 import { DockDropOverlay, FloatingPanel } from '../../ui/FloatingPanel.tsx';
@@ -29,6 +12,14 @@ import { useDockDrag } from '../../ui/useDockDrag.ts';
 import { type CardComposerState, MarginExtractsTab } from './MarginExtractsTab.tsx';
 import { type MarginNoteMode, MarginNoteSynthTab } from './MarginNoteSynthTab.tsx';
 import { MarginVocabTab } from './MarginVocabTab.tsx';
+import { ReadingMarginOutline } from './ReadingMarginOutline.tsx';
+import {
+  buildMarginTabMeta,
+  countActiveExtracts,
+  formatNoteSeedQuote,
+  getDockClassName,
+  getDockResizeDescriptor,
+} from './readingMarginHelpers.ts';
 
 export type { MarginTab, CardComposerState };
 
@@ -90,66 +81,25 @@ export interface ReadingMarginProps {
   toast: ToastFn;
 }
 
-export function ReadingMargin({
-  open,
-  dock,
-  width,
-  height,
-  floatRect,
-  tabOrder,
-  onDockChange,
-  onWidthChange,
-  onHeightChange,
-  onFloatRectChange,
-  onReorderTabs,
-  tab,
-  onTabChange,
-  onClose,
-  topic,
-  blocks,
-  cards = [],
-  extracts,
-  vocab,
-  notes,
-  sections,
-  currentBlock,
-  showLingqOverlay,
-  onToggleLingqOverlay,
-  onStepNextVocab,
-  highlightSupported = true,
-  unseenUniqueCount,
-  onBatchMarkKnown,
-  onLookupVocabWord,
-  cardComposer,
-  sourceBreadcrumb,
-  composerBusy = false,
-  onChangeCardComposer,
-  onSubmitComposerCard,
-  onOpenExtractInStudio,
-  onPromoteExtractToTopic,
-  onAnnotateExtract,
-  onDeleteExtract,
-  onJumpToBlock,
-  onOpenExtract,
-  onOpenCard,
-  noteSeedText,
-  onNoteSeedConsumed,
-  focusedNoteId = null,
-  onFocusedNoteHandled,
-  onMutated,
-  onOpenNoteInStudio,
-  toast,
-}: ReadingMarginProps) {
+export function ReadingMargin(props: ReadingMarginProps) {
+  const {
+    open, dock, width, height, floatRect, tabOrder, onDockChange, onWidthChange, onHeightChange,
+    onFloatRectChange, onReorderTabs, tab, onTabChange, onClose, topic, blocks, cards = [],
+    extracts, vocab, notes, sections, currentBlock, showLingqOverlay, onToggleLingqOverlay,
+    onStepNextVocab, highlightSupported = true, unseenUniqueCount, onBatchMarkKnown,
+    onLookupVocabWord, cardComposer, sourceBreadcrumb, composerBusy = false, onChangeCardComposer,
+    onSubmitComposerCard, onOpenExtractInStudio, onPromoteExtractToTopic, onAnnotateExtract,
+    onDeleteExtract, onJumpToBlock, onOpenExtract, onOpenCard, noteSeedText, onNoteSeedConsumed,
+    focusedNoteId = null, onFocusedNoteHandled, onMutated, onOpenNoteInStudio, toast,
+  } = props;
+
   const [synthMode, setSynthMode] = useState<MarginNoteMode>('new');
   const [noteTitle, setNoteTitle] = useState(() => `${topic.title} · 随记`);
   const [noteTags, setNoteTags] = useState('');
   const [targetNoteId, setTargetNoteId] = useState<string>(() => notes[0]?.id ?? '');
   const [noteBody, setNoteBody] = useState('');
   const [dragTab, setDragTab] = useState<MarginTab | null>(null);
-  const [, setOverTab] = useState<MarginTab | null>(null);
-  const [isDesktop, setIsDesktop] = useState(
-    () => typeof window === 'undefined' || window.innerWidth > 1080,
-  );
+  const [isDesktop, setIsDesktop] = useState(() => typeof window === 'undefined' || window.innerWidth > 1080);
 
   useEffect(() => {
     if (synthMode === 'edit') return;
@@ -158,9 +108,7 @@ export function ReadingMargin({
   }, [topic.id, topic.title]);
 
   useEffect(() => {
-    if (notes.length > 0 && !targetNoteId) {
-      setTargetNoteId(notes[0]!.id);
-    }
+    if (notes.length > 0 && !targetNoteId) setTargetNoteId(notes[0]!.id);
   }, [notes, targetNoteId]);
 
   useEffect(() => {
@@ -202,30 +150,24 @@ export function ReadingMargin({
     },
   });
 
-  const topicVocabWords = useMemo(
-    () => (vocab?.words ?? []).filter((w) => w.topic_count > 0),
-    [vocab?.words],
-  );
-
-  const activeExtractCount = useMemo(
-    () => extracts.filter((e) => e.topic_id === topic.id && e.status !== 'dropped').length,
-    [extracts, topic.id],
-  );
-
+  const topicVocabWords = useMemo(() => (vocab?.words ?? []).filter((w) => w.topic_count > 0), [vocab?.words]);
+  const activeExtractCount = useMemo(() => countActiveExtracts(extracts, topic.id), [extracts, topic.id]);
   const presence = usePresence(open, DURATION_MS.fast);
 
   useEffect(() => {
     if (!noteSeedText) return;
-    const quoteBlock = `> ${noteSeedText.replace(/\n/g, '\n> ')}\n\n来源：[[${topic.title}]]\n\n`;
-    if (synthMode === 'edit') {
-      setSynthMode('new');
-      setNoteTitle(`${topic.title} · 随记`);
-      setNoteTags('');
-      setNoteBody(quoteBlock);
-    } else {
-      setNoteBody((prev) => (prev ? `${prev}\n\n${quoteBlock}` : quoteBlock));
+    const quoteBlock = formatNoteSeedQuote(noteSeedText, topic.title);
+    if (quoteBlock) {
+      if (synthMode === 'edit') {
+        setSynthMode('new');
+        setNoteTitle(`${topic.title} · 随记`);
+        setNoteTags('');
+        setNoteBody(quoteBlock);
+      } else {
+        setNoteBody((prev) => (prev ? `${prev}\n\n${quoteBlock}` : quoteBlock));
+      }
+      onTabChange('note');
     }
-    onTabChange('note');
     onNoteSeedConsumed();
   }, [noteSeedText, topic.title, onTabChange, onNoteSeedConsumed]);
 
@@ -236,31 +178,24 @@ export function ReadingMargin({
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', `margin-tab:${key}`);
   };
-
   const handleTabDragOver = (key: MarginTab) => (e: DragEvent<HTMLButtonElement>) => {
     if (!dragTab || dragTab === key) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
-    setOverTab(key);
   };
-
   const handleTabDrop = (key: MarginTab) => (e: DragEvent<HTMLButtonElement>) => {
     e.preventDefault();
-    if (dragTab && dragTab !== key) {
-      onReorderTabs(dragTab, key);
-    }
+    if (dragTab && dragTab !== key) onReorderTabs(dragTab, key);
     setDragTab(null);
-    setOverTab(null);
   };
 
-  const tabMeta: Record<MarginTab, { label: string; count?: number }> = {
-    extracts: { label: '摘录', count: activeExtractCount },
-    vocab: { label: '词汇', count: topicVocabWords.length },
-    note: { label: '笔记' },
-    outline: { label: '目录', count: sections.length },
-  };
-
+  const tabMeta = buildMarginTabMeta({
+    extracts: activeExtractCount,
+    vocab: topicVocabWords.length,
+    outline: sections.length,
+  });
   const isFloatingDesktop = dock === 'float' && isDesktop;
+  const resizeCfg = isDesktop ? getDockResizeDescriptor(dock, width, height) : null;
 
   const marginInner = (
     <>
@@ -280,23 +215,17 @@ export function ReadingMargin({
           aria-label="研读栏标签页"
           variant="rail"
           className="margin-tabs-ui"
-          items={tabOrder.map((key) => {
-            const meta = tabMeta[key];
-            return {
-              value: key,
-              label: meta.label,
-              badge: meta.count,
-              title: '点击切换 · 拖拽调整顺序',
-              draggable: isDesktop,
-              onDragStart: handleTabDragStart(key),
-              onDragOver: handleTabDragOver(key),
-              onDrop: handleTabDrop(key),
-              onDragEnd: () => {
-                setDragTab(null);
-                setOverTab(null);
-              },
-            };
-          })}
+          items={tabOrder.map((key) => ({
+            value: key,
+            label: tabMeta[key].label,
+            badge: tabMeta[key].count,
+            title: '点击切换 · 拖拽调整顺序',
+            draggable: isDesktop,
+            onDragStart: handleTabDragStart(key),
+            onDragOver: handleTabDragOver(key),
+            onDrop: handleTabDrop(key),
+            onDragEnd: () => setDragTab(null),
+          }))}
         />
         {!isFloatingDesktop && (
           <div className="margin-head-actions">
@@ -318,11 +247,7 @@ export function ReadingMargin({
               title="收起研读栏 (⌘.)"
               onClick={onClose}
             >
-              {dock === 'right' ? (
-                <PanelRightClose size={15} strokeWidth={1.75} />
-              ) : (
-                <X size={15} strokeWidth={1.75} />
-              )}
+              {dock === 'right' ? <PanelRightClose size={15} strokeWidth={1.75} /> : <X size={15} strokeWidth={1.75} />}
             </button>
           </div>
         )}
@@ -353,7 +278,6 @@ export function ReadingMargin({
               toast={toast}
             />
           )}
-
           {tab === 'vocab' && (
             <MarginVocabTab
               vocab={vocab}
@@ -367,7 +291,6 @@ export function ReadingMargin({
               onLookupVocabWord={onLookupVocabWord}
             />
           )}
-
           {tab === 'note' && (
             <MarginNoteSynthTab
               topic={topic}
@@ -387,34 +310,8 @@ export function ReadingMargin({
               toast={toast}
             />
           )}
-
           {tab === 'outline' && (
-            <div className="margin-pane">
-              {sections.length === 0 ? (
-                <div className="margin-empty">
-                  <strong>本文暂无标题大纲</strong>
-                  <p>在任意段落输入 # / ## / ### 或使用 / 斜杠菜单插入标题即可生成结构大纲。</p>
-                </div>
-              ) : (
-                <nav className="outline-nav" aria-label="文章章节大纲">
-                  {sections.map((sec) => {
-                    const active = sec.blockIndex <= currentBlock &&
-                      (sections.find((s) => s.blockIndex > sec.blockIndex && s.blockIndex <= currentBlock) === undefined);
-                    return (
-                      <button
-                        key={sec.blockIndex}
-                        type="button"
-                        className={`outline-item level-${sec.level}${active ? ' is-active' : ''}`}
-                        onClick={() => onJumpToBlock(sec.blockIndex)}
-                      >
-                        <span className="outline-num mono">{sec.number}</span>
-                        <span className="outline-title">{sec.title}</span>
-                      </button>
-                    );
-                  })}
-                </nav>
-              )}
-            </div>
+            <ReadingMarginOutline sections={sections} currentBlock={currentBlock} onJumpToBlock={onJumpToBlock} />
           )}
         </div>
       </div>
@@ -434,37 +331,19 @@ export function ReadingMargin({
         maxHeight={Math.max(400, typeof window !== 'undefined' ? window.innerHeight - 40 : 760)}
         onChangeRect={onFloatRectChange}
         onDock={(target) => {
-          if (target === 'left' || target === 'right' || target === 'bottom') {
-            onDockChange(target);
-          }
+          if (target === 'left' || target === 'right' || target === 'bottom') onDockChange(target);
         }}
         onClose={onClose}
         className="margin-float-panel"
       >
-        <aside
-          className="margin-rail is-floating"
-          data-state={presence.state}
-          data-dock="float"
-          aria-label="研读栏"
-        >
+        <aside className="margin-rail is-floating" data-state={presence.state} data-dock="float" aria-label="研读栏">
           {marginInner}
         </aside>
       </FloatingPanel>
     );
   }
 
-  const dockClass =
-    dock === 'left'
-      ? ' is-dock-left'
-      : dock === 'bottom'
-        ? ' is-dock-bottom'
-        : '';
-
-  const railStyle = (
-    dock === 'bottom'
-      ? { '--margin-h': `${height}px` }
-      : { '--margin-w': `${width}px` }
-  ) as unknown as CSSProperties;
+  const railStyle = (dock === 'bottom' ? { '--margin-h': `${height}px` } : { '--margin-w': `${width}px` }) as unknown as CSSProperties;
 
   return (
     <>
@@ -476,50 +355,23 @@ export function ReadingMargin({
         bottomHeight={height}
         label="研读栏"
       />
-      <div
-        className="margin-scrim"
-        data-state={presence.state}
-        aria-hidden="true"
-        onClick={onClose}
-      />
+      <div className="margin-scrim" data-state={presence.state} aria-hidden="true" onClick={onClose} />
       <aside
-        className={`margin-rail${dockClass}`}
+        className={`margin-rail${getDockClassName(dock)}`}
         data-state={presence.state}
         data-dock={dock}
         style={railStyle}
         aria-label="研读栏"
       >
-        {isDesktop && dock === 'right' && (
+        {resizeCfg && (
           <ResizeHandle
-            label="调整右侧研读栏宽度"
-            value={width}
-            min={280}
-            max={560}
-            edge="left"
-            onChange={onWidthChange}
-            onDoubleClick={() => onWidthChange(360)}
-          />
-        )}
-        {isDesktop && dock === 'bottom' && (
-          <ResizeHandle
-            label="调整底部研读栏高度"
-            value={height}
-            min={180}
-            max={520}
-            edge="top"
-            onChange={onHeightChange}
-            onDoubleClick={() => onHeightChange(280)}
-          />
-        )}
-        {isDesktop && dock === 'left' && (
-          <ResizeHandle
-            label="调整左侧研读栏宽度"
-            value={width}
-            min={280}
-            max={560}
-            edge="right"
-            onChange={onWidthChange}
-            onDoubleClick={() => onWidthChange(360)}
+            label={resizeCfg.label}
+            value={resizeCfg.value}
+            min={resizeCfg.min}
+            max={resizeCfg.max}
+            edge={resizeCfg.edge}
+            onChange={resizeCfg.axis === 'height' ? onHeightChange : onWidthChange}
+            onDoubleClick={() => (resizeCfg.axis === 'height' ? onHeightChange(resizeCfg.defaultValue) : onWidthChange(resizeCfg.defaultValue))}
           />
         )}
         {marginInner}

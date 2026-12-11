@@ -1,36 +1,24 @@
-import {
-  Activity,
-  ArrowLeft,
-  ArrowRight,
-  ChevronDown,
-  Clock,
-  Maximize2,
-  Minimize2,
-  MoreHorizontal,
-  Timer,
-  Volume2,
-  VolumeX,
-} from 'lucide-react';
+import { Activity, Maximize2, Minimize2, MoreHorizontal } from 'lucide-react';
 import type { RefObject } from 'react';
-import {
-  canStepHistoryBack,
-  canStepHistoryForward,
-  formatCountdownSec,
-  stepReviewHistory,
-  type MiniGradeMode,
-  type ReviewHistoryStack,
-  type UnifiedStreamMode,
-} from '../../../shared/miniSystem.ts';
-import type { Card } from '../../../shared/types.ts';
+import type { MiniGradeMode, UnifiedStreamMode } from '../../../shared/miniSystem.ts';
 import type { ReviewScope } from '../../app/useStore.ts';
 import { useWorkspaceCopy } from '../../lib/i18n.ts';
-import { fmtIntervalDays, pct } from '../../ui/Formatters.ts';
 import type { ToastFn } from '../../ui/Toast.tsx';
 import { ReviewAdvancedPopover } from './ReviewDialogs.tsx';
 import type { InsightTab } from './ReviewInsightDrawer.tsx';
-import { HORIZONS, KIND_LABELS, type DrillMode, type NonDefaultModePill } from './reviewUtils.ts';
+import {
+  FocusCardTelemetryFloat,
+  MicrobarHorizonMenu,
+  MicrobarSharedControls,
+  type MicrobarHorizonMenuBase,
+  type MicrobarSharedControlsBase,
+} from './ReviewStageMicrobarParts.tsx';
+import { getScopeKindLabel, isFocusMicrobarPinned } from './reviewMicrobarHelpers.ts';
+import type { DrillMode, NonDefaultModePill } from './reviewUtils.ts';
 
-export interface ReviewStageMicrobarProps {
+export { FocusCardTelemetryFloat };
+
+export interface ReviewStageMicrobarProps extends MicrobarSharedControlsBase, MicrobarHorizonMenuBase {
   focusScreen: boolean;
   microbarPinned: boolean;
   showFocusTelemetry: boolean;
@@ -41,39 +29,15 @@ export interface ReviewStageMicrobarProps {
   reviewScope: ReviewScope | null;
   onClearScope: () => void;
   nonDefaultModePill: NonDefaultModePill | null;
-  horizonSec: number;
-  currentHorizonLabel: string;
-  horizonMenuOpen: boolean;
-  horizonPresence: { mounted: boolean; state: 'open' | 'closing' };
-  horizonWrapRef: RefObject<HTMLDivElement | null>;
-  onCancelHorizonClose: () => void;
-  onScheduleHorizonClose: () => void;
-  onSetHorizonMenuOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
-  onHorizonSecChange: (sec: number) => void;
   advOpen: boolean;
   advWrapRef: RefObject<HTMLDivElement | null>;
   hasAdvancedOverrides: boolean;
-  onSetAdvOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
   insightTab: InsightTab | null;
   hasRipples: boolean;
   onToggleInsightDrawer: () => void;
-  activeCard: Card | null;
-  revealed: boolean;
-  viewingHistory: boolean;
-  historyStack: ReviewHistoryStack;
-  onSetHistoryStack: (
-    updater: ReviewHistoryStack | ((prev: ReviewHistoryStack) => ReviewHistoryStack),
-  ) => void;
-  isSpeaking: boolean;
-  autoSpeak: boolean;
   onSetAutoSpeak: (updater: boolean | ((prev: boolean) => boolean)) => void;
-  onSpeakCurrentCard: (card: Card | null, isRevealed: boolean) => void;
-  onStopCardSpeech: () => void;
   timerMinutes: number;
-  timerRemainingSec: number | null;
-  timerDone: boolean;
   onStartFocusTimer: (minutes: number) => void;
-  onStopFocusTimer: () => void;
   drillMode: DrillMode;
   sessionDrillCount: number;
   isCustomCardScope: boolean;
@@ -102,179 +66,57 @@ export interface ReviewStageMicrobarProps {
 
 export function ReviewStageMicrobar(props: ReviewStageMicrobarProps) {
   const memCopy = useWorkspaceCopy().memory;
-  const {
-    focusScreen,
-    microbarPinned,
-    showFocusTelemetry,
-    onToggleFocusTelemetry,
-    onEnterFocusScreen,
-    onExitFocusScreen,
-    dualTrackRemaining,
-    reviewScope,
-    onClearScope,
-    nonDefaultModePill,
-    horizonSec,
-    currentHorizonLabel,
-    horizonMenuOpen,
-    horizonPresence,
-    horizonWrapRef,
-    onCancelHorizonClose,
-    onScheduleHorizonClose,
-    onSetHorizonMenuOpen,
-    onHorizonSecChange,
-    advOpen,
-    advWrapRef,
-    hasAdvancedOverrides,
-    onSetAdvOpen,
-    insightTab,
-    hasRipples,
-    onToggleInsightDrawer,
-    activeCard,
-    revealed,
-    viewingHistory,
-    historyStack,
-    onSetHistoryStack,
-    isSpeaking,
-    autoSpeak,
-    onSetAutoSpeak,
-    onSpeakCurrentCard,
-    onStopCardSpeech,
-    timerMinutes,
-    timerRemainingSec,
-    timerDone,
-    onStartFocusTimer,
-    onStopFocusTimer,
-    drillMode,
-    sessionDrillCount,
-    isCustomCardScope,
-    streamMixMode,
-    cardsPerTopic,
-    submitting,
-    scheduling,
-    advancing,
-    gradeMode,
-    typeCheckEnabled,
-    retentionPct,
-    onSelectDrillMode,
-    onClearRandomBranchDrill,
-    onChangeMixMode,
-    onChangeCardsPerTopic,
-    onScheduleInterval,
-    onOpenIntervalPicker,
-    onOpenResetConfirm,
-    onOpenFormationDialog,
-    onAdvanceCards,
-    onSelectGradeMode,
-    onToggleTypeCheck,
-    onOpenEngineSettings,
-    toast,
-  } = props;
+  const remainText =
+    props.dualTrackRemaining > 0 ? memCopy.remaining(props.dualTrackRemaining) : memCopy.remainingZero;
 
-  const renderHistoryGroup = (compact: boolean) => (
-    <div className="mem-tool-group mem-micro-desktop-only" role="group" aria-label="复习历史回看">
-      <button
-        type="button"
-        className={`mem-tool-icon-btn${viewingHistory ? ' is-on' : ''}`}
-        disabled={!canStepHistoryBack(historyStack)}
-        title={compact ? '回看上一张 (⌥←)' : '回看上一张刚复习的卡片 (⌥←)'}
-        aria-label={compact ? '回看上一张' : '复习历史后退'}
-        onClick={() => onSetHistoryStack((prev) => stepReviewHistory(prev, -1))}
-      >
-        <ArrowLeft size={13} strokeWidth={1.75} />
-      </button>
-      <button
-        type="button"
-        className="mem-tool-icon-btn"
-        disabled={!canStepHistoryForward(historyStack)}
-        title={compact ? '返回下一张 (⌥→)' : '沿复习足迹前进 (⌥→)'}
-        aria-label={compact ? '返回下一张' : '复习历史前进'}
-        onClick={() => onSetHistoryStack((prev) => stepReviewHistory(prev, 1))}
-      >
-        <ArrowRight size={13} strokeWidth={1.75} />
-      </button>
-    </div>
-  );
-
-  const renderSpeakButton = (desktopOnly: boolean) => (
-    <button
-      type="button"
-      className={`mem-tool-icon-btn${desktopOnly ? ' mem-micro-desktop-only' : ''}${isSpeaking ? ' is-on' : ''}`}
-      disabled={!activeCard}
-      title={
-        isSpeaking
-          ? '停止朗读 (R)'
-          : desktopOnly && autoSpeak
-            ? '朗读当前卡 (R) · 自动朗读已开启'
-            : '朗读当前卡 (R)'
-      }
-      aria-label={isSpeaking ? '停止朗读' : '朗读当前卡'}
-      onClick={() => {
-        if (isSpeaking) onStopCardSpeech();
-        else onSpeakCurrentCard(activeCard, revealed);
-      }}
-    >
-      {isSpeaking ? (
-        <VolumeX size={13} strokeWidth={1.75} />
-      ) : (
-        <Volume2 size={13} strokeWidth={1.75} />
-      )}
-      {autoSpeak && <span className="mem-autospeak-dot" aria-hidden="true" />}
-    </button>
-  );
-
-  const renderTimerPill = (focusMode: boolean) =>
-    (timerRemainingSec !== null || timerDone) && (
-      <button
-        type="button"
-        className={`mem-timer-pill mono tabular-nums${timerDone ? ' is-done' : ''}`}
-        title={focusMode ? '单击停止专注倒计时' : '专注倒计时进行中，单击停止'}
-        onClick={onStopFocusTimer}
-      >
-        <Timer size={12} strokeWidth={1.75} />
-        <span>
-          {timerRemainingSec !== null
-            ? formatCountdownSec(timerRemainingSec)
-            : focusMode
-              ? '完成'
-              : '已完成'}
-        </span>
-      </button>
-    );
-
-  if (focusScreen) {
+  if (props.focusScreen) {
+    const pinned = isFocusMicrobarPinned({
+      timerRemainingSec: props.timerRemainingSec,
+      timerDone: props.timerDone,
+      isSpeaking: props.isSpeaking,
+      showFocusTelemetry: props.showFocusTelemetry,
+    });
     return (
-      <div
-        className={`mem-microbar-zone is-focus${timerRemainingSec !== null || timerDone || isSpeaking || showFocusTelemetry ? ' is-pinned' : ''}`}
-        role="toolbar"
-        aria-label="专注复习微栏"
-      >
+      <div className={`mem-microbar-zone is-focus${pinned ? ' is-pinned' : ''}`} role="toolbar" aria-label="专注复习微栏">
         <div className="mem-microbar is-focus">
           <div className="mem-microbar-left">
-            <span className="mem-micro-remain mono tabular-nums">
-              {dualTrackRemaining > 0 ? memCopy.remaining(dualTrackRemaining) : memCopy.remainingZero}
-            </span>
+            <span className="mem-micro-remain mono tabular-nums">{remainText}</span>
           </div>
           <div className="mem-microbar-controls">
-            {renderHistoryGroup(true)}
-            {renderSpeakButton(false)}
-            {revealed && activeCard && (
-              <button
-                type="button"
-                className={`mem-tool-btn${showFocusTelemetry ? ' is-on' : ''}`}
-                aria-pressed={showFocusTelemetry}
-                title="展开或隐藏当前卡片记忆参数"
-                onClick={onToggleFocusTelemetry}
-              >
-                <Activity size={12} strokeWidth={1.75} />
-                <span>{memCopy.cardData}</span>
-              </button>
-            )}
-            {renderTimerPill(true)}
+            <MicrobarSharedControls
+              focusMode
+              viewingHistory={props.viewingHistory}
+              historyStack={props.historyStack}
+              onSetHistoryStack={props.onSetHistoryStack}
+              activeCard={props.activeCard}
+              revealed={props.revealed}
+              isSpeaking={props.isSpeaking}
+              autoSpeak={props.autoSpeak}
+              onSpeakCurrentCard={props.onSpeakCurrentCard}
+              onStopCardSpeech={props.onStopCardSpeech}
+              timerRemainingSec={props.timerRemainingSec}
+              timerDone={props.timerDone}
+              onStopFocusTimer={props.onStopFocusTimer}
+              betweenSpeakAndTimer={
+                props.revealed && props.activeCard ? (
+                  <button
+                    type="button"
+                    className={`mem-tool-btn${props.showFocusTelemetry ? ' is-on' : ''}`}
+                    aria-pressed={props.showFocusTelemetry}
+                    title="展开或隐藏当前卡片记忆参数"
+                    onClick={props.onToggleFocusTelemetry}
+                  >
+                    <Activity size={12} strokeWidth={1.75} />
+                    <span>{memCopy.cardData}</span>
+                  </button>
+                ) : null
+              }
+            />
             <button
               type="button"
               className="mem-tool-btn is-on"
               title={`${memCopy.exitFocus} (Esc)`}
-              onClick={onExitFocusScreen}
+              onClick={props.onExitFocusScreen}
             >
               <Minimize2 size={13} strokeWidth={1.75} />
               <span>{memCopy.exitFocus}</span>
@@ -287,237 +129,159 @@ export function ReviewStageMicrobar(props: ReviewStageMicrobarProps) {
 
   return (
     <div
-      className={`mem-microbar-zone${microbarPinned ? ' is-pinned' : ''}`}
+      className={`mem-microbar-zone${props.microbarPinned ? ' is-pinned' : ''}`}
       role="toolbar"
       aria-label="记忆流控制微栏"
     >
       <div className="mem-microbar">
         <div className="mem-microbar-left">
-          {reviewScope && (
+          {props.reviewScope && (
             <span className="mem-scope-pill">
               <span className="mem-scope-text">
-                {reviewScope.kind === 'random_branch'
-                  ? '分支抽测'
-                  : reviewScope.kind === 'neural'
-                    ? '神经流'
-                    : '范围'}
-                · {reviewScope.title}
+                {getScopeKindLabel(props.reviewScope.kind)}· {props.reviewScope.title}
               </span>
               <button
                 type="button"
                 className="mem-scope-clear"
                 aria-label="退出子集范围"
                 onClick={() => {
-                  if (reviewScope.kind === 'random_branch') onClearRandomBranchDrill();
-                  onClearScope();
+                  if (props.reviewScope?.kind === 'random_branch') props.onClearRandomBranchDrill();
+                  props.onClearScope();
                 }}
               >
                 ×
               </button>
             </span>
           )}
-
-          {nonDefaultModePill && (
-            <span className={`mem-mode-pill ${nonDefaultModePill.tone}`}>
-              <span className="tabular-nums">{nonDefaultModePill.label}</span>
+          {props.nonDefaultModePill && (
+            <span className={`mem-mode-pill ${props.nonDefaultModePill.tone}`}>
+              <span className="tabular-nums">{props.nonDefaultModePill.label}</span>
               <button
                 type="button"
                 className="mem-mode-clear"
                 aria-label="返回默认实时记忆流"
                 title="一键返回默认实时流"
-                onClick={nonDefaultModePill.onClear}
+                onClick={props.nonDefaultModePill.onClear}
               >
                 ×
               </button>
             </span>
           )}
-
-          <span className="mem-micro-remain mono tabular-nums">
-            {dualTrackRemaining > 0 ? memCopy.remaining(dualTrackRemaining) : memCopy.remainingZero}
-          </span>
+          <span className="mem-micro-remain mono tabular-nums">{remainText}</span>
         </div>
 
         <div className="mem-microbar-controls">
-          <div
-            ref={horizonWrapRef}
-            className="mem-hover-wrap mem-micro-desktop-only"
-            onMouseEnter={() => {
-              onCancelHorizonClose();
-              onSetHorizonMenuOpen(true);
-            }}
-            onMouseLeave={onScheduleHorizonClose}
-          >
-            <button
-              type="button"
-              className={`mem-tool-btn mem-horizon-trigger mono tabular-nums${horizonSec > 0 ? ' is-accent' : ''}${horizonMenuOpen ? ' is-open' : ''}`}
-              aria-haspopup="menu"
-              aria-expanded={horizonMenuOpen}
-              title="切换时间推演视野"
-              onClick={() => {
-                onCancelHorizonClose();
-                onSetAdvOpen(false);
-                onSetHorizonMenuOpen((v) => !v);
-              }}
-            >
-              <Clock size={12} strokeWidth={1.75} />
-              <span>{horizonSec === 0 ? memCopy.horizonNow : currentHorizonLabel}</span>
-              <ChevronDown size={11} strokeWidth={1.75} className="mem-caret" />
-            </button>
-            {horizonPresence.mounted && (
-              <div
-                className="mem-hover-menu is-row"
-                data-state={horizonPresence.state}
-                role="menu"
-                aria-label="时间推演视野选项"
-                onMouseEnter={onCancelHorizonClose}
-                onMouseLeave={onScheduleHorizonClose}
-              >
-                {HORIZONS.map((h) => (
-                  <button
-                    key={h.sec}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={horizonSec === h.sec}
-                    className={`mem-hover-item mono tabular-nums${horizonSec === h.sec ? ' is-on' : ''}`}
-                    onClick={() => {
-                      onHorizonSecChange(h.sec);
-                      onSetHorizonMenuOpen(false);
-                    }}
-                  >
-                    {h.label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {renderHistoryGroup(false)}
-          {renderSpeakButton(true)}
-          {renderTimerPill(false)}
-
+          <MicrobarHorizonMenu
+            horizonSec={props.horizonSec}
+            currentHorizonLabel={props.currentHorizonLabel}
+            horizonNowLabel={memCopy.horizonNow}
+            horizonMenuOpen={props.horizonMenuOpen}
+            horizonPresence={props.horizonPresence}
+            horizonWrapRef={props.horizonWrapRef}
+            onCancelHorizonClose={props.onCancelHorizonClose}
+            onScheduleHorizonClose={props.onScheduleHorizonClose}
+            onSetHorizonMenuOpen={props.onSetHorizonMenuOpen}
+            onHorizonSecChange={props.onHorizonSecChange}
+            onSetAdvOpen={props.onSetAdvOpen}
+          />
+          <MicrobarSharedControls
+            focusMode={false}
+            viewingHistory={props.viewingHistory}
+            historyStack={props.historyStack}
+            onSetHistoryStack={props.onSetHistoryStack}
+            activeCard={props.activeCard}
+            revealed={props.revealed}
+            isSpeaking={props.isSpeaking}
+            autoSpeak={props.autoSpeak}
+            onSpeakCurrentCard={props.onSpeakCurrentCard}
+            onStopCardSpeech={props.onStopCardSpeech}
+            timerRemainingSec={props.timerRemainingSec}
+            timerDone={props.timerDone}
+            onStopFocusTimer={props.onStopFocusTimer}
+          />
           <button
             type="button"
-            className={`mem-tool-btn mem-insight-trigger${insightTab !== null ? ' is-on' : ''}`}
-            aria-pressed={insightTab !== null}
+            className={`mem-tool-btn mem-insight-trigger${props.insightTab !== null ? ' is-on' : ''}`}
+            aria-pressed={props.insightTab !== null}
             aria-label="打开或关闭记忆洞察抽屉"
             title="洞察（观测台 / 知识图谱 / 遗忘曲线）"
-            onClick={onToggleInsightDrawer}
+            onClick={props.onToggleInsightDrawer}
           >
             <Activity size={13} strokeWidth={1.75} />
             <span>{memCopy.insightBtn}</span>
-            {hasRipples && <span className="mem-ripple-dot" aria-hidden="true" />}
+            {props.hasRipples && <span className="mem-ripple-dot" aria-hidden="true" />}
           </button>
-
           <button
             type="button"
             className="mem-tool-icon-btn mem-micro-desktop-only"
             title="进入全屏专注复习屏"
             aria-label="进入全屏专注复习屏"
-            onClick={onEnterFocusScreen}
+            onClick={props.onEnterFocusScreen}
           >
             <Maximize2 size={13} strokeWidth={1.75} />
           </button>
-
-          <div ref={advWrapRef} className="mem-hover-wrap">
+          <div ref={props.advWrapRef} className="mem-hover-wrap">
             <button
               type="button"
-              className={`mem-tool-icon-btn mem-micro-more-btn${advOpen ? ' is-on is-open' : ''}`}
+              className={`mem-tool-icon-btn mem-micro-more-btn${props.advOpen ? ' is-on is-open' : ''}`}
               aria-haspopup="dialog"
-              aria-expanded={advOpen}
+              aria-expanded={props.advOpen}
               aria-label="更多复习设置"
               title="队列、评分、朗读与专注设置"
               onClick={() => {
-                onSetHorizonMenuOpen(false);
-                onSetAdvOpen((v) => !v);
+                props.onSetHorizonMenuOpen(false);
+                props.onSetAdvOpen((v) => !v);
               }}
             >
               <MoreHorizontal size={14} strokeWidth={1.75} />
-              {hasAdvancedOverrides && <span className="mem-adv-dot" aria-hidden="true" />}
+              {props.hasAdvancedOverrides && <span className="mem-adv-dot" aria-hidden="true" />}
             </button>
-
             <ReviewAdvancedPopover
-              open={advOpen}
-              drillMode={drillMode}
-              sessionDrillCount={sessionDrillCount}
-              horizonSec={horizonSec}
-              isCustomCardScope={isCustomCardScope}
-              streamMixMode={streamMixMode}
-              cardsPerTopic={cardsPerTopic}
-              activeCard={activeCard}
-              submitting={submitting}
-              scheduling={scheduling}
-              advancing={advancing}
-              gradeMode={gradeMode}
-              timerMinutes={timerMinutes}
-              timerRemainingSec={timerRemainingSec}
-              autoSpeak={autoSpeak}
-              typeCheckEnabled={typeCheckEnabled}
-              retentionPct={retentionPct}
-              onSelectDrillMode={onSelectDrillMode}
-              onHorizonSecChange={onHorizonSecChange}
-              onChangeMixMode={onChangeMixMode}
-              onChangeCardsPerTopic={onChangeCardsPerTopic}
-              onScheduleInterval={onScheduleInterval}
-              onOpenIntervalPicker={onOpenIntervalPicker}
-              onOpenResetConfirm={onOpenResetConfirm}
-              onOpenFormationDialog={onOpenFormationDialog}
-              onAdvanceCards={onAdvanceCards}
-              onSelectGradeMode={onSelectGradeMode}
-              onStartFocusTimer={onStartFocusTimer}
-              onStopFocusTimer={onStopFocusTimer}
+              open={props.advOpen}
+              drillMode={props.drillMode}
+              sessionDrillCount={props.sessionDrillCount}
+              horizonSec={props.horizonSec}
+              isCustomCardScope={props.isCustomCardScope}
+              streamMixMode={props.streamMixMode}
+              cardsPerTopic={props.cardsPerTopic}
+              activeCard={props.activeCard}
+              submitting={props.submitting}
+              scheduling={props.scheduling}
+              advancing={props.advancing}
+              gradeMode={props.gradeMode}
+              timerMinutes={props.timerMinutes}
+              timerRemainingSec={props.timerRemainingSec}
+              autoSpeak={props.autoSpeak}
+              typeCheckEnabled={props.typeCheckEnabled}
+              retentionPct={props.retentionPct}
+              onSelectDrillMode={props.onSelectDrillMode}
+              onHorizonSecChange={props.onHorizonSecChange}
+              onChangeMixMode={props.onChangeMixMode}
+              onChangeCardsPerTopic={props.onChangeCardsPerTopic}
+              onScheduleInterval={props.onScheduleInterval}
+              onOpenIntervalPicker={props.onOpenIntervalPicker}
+              onOpenResetConfirm={props.onOpenResetConfirm}
+              onOpenFormationDialog={props.onOpenFormationDialog}
+              onAdvanceCards={props.onAdvanceCards}
+              onSelectGradeMode={props.onSelectGradeMode}
+              onStartFocusTimer={props.onStartFocusTimer}
+              onStopFocusTimer={props.onStopFocusTimer}
               onToggleAutoSpeak={() => {
-                onSetAutoSpeak((v) => {
+                props.onSetAutoSpeak((v) => {
                   const next = !v;
-                  toast(next ? '已开启切卡自动语音朗读' : '已关闭自动朗读');
-                  if (!next) onStopCardSpeech();
+                  props.toast(next ? '已开启切卡自动语音朗读' : '已关闭自动朗读');
+                  if (!next) props.onStopCardSpeech();
                   return next;
                 });
               }}
-              onToggleTypeCheck={onToggleTypeCheck}
-              onEnterFocusScreen={onEnterFocusScreen}
-              onOpenEngineSettings={onOpenEngineSettings}
-              onClose={() => onSetAdvOpen(false)}
+              onToggleTypeCheck={props.onToggleTypeCheck}
+              onEnterFocusScreen={props.onEnterFocusScreen}
+              onOpenEngineSettings={props.onOpenEngineSettings}
+              onClose={() => props.onSetAdvOpen(false)}
             />
           </div>
         </div>
       </div>
     </div>
-  );
-}
-
-export function FocusCardTelemetryFloat({
-  card,
-  currentRecall,
-}: {
-  card: Card;
-  currentRecall: number | null;
-}) {
-  return (
-    <aside className="mini-card-data-float mono tabular-nums" aria-label="卡片实时数据浮窗">
-      <div className="mini-data-float-head">
-        <span>卡片数据 #{card.numeric_id}</span>
-        <span>{KIND_LABELS[card.kind]}</span>
-      </div>
-      <div className="mini-data-float-grid">
-        <div>
-          <small>稳定度 S</small>
-          <strong>{card.stability ? fmtIntervalDays(card.stability) : '新卡'}</strong>
-        </div>
-        <div>
-          <small>提取率 R</small>
-          <strong>{card.reps === 0 ? '新卡' : pct(currentRecall)}</strong>
-        </div>
-        <div>
-          <small>难度 D</small>
-          <strong>{card.difficulty !== null ? card.difficulty.toFixed(1) : '-'}</strong>
-        </div>
-        <div>
-          <small>复习 / 遗忘</small>
-          <strong>
-            {card.reps} / {card.lapses}
-          </strong>
-        </div>
-      </div>
-    </aside>
   );
 }
