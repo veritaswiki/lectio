@@ -1,16 +1,19 @@
 import { Ban, Copy, Plus, Ticket } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
-import { USER_TIER_DEFAULTS } from '../../../shared/constants.ts';
-import type {
-  AdminOverviewPayload,
-  LicenseCodeItem,
-  UserTier,
-} from '../../../shared/types.ts';
+import type { AdminOverviewPayload, LicenseCodeItem } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
 import { ConfirmDialog } from '../../ui/Dialog.tsx';
 import { errorMessage, fmtDateShort } from '../../ui/Formatters.ts';
 import { UiSegmentedControl, UiSwitch } from '../../ui/Primitives.tsx';
 import type { ToastFn } from '../../ui/Toast.tsx';
+import {
+  buildLicenseCreatePayload,
+  describeLicenseGrants,
+  INITIAL_LICENSE_FORM,
+  licenseStatusInfo,
+  type LicenseFormState,
+  type LicenseTierChoice,
+} from './adminLicenseHelpers.ts';
 
 export interface AdminLicenseManagerProps {
   licenses: LicenseCodeItem[];
@@ -18,90 +21,49 @@ export interface AdminLicenseManagerProps {
   toast: ToastFn;
 }
 
-type LicenseTierChoice = 'none' | UserTier;
+const TIER_OPTIONS: Array<{ value: LicenseTierChoice; label: string }> = [
+  { value: 'none', label: '不改等级' },
+  { value: 'free', label: 'Free' },
+  { value: 'pro', label: 'Pro' },
+  { value: 'vip', label: 'VIP' },
+];
 
-function describeLicenseGrants(lic: LicenseCodeItem): string {
-  const parts: string[] = [];
-  if (lic.grant_tier) {
-    parts.push(USER_TIER_DEFAULTS[lic.grant_tier].label);
-  }
-  if (lic.duration_days) {
-    parts.push(`${lic.duration_days} 天`);
-  } else if (lic.grant_tier) {
-    parts.push('永久');
-  }
-  if (lic.grant_rwkv) {
-    parts.push('+RWKV 资格');
-  }
-  if (lic.grant_quota_mb) {
-    parts.push(`${lic.grant_quota_mb} MB`);
-  }
-  if (lic.grant_max_topics !== null) {
-    parts.push(lic.grant_max_topics === -1 ? '文档无上限' : `文档 ${lic.grant_max_topics}`);
-  }
-  if (lic.grant_max_cards !== null) {
-    parts.push(lic.grant_max_cards === -1 ? '卡片无上限' : `卡片 ${lic.grant_max_cards}`);
-  }
-  return parts.join(' · ') || '基础权益';
-}
-
-function licenseStatusInfo(
-  lic: LicenseCodeItem,
-  now = Date.now(),
-): {
+const NUMERIC_FIELDS: ReadonlyArray<{
+  key: 'durationDays' | 'quotaMb' | 'maxUses' | 'count';
+  id: string;
   label: string;
-  tone: 'active' | 'used' | 'expired' | 'revoked';
-} {
-  if (lic.revoked_at !== null) return { label: '已作废', tone: 'revoked' };
-  if (lic.expires_at !== null && lic.expires_at <= now) return { label: '已过期', tone: 'expired' };
-  if (lic.used_count >= lic.max_uses) return { label: '已用完', tone: 'used' };
-  return { label: '可用', tone: 'active' };
-}
+  min: number;
+  max: number;
+  placeholder?: string;
+}> = [
+  { key: 'durationDays', id: 'admin-lic-days', label: '等级有效天数（留空永久）', min: 1, max: 3650, placeholder: '永久' },
+  { key: 'quotaMb', id: 'admin-lic-quota', label: '额外存储配额 MB（可选）', min: 32, max: 1048576, placeholder: '默认跟等级' },
+  { key: 'maxUses', id: 'admin-lic-uses', label: '单码可用次数', min: 1, max: 10000 },
+  { key: 'count', id: 'admin-lic-count', label: '批量生成数量 (1-20)', min: 1, max: 20 },
+];
 
 export function AdminLicenseManager({
   licenses,
   onOverviewChange,
   toast,
 }: AdminLicenseManagerProps) {
-  const [licTier, setLicTier] = useState<LicenseTierChoice>('pro');
-  const [licGrantRwkv, setLicGrantRwkv] = useState(true);
-  const [licDurationDays, setLicDurationDays] = useState('30');
-  const [licQuotaMb, setLicQuotaMb] = useState('');
-  const [licMaxUses, setLicMaxUses] = useState('1');
-  const [licCount, setLicCount] = useState('1');
-  const [licExpiresInDays, setLicExpiresInDays] = useState('');
-  const [licNote, setLicNote] = useState('');
+  const [form, setForm] = useState<LicenseFormState>(INITIAL_LICENSE_FORM);
   const [licBusy, setLicBusy] = useState(false);
   const [freshLicenses, setFreshLicenses] = useState<LicenseCodeItem[]>([]);
   const [revokeLicenseTarget, setRevokeLicenseTarget] = useState<LicenseCodeItem | null>(null);
 
+  const setField = <K extends keyof LicenseFormState>(key: K, value: LicenseFormState[K]) =>
+    setForm((prev) => ({ ...prev, [key]: value }));
+
   const handleCreateLicenses = async (e: FormEvent) => {
     e.preventDefault();
     if (licBusy) return;
-
-    const count = Math.max(1, Math.min(20, Number.parseInt(licCount, 10) || 1));
-    const maxUses = Math.max(1, Number.parseInt(licMaxUses, 10) || 1);
-    const durationDays = licDurationDays.trim() ? Number.parseInt(licDurationDays.trim(), 10) : null;
-    const quotaMb = licQuotaMb.trim() ? Number.parseInt(licQuotaMb.trim(), 10) : null;
-    const expiresInDays = licExpiresInDays.trim()
-      ? Number.parseInt(licExpiresInDays.trim(), 10)
-      : null;
-
     setLicBusy(true);
     try {
-      const res = await api.adminCreateLicenseCodes({
-        count,
-        note: licNote.trim() || undefined,
-        grant_tier: licTier === 'none' ? null : licTier,
-        grant_rwkv: licGrantRwkv,
-        grant_quota_mb: quotaMb,
-        duration_days: durationDays,
-        max_uses: maxUses,
-        expires_in_days: expiresInDays,
-      });
+      const res = await api.adminCreateLicenseCodes(buildLicenseCreatePayload(form));
       onOverviewChange(res.overview);
       setFreshLicenses(res.licenses);
-      setLicNote('');
+      setField('note', '');
       toast(`已生成 ${res.licenses.length} 个授权码`);
     } catch (err: unknown) {
       toast(errorMessage(err, '生成授权码失败'), true);
@@ -134,20 +96,16 @@ export function AdminLicenseManager({
             <div className="auth-field">
               <label>授予会员等级</label>
               <UiSegmentedControl<LicenseTierChoice>
-                value={licTier}
-                onValueChange={(next) => {
-                  setLicTier(next);
-                  if (next === 'pro' || next === 'vip') {
-                    setLicGrantRwkv(true);
-                  }
-                }}
+                value={form.tier}
+                onValueChange={(next) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    tier: next,
+                    grantRwkv: next === 'pro' || next === 'vip' ? true : prev.grantRwkv,
+                  }))
+                }
                 aria-label="授予等级"
-                options={[
-                  { value: 'none', label: '不改等级' },
-                  { value: 'free', label: 'Free' },
-                  { value: 'pro', label: 'Pro' },
-                  { value: 'vip', label: 'VIP' },
-                ]}
+                options={TIER_OPTIONS}
               />
             </div>
 
@@ -155,68 +113,33 @@ export function AdminLicenseManager({
               <label>同时授予 RWKV 算法权限</label>
               <div className="admin-switch-row">
                 <UiSwitch
-                  checked={licGrantRwkv}
-                  onCheckedChange={setLicGrantRwkv}
+                  checked={form.grantRwkv}
+                  onCheckedChange={(checked) => setField('grantRwkv', checked)}
                   aria-label="授予 RWKV 算法权限"
                 />
                 <span className="settings-inline-meta">
-                  {licGrantRwkv ? '兑换后自动获得 RWKV 使用资格' : '仅调整等级或存储空间'}
+                  {form.grantRwkv ? '兑换后自动获得 RWKV 使用资格' : '仅调整等级或存储空间'}
                 </span>
               </div>
             </div>
           </div>
 
           <div className="admin-form-grid-4">
-            <div className="auth-field">
-              <label htmlFor="admin-lic-days">等级有效天数（留空永久）</label>
-              <input
-                id="admin-lic-days"
-                className="text-in mono"
-                type="number"
-                min={1}
-                max={3650}
-                placeholder="永久"
-                value={licDurationDays}
-                onChange={(e) => setLicDurationDays(e.target.value)}
-              />
-            </div>
-            <div className="auth-field">
-              <label htmlFor="admin-lic-quota">额外存储配额 MB（可选）</label>
-              <input
-                id="admin-lic-quota"
-                className="text-in mono"
-                type="number"
-                min={32}
-                max={1048576}
-                placeholder="默认跟等级"
-                value={licQuotaMb}
-                onChange={(e) => setLicQuotaMb(e.target.value)}
-              />
-            </div>
-            <div className="auth-field">
-              <label htmlFor="admin-lic-uses">单码可用次数</label>
-              <input
-                id="admin-lic-uses"
-                className="text-in mono"
-                type="number"
-                min={1}
-                max={10000}
-                value={licMaxUses}
-                onChange={(e) => setLicMaxUses(e.target.value)}
-              />
-            </div>
-            <div className="auth-field">
-              <label htmlFor="admin-lic-count">批量生成数量 (1-20)</label>
-              <input
-                id="admin-lic-count"
-                className="text-in mono"
-                type="number"
-                min={1}
-                max={20}
-                value={licCount}
-                onChange={(e) => setLicCount(e.target.value)}
-              />
-            </div>
+            {NUMERIC_FIELDS.map((field) => (
+              <div key={field.id} className="auth-field">
+                <label htmlFor={field.id}>{field.label}</label>
+                <input
+                  id={field.id}
+                  className="text-in mono"
+                  type="number"
+                  min={field.min}
+                  max={field.max}
+                  placeholder={field.placeholder}
+                  value={form[field.key]}
+                  onChange={(e) => setField(field.key, e.target.value)}
+                />
+              </div>
+            ))}
           </div>
 
           <div className="auth-field-row">
@@ -228,8 +151,8 @@ export function AdminLicenseManager({
                 type="text"
                 maxLength={120}
                 placeholder="例如：首批内测 Pro 月卡"
-                value={licNote}
-                onChange={(e) => setLicNote(e.target.value)}
+                value={form.note}
+                onChange={(e) => setField('note', e.target.value)}
               />
             </div>
             <div className="auth-field">
@@ -241,8 +164,8 @@ export function AdminLicenseManager({
                 min={1}
                 max={3650}
                 placeholder="长期可兑换"
-                value={licExpiresInDays}
-                onChange={(e) => setLicExpiresInDays(e.target.value)}
+                value={form.expiresInDays}
+                onChange={(e) => setField('expiresInDays', e.target.value)}
               />
             </div>
           </div>

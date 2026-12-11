@@ -1,55 +1,38 @@
 import { lazy, Suspense, useRef } from 'react';
-import type {
-  AtomicNote,
-  Card,
-  Extract,
-  Topic,
-  VocabPayload,
-} from '../../../shared/types.ts';
+import type { AtomicNote, Card, Extract, Topic, VocabPayload } from '../../../shared/types.ts';
 import type { FloatRect, MarginDock } from '../../app/useLayoutConfig.ts';
 import type { ReadingPrefs } from '../../app/useReadingPrefs.ts';
 import type { CardOpenMode } from '../../app/useStore.ts';
 import type { ToastFn, ToastOptions } from '../../ui/Toast.tsx';
 import { usePinboard } from '../pinboard/PinboardContext.tsx';
 import type { MarginTab } from './ReadingMargin.tsx';
+import {
+  createOncePrefetch,
+  hasActiveReadingDialog,
+  resolveBatchKnownTargets,
+  shouldOpenReadingMargin,
+} from './readingOverlaysHelpers.ts';
 import type { ReadingDocumentController } from './useReadingDocument.ts';
 import type { ReadingOverlaysController } from './useReadingOverlays.ts';
 import type { ReadingScrollController } from './useReadingScroll.ts';
 import { loadVocabDict, type ReadingVocabController } from './useReadingVocab.ts';
 
-const loadReadingMargin = () =>
-  import('./ReadingMargin.tsx').then((m) => ({ default: m.ReadingMargin }));
-const loadSelectionBar = () =>
-  import('./SelectionBar.tsx').then((m) => ({ default: m.SelectionBar }));
-export const loadVocabPopover = () =>
-  import('./VocabPopover.tsx').then((m) => ({ default: m.VocabPopover }));
-const loadReadingDialogs = () =>
-  import('./ReadingDialogs.tsx').then((m) => ({ default: m.ReadingDialogs }));
+const loadReadingMargin = () => import('./ReadingMargin.tsx').then((m) => ({ default: m.ReadingMargin }));
+const loadSelectionBar = () => import('./SelectionBar.tsx').then((m) => ({ default: m.SelectionBar }));
+export const loadVocabPopover = () => import('./VocabPopover.tsx').then((m) => ({ default: m.VocabPopover }));
+const loadReadingDialogs = () => import('./ReadingDialogs.tsx').then((m) => ({ default: m.ReadingDialogs }));
 
 const ReadingMargin = lazy(loadReadingMargin);
 const SelectionBar = lazy(loadSelectionBar);
 const VocabPopover = lazy(loadVocabPopover);
 const ReadingDialogs = lazy(loadReadingDialogs);
 
-let prefetchedMargin = false;
-export function prefetchReadingMargin(): void {
-  if (prefetchedMargin) return;
-  prefetchedMargin = true;
-  void loadReadingMargin().catch(() => {
-    prefetchedMargin = false;
-  });
-}
+export const prefetchReadingMargin = createOncePrefetch(loadReadingMargin);
+export const prefetchInteractiveOverlays = createOncePrefetch(loadSelectionBar, loadVocabPopover);
 
-let prefetchedInteractiveOverlays = false;
-export function prefetchInteractiveOverlays(): void {
-  if (prefetchedInteractiveOverlays) return;
-  prefetchedInteractiveOverlays = true;
-  void loadSelectionBar().catch(() => {
-    prefetchedInteractiveOverlays = false;
-  });
-  void loadVocabPopover().catch(() => {
-    prefetchedInteractiveOverlays = false;
-  });
+function warmVocabLookup(): void {
+  void loadVocabPopover().catch(() => {});
+  void loadVocabDict().catch(() => {});
 }
 
 export interface ReadingOverlaysLayerProps {
@@ -92,114 +75,69 @@ export interface ReadingOverlaysLayerProps {
   vocabCtrl: ReadingVocabController;
 }
 
-export function ReadingOverlaysLayer({
-  topic,
-  topics,
-  activeCard,
-  cards,
-  extracts,
-  notes,
-  vocab,
-  zenMode,
-  busy,
-  readingPrefs,
-  marginOpen,
-  marginDock,
-  marginWidth,
-  marginHeight,
-  marginFloatRect,
-  marginTabOrder,
-  marginTab,
-  onMarginTabChange,
-  onToggleMargin,
-  onMarginDock,
-  onMarginWidth,
-  onMarginHeight,
-  onMarginFloatRect,
-  onReorderMarginTabs,
-  focusedNoteId,
-  onFocusedNoteHandled,
-  onOpenTopic,
-  onOpenCard,
-  onOpenNote,
-  onReviewBranch,
-  onRefreshSnapshot,
-  undoToastOpts,
-  toast,
-  doc,
-  scroll,
-  overlays,
-  vocabCtrl,
-}: ReadingOverlaysLayerProps) {
+export function ReadingOverlaysLayer(p: ReadingOverlaysLayerProps) {
+  const { topic, activeCard, vocab, busy, toast, doc, scroll, overlays, vocabCtrl } = p;
   const pinboard = usePinboard();
   const marginOpenedRef = useRef(false);
   const selectionOpenedRef = useRef(false);
   const dialogsOpenedRef = useRef(false);
 
-  if (Boolean(topic) && marginOpen && !activeCard && !zenMode) {
-    marginOpenedRef.current = true;
-  }
-  if (overlays.selection) {
-    selectionOpenedRef.current = true;
-  }
-  if (
-    overlays.annotateTarget !== null ||
-    overlays.splitTarget !== null ||
-    overlays.deleteTarget !== null ||
-    overlays.batchKnownTargets !== null ||
-    overlays.confirmDoneOpen ||
-    overlays.branchStatsOpen ||
-    overlays.paramsOpen
-  ) {
-    dialogsOpenedRef.current = true;
-  }
+  const marginVisible = shouldOpenReadingMargin(topic, p.marginOpen, activeCard, p.zenMode);
+  if (marginVisible) marginOpenedRef.current = true;
+  if (overlays.selection) selectionOpenedRef.current = true;
+  if (hasActiveReadingDialog(overlays)) dialogsOpenedRef.current = true;
+
+  const extractSelection = (opts: Parameters<ReadingOverlaysController['createExtractFromText']>[3]) => {
+    const sel = overlays.selection;
+    if (sel) void overlays.createExtractFromText(sel.text, sel.blockIndex, sel.blockUid, opts);
+  };
+
+  const consumeSelection = (fn: (sel: NonNullable<ReadingOverlaysController['selection']>) => void) => {
+    const sel = overlays.selection;
+    if (!sel) return;
+    overlays.clearSelection();
+    fn(sel);
+  };
 
   return (
     <>
       {topic && marginOpenedRef.current && (
         <Suspense fallback={null}>
           <ReadingMargin
-            open={marginOpen && !zenMode && !activeCard}
-            dock={marginDock}
-            width={marginWidth}
-            height={marginHeight}
-            floatRect={marginFloatRect}
-            tabOrder={marginTabOrder}
-            onDockChange={onMarginDock}
-            onWidthChange={onMarginWidth}
-            onHeightChange={onMarginHeight}
-            onFloatRectChange={onMarginFloatRect}
-            onReorderTabs={onReorderMarginTabs}
-            tab={marginTab}
-            onTabChange={onMarginTabChange}
-            onClose={onToggleMargin}
+            open={marginVisible}
+            dock={p.marginDock}
+            width={p.marginWidth}
+            height={p.marginHeight}
+            floatRect={p.marginFloatRect}
+            tabOrder={p.marginTabOrder}
+            onDockChange={p.onMarginDock}
+            onWidthChange={p.onMarginWidth}
+            onHeightChange={p.onMarginHeight}
+            onFloatRectChange={p.onMarginFloatRect}
+            onReorderTabs={p.onReorderMarginTabs}
+            tab={p.marginTab}
+            onTabChange={p.onMarginTabChange}
+            onClose={p.onToggleMargin}
             topic={topic}
             blocks={doc.blocks}
-            cards={cards}
-            extracts={extracts}
+            cards={p.cards}
+            extracts={p.extracts}
             vocab={vocab}
-            notes={notes}
+            notes={p.notes}
             sections={doc.sections}
             currentBlock={scroll.currentBlock}
-            showLingqOverlay={readingPrefs.showUnseenVocab}
+            showLingqOverlay={p.readingPrefs.showUnseenVocab}
             onToggleLingqOverlay={vocabCtrl.toggleUnseenVocab}
             onStepNextVocab={() => void vocabCtrl.stepVocabWord(1)}
             highlightSupported={vocabCtrl.highlightSupported}
             unseenUniqueCount={vocabCtrl.unseenUniqueWords.length}
             onBatchMarkKnown={async () => {
-              const targets =
-                vocabCtrl.unseenUniqueWords.length > 0
-                  ? vocabCtrl.unseenUniqueWords
-                  : (vocab?.candidates ?? []).map((c) => c.word);
-              if (targets.length === 0) {
-                toast('当前没有剩余未标记生词');
-                return;
-              }
-              overlays.setBatchKnownTargets(targets);
+              const targets = resolveBatchKnownTargets(vocabCtrl.unseenUniqueWords, vocab);
+              if (targets.length === 0) toast('当前没有剩余未标记生词');
+              else overlays.setBatchKnownTargets(targets);
             }}
             onLookupVocabWord={(w, rect) => {
-              void loadVocabPopover().catch(() => {});
-              void loadVocabDict().catch(() => {});
+              warmVocabLookup();
               void vocabCtrl.openVocabLookup(w, rect, null, { locateInProse: true });
             }}
             cardComposer={overlays.cardComposer}
@@ -213,13 +151,13 @@ export function ReadingOverlaysLayer({
             onDeleteExtract={overlays.setDeleteTarget}
             onJumpToBlock={scroll.jumpToBlock}
             onOpenExtract={(ex, mode) => void overlays.handleOpenExtract(ex, mode)}
-            onOpenCard={onOpenCard}
+            onOpenCard={p.onOpenCard}
             noteSeedText={overlays.noteSeedText}
             onNoteSeedConsumed={() => overlays.setNoteSeedText(null)}
-            focusedNoteId={focusedNoteId}
-            onFocusedNoteHandled={onFocusedNoteHandled}
-            onMutated={onRefreshSnapshot}
-            onOpenNoteInStudio={onOpenNote}
+            focusedNoteId={p.focusedNoteId}
+            onFocusedNoteHandled={p.onFocusedNoteHandled}
+            onMutated={p.onRefreshSnapshot}
+            onOpenNoteInStudio={p.onOpenNote}
             toast={toast}
           />
         </Suspense>
@@ -231,75 +169,38 @@ export function ReadingOverlaysLayer({
             selection={overlays.selection}
             cachedDictHint={overlays.selection ? vocabCtrl.getCachedDictHint(overlays.selection.text) : null}
             busy={busy}
-            onExtract={() => {
-              if (overlays.selection) {
-                void overlays.createExtractFromText(
-                  overlays.selection.text,
-                  overlays.selection.blockIndex,
-                  overlays.selection.blockUid,
-                  { asChildTopic: true, openChildAfter: false },
-                );
-              }
-            }}
-            onExtractChildTopic={() => {
-              if (overlays.selection) {
-                void overlays.createExtractFromText(
-                  overlays.selection.text,
-                  overlays.selection.blockIndex,
-                  overlays.selection.blockUid,
-                  { asChildTopic: true, openChildAfter: true },
-                );
-              }
-            }}
-            onAnnotate={() => {
-              if (overlays.selection) {
-                void overlays.createExtractFromText(
-                  overlays.selection.text,
-                  overlays.selection.blockIndex,
-                  overlays.selection.blockUid,
-                  { asChildTopic: false, openNoteAfter: true },
-                );
-              }
-            }}
+            onExtract={() => extractSelection({ asChildTopic: true, openChildAfter: false })}
+            onExtractChildTopic={() => extractSelection({ asChildTopic: true, openChildAfter: true })}
+            onAnnotate={() => extractSelection({ asChildTopic: false, openNoteAfter: true })}
             onCloze={overlays.startClozeFromSelection}
             onQaCard={overlays.startQaFromSelection}
             onSynthesizeNote={overlays.synthesizeNoteFromSelection}
-            onLookupWord={(w) => {
-              if (!overlays.selection) return;
-              void loadVocabPopover().catch(() => {});
-              void loadVocabDict().catch(() => {});
-              void vocabCtrl.openVocabLookup(w, overlays.selection.rect, overlays.selection.blockUid, {
-                sentence: overlays.selection.sentence,
-              });
-              overlays.clearSelection();
-            }}
+            onLookupWord={(w) =>
+              consumeSelection((sel) => {
+                warmVocabLookup();
+                void vocabCtrl.openVocabLookup(w, sel.rect, sel.blockUid, { sentence: sel.sentence });
+              })
+            }
             onSplitTopic={overlays.splitFromSelection}
             onExtractAndPin={
               pinboard?.enabled && topic
-                ? () => {
-                    const sel = overlays.selection;
-                    if (!sel) return;
-                    overlays.clearSelection();
-                    void pinboard.extractAndPin({
-                      topicId: topic.id,
-                      text: sel.text,
-                      blockUid: sel.blockUid,
-                      blockIndex: sel.blockIndex,
-                    });
-                  }
+                ? () =>
+                    consumeSelection((sel) => {
+                      void pinboard.extractAndPin({
+                        topicId: topic.id,
+                        text: sel.text,
+                        blockUid: sel.blockUid,
+                        blockIndex: sel.blockIndex,
+                      });
+                    })
                 : undefined
             }
             onAppendToPinnedNote={
               pinboard?.enabled && pinboard.hasPinnedNote && topic
-                ? () => {
-                    const sel = overlays.selection;
-                    if (!sel) return;
-                    overlays.clearSelection();
-                    void pinboard.appendQuoteToPinnedNote({
-                      text: sel.text,
-                      sourceTitle: topic.title,
-                    });
-                  }
+                ? () =>
+                    consumeSelection((sel) => {
+                      void pinboard.appendQuoteToPinnedNote({ text: sel.text, sourceTitle: topic.title });
+                    })
                 : undefined
             }
           />
@@ -333,14 +234,14 @@ export function ReadingOverlaysLayer({
         <Suspense fallback={null}>
           <ReadingDialogs
             topic={topic}
-            topics={topics}
+            topics={p.topics}
             strippedProseText={vocabCtrl.strippedProseText}
             annotateTarget={overlays.annotateTarget}
             onCloseAnnotate={() => overlays.setAnnotateTarget(null)}
             splitTarget={overlays.splitTarget}
             onCloseSplit={() => overlays.setSplitTarget(null)}
             onBodyDraftChange={doc.setBodyDraft}
-            onOpenTopic={onOpenTopic}
+            onOpenTopic={p.onOpenTopic}
             deleteTarget={overlays.deleteTarget}
             onCloseDelete={() => overlays.setDeleteTarget(null)}
             batchKnownTargets={overlays.batchKnownTargets}
@@ -355,11 +256,11 @@ export function ReadingOverlaysLayer({
             onCloseRsvp={() => {}}
             branchStatsOpen={overlays.branchStatsOpen}
             onCloseBranchStats={() => overlays.setBranchStatsOpen(false)}
-            onReviewBranch={onReviewBranch}
+            onReviewBranch={p.onReviewBranch}
             paramsOpen={overlays.paramsOpen}
             onCloseParams={() => overlays.setParamsOpen(false)}
-            onRefreshSnapshot={onRefreshSnapshot}
-            undoToastOpts={undoToastOpts}
+            onRefreshSnapshot={p.onRefreshSnapshot}
+            undoToastOpts={p.undoToastOpts}
             toast={toast}
           />
         </Suspense>
