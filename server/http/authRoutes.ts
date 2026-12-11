@@ -33,6 +33,16 @@ import {
 export const SESSION_COOKIE_NAME = 'lectio_sid';
 export const LEGACY_SESSION_COOKIE_NAME = 'symbiote_sid';
 
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+
+type AuthRateLimitAction = 'login' | 'register' | 'redeem';
+
+interface RateLimitRule {
+  max: number;
+  windowMs: number;
+  message: string;
+}
+
 export interface RequestAuthResult {
   user: AuthUserRecord | null;
   via: 'none' | 'session' | 'device_token';
@@ -48,53 +58,56 @@ export interface AuthRateLimitOptions {
   redeemWindowMs?: number;
 }
 
-/**
- * 轻量内存滑动窗口限流器，保护登录、注册与授权码兑换接口防暴力破解与恶意刷取。
- */
+function positiveOr(val: number | undefined, fallback: number): number {
+  return typeof val === 'number' && Number.isFinite(val) && val > 0 ? val : fallback;
+}
+
+function firstHeaderValue(raw: string | string[] | undefined): string | undefined {
+  return Array.isArray(raw) ? raw[0] : raw;
+}
+
+function requireAuthUser(auth: RequestAuthResult): AuthUserRecord {
+  if (!auth.user) throw new UnauthorizedError();
+  return auth.user;
+}
+
 export class AuthRateLimiter {
   private readonly buckets = new Map<string, number[]>();
-  private readonly loginMax: number;
-  private readonly loginWindowMs: number;
-  private readonly registerMax: number;
-  private readonly registerWindowMs: number;
-  private readonly redeemMax: number;
-  private readonly redeemWindowMs: number;
+  private readonly rules: Record<AuthRateLimitAction, RateLimitRule>;
 
   constructor(opts?: AuthRateLimitOptions) {
-    this.loginMax = opts?.loginMax ?? AUTH_RATE_LIMIT_LOGIN_MAX;
-    this.loginWindowMs = opts?.loginWindowMs ?? AUTH_RATE_LIMIT_LOGIN_WINDOW_MS;
-    this.registerMax = opts?.registerMax ?? AUTH_RATE_LIMIT_REGISTER_MAX;
-    this.registerWindowMs = opts?.registerWindowMs ?? AUTH_RATE_LIMIT_REGISTER_WINDOW_MS;
-    this.redeemMax = opts?.redeemMax ?? AUTH_RATE_LIMIT_REDEEM_MAX;
-    this.redeemWindowMs = opts?.redeemWindowMs ?? AUTH_RATE_LIMIT_REDEEM_WINDOW_MS;
+    this.rules = {
+      login: {
+        max: positiveOr(opts?.loginMax, AUTH_RATE_LIMIT_LOGIN_MAX),
+        windowMs: positiveOr(opts?.loginWindowMs, AUTH_RATE_LIMIT_LOGIN_WINDOW_MS),
+        message: '登录尝试过于频繁，请稍后再试',
+      },
+      register: {
+        max: positiveOr(opts?.registerMax, AUTH_RATE_LIMIT_REGISTER_MAX),
+        windowMs: positiveOr(opts?.registerWindowMs, AUTH_RATE_LIMIT_REGISTER_WINDOW_MS),
+        message: '注册请求过于频繁，请稍后再试',
+      },
+      redeem: {
+        max: positiveOr(opts?.redeemMax, AUTH_RATE_LIMIT_REDEEM_MAX),
+        windowMs: positiveOr(opts?.redeemWindowMs, AUTH_RATE_LIMIT_REDEEM_WINDOW_MS),
+        message: '授权码兑换尝试过于频繁，请稍后再试',
+      },
+    };
   }
 
-  consume(action: 'login' | 'register' | 'redeem', ip: string, now = Date.now()): void {
-    const limit =
-      action === 'login' ? this.loginMax : action === 'register' ? this.registerMax : this.redeemMax;
-    const windowMs =
-      action === 'login'
-        ? this.loginWindowMs
-        : action === 'register'
-          ? this.registerWindowMs
-          : this.redeemWindowMs;
+  consume(action: AuthRateLimitAction, ip: string, now = Date.now()): void {
+    const rule = this.rules[action];
+    const tsNow = Number.isFinite(now) ? now : Date.now();
     const key = `${action}:${ip}`;
-    const cutoff = now - windowMs;
-    const prev = this.buckets.get(key) ?? [];
-    const recent = prev.filter((ts) => ts > cutoff);
+    const cutoff = tsNow - rule.windowMs;
+    const recent = (this.buckets.get(key) ?? []).filter((ts) => ts > cutoff);
 
-    if (recent.length >= limit) {
+    if (recent.length >= rule.max) {
       this.buckets.set(key, recent);
-      throw new TooManyRequestsError(
-        action === 'login'
-          ? '登录尝试过于频繁，请稍后再试'
-          : action === 'register'
-            ? '注册请求过于频繁，请稍后再试'
-            : '授权码兑换尝试过于频繁，请稍后再试',
-      );
+      throw new TooManyRequestsError(rule.message);
     }
 
-    recent.push(now);
+    recent.push(tsNow);
     this.buckets.delete(key);
     this.buckets.set(key, recent);
 
@@ -108,12 +121,10 @@ export class AuthRateLimiter {
 
 export function extractClientIp(req: IncomingMessage, trustProxy = isTrustProxyEnabled()): string {
   if (trustProxy) {
-    const cfIp = req.headers['cf-connecting-ip'];
-    const cfVal = Array.isArray(cfIp) ? cfIp[0] : cfIp;
+    const cfVal = firstHeaderValue(req.headers['cf-connecting-ip']);
     if (cfVal && cfVal.trim()) return cfVal.trim().slice(0, 64);
 
-    const xff = req.headers['x-forwarded-for'];
-    const xffVal = Array.isArray(xff) ? xff[0] : xff;
+    const xffVal = firstHeaderValue(req.headers['x-forwarded-for']);
     if (xffVal) {
       const first = xffVal.split(',')[0]?.trim();
       if (first) return first.slice(0, 64);
@@ -132,17 +143,14 @@ export function parseCookieHeader(rawHeader: string | string[] | undefined): Map
     if (eq <= 0) continue;
     const key = part.slice(0, eq).trim();
     const val = part.slice(eq + 1).trim();
-    if (key && !out.has(key)) {
-      out.set(key, val);
-    }
+    if (key && !out.has(key)) out.set(key, val);
   }
   return out;
 }
 
 export function extractBearerToken(req: IncomingMessage): string | null {
-  const raw = req.headers.authorization;
-  const header = Array.isArray(raw) ? raw[0] : raw;
-  if (!header) return null;
+  const header = firstHeaderValue(req.headers.authorization);
+  if (!header || CONTROL_CHAR_RE.test(header)) return null;
   const match = /^Bearer\s+(\S+)$/i.exec(header.trim());
   return match ? match[1]! : null;
 }
@@ -159,11 +167,7 @@ export function resolveRequestAuth(req: IncomingMessage, authStore: AuthStore): 
     cookies.get(SESSION_COOKIE_NAME) ?? cookies.get(LEGACY_SESSION_COOKIE_NAME);
   if (rawSessionToken) {
     const user = authStore.resolveSession(rawSessionToken);
-    return {
-      user,
-      via: user ? 'session' : 'none',
-      rawSessionToken,
-    };
+    return { user, via: user ? 'session' : 'none', rawSessionToken };
   }
 
   return { user: null, via: 'none' };
@@ -174,14 +178,10 @@ function shouldSetSecureCookie(req: IncomingMessage, trustProxy = isTrustProxyEn
   if (mode === 'always') return true;
   if (mode === 'never') return false;
   if (trustProxy) {
-    const xfProto = req.headers['x-forwarded-proto'];
-    const protoVal = Array.isArray(xfProto) ? xfProto[0] : xfProto;
-    if (protoVal && protoVal.toLowerCase().split(',')[0]?.trim() === 'https') {
-      return true;
-    }
+    const protoVal = firstHeaderValue(req.headers['x-forwarded-proto']);
+    if (protoVal && protoVal.toLowerCase().split(',')[0]?.trim() === 'https') return true;
   }
-  const encrypted = (req.socket as { encrypted?: boolean } | undefined)?.encrypted;
-  return Boolean(encrypted);
+  return Boolean((req.socket as { encrypted?: boolean } | undefined)?.encrypted);
 }
 
 function buildSessionCookie(
@@ -197,10 +197,29 @@ function buildSessionCookie(
     'SameSite=Lax',
     `Max-Age=${Math.max(0, Math.floor(maxAgeSec))}`,
   ];
-  if (shouldSetSecureCookie(req)) {
-    parts.push('Secure');
-  }
+  if (shouldSetSecureCookie(req)) parts.push('Secure');
   return parts.join('; ');
+}
+
+function issueSessionResponse(
+  ctx: AuthRoutesContext,
+  req: IncomingMessage,
+  res: ServerResponse,
+  statusCode: number,
+  user: AuthUserRecord,
+  ip: string,
+): void {
+  const session = ctx.authStore.createSession(user.id, {
+    userAgent: firstHeaderValue(req.headers['user-agent']),
+    ipHint: ip,
+  });
+  const cookie = buildSessionCookie(req, session.rawToken, ctx.authStore.sessionTtlMs / 1000);
+  sendJson(
+    res,
+    statusCode,
+    { ok: true, data: buildAuthStatus(ctx.authMode, ctx.rwkvPolicy, toPublicAuthUser(user)) },
+    { 'Set-Cookie': cookie },
+  );
 }
 
 export interface AuthRoutesContext {
@@ -218,24 +237,17 @@ export async function handleAuthRoutes(
   method: string,
   pathname: string,
 ): Promise<boolean> {
-  if (!pathname.startsWith('/api/auth/')) {
-    return false;
-  }
+  if (!pathname.startsWith('/api/auth/')) return false;
 
   const { authStore, authMode, rwkvPolicy, rateLimiter } = ctx;
 
   if (method === 'GET' && pathname === '/api/auth/me') {
     const publicUser = auth.user ? toPublicAuthUser(auth.user) : null;
-    sendJson(res, 200, {
-      ok: true,
-      data: buildAuthStatus(authMode, rwkvPolicy, publicUser),
-    });
+    sendJson(res, 200, { ok: true, data: buildAuthStatus(authMode, rwkvPolicy, publicUser) });
     return true;
   }
 
-  if (!isHostedMultiTenantMode(authMode)) {
-    return false;
-  }
+  if (!isHostedMultiTenantMode(authMode)) return false;
 
   if (method === 'POST' && pathname === '/api/auth/register') {
     const ip = extractClientIp(req);
@@ -248,21 +260,7 @@ export async function handleAuthRoutes(
       email: optionalNullableString(body, 'email', '邮箱'),
       invite_code: optionalString(body, 'invite_code', '邀请码'),
     });
-
-    const ua = Array.isArray(req.headers['user-agent'])
-      ? req.headers['user-agent'][0]
-      : req.headers['user-agent'];
-    const session = authStore.createSession(user.id, { userAgent: ua, ipHint: ip });
-    const cookie = buildSessionCookie(req, session.rawToken, authStore.sessionTtlMs / 1000);
-    sendJson(
-      res,
-      201,
-      {
-        ok: true,
-        data: buildAuthStatus(authMode, rwkvPolicy, toPublicAuthUser(user)),
-      },
-      { 'Set-Cookie': cookie },
-    );
+    issueSessionResponse(ctx, req, res, 201, user, ip);
     return true;
   }
 
@@ -271,25 +269,9 @@ export async function handleAuthRoutes(
     rateLimiter.consume('login', ip);
     const body = assertJsonObject(await readJsonBody(req));
     const identifier =
-      optionalString(body, 'identifier', '账号') ??
-      requireString(body, 'username', '账号');
-    const password = requireString(body, 'password', '密码');
-    const user = authStore.authenticatePassword(identifier, password);
-
-    const ua = Array.isArray(req.headers['user-agent'])
-      ? req.headers['user-agent'][0]
-      : req.headers['user-agent'];
-    const session = authStore.createSession(user.id, { userAgent: ua, ipHint: ip });
-    const cookie = buildSessionCookie(req, session.rawToken, authStore.sessionTtlMs / 1000);
-    sendJson(
-      res,
-      200,
-      {
-        ok: true,
-        data: buildAuthStatus(authMode, rwkvPolicy, toPublicAuthUser(user)),
-      },
-      { 'Set-Cookie': cookie },
-    );
+      optionalString(body, 'identifier', '账号') ?? requireString(body, 'username', '账号');
+    const user = authStore.authenticatePassword(identifier, requireString(body, 'password', '密码'));
+    issueSessionResponse(ctx, req, res, 200, user, ip);
     return true;
   }
 
@@ -302,45 +284,38 @@ export async function handleAuthRoutes(
         authStore.revokeSession(sid);
       }
     }
-    const clearCookies = [
-      buildSessionCookie(req, '', 0, SESSION_COOKIE_NAME),
-      buildSessionCookie(req, '', 0, LEGACY_SESSION_COOKIE_NAME),
-    ];
     sendJson(
       res,
       200,
+      { ok: true, data: buildAuthStatus(authMode, rwkvPolicy, null) },
       {
-        ok: true,
-        data: buildAuthStatus(authMode, rwkvPolicy, null),
+        'Set-Cookie': [
+          buildSessionCookie(req, '', 0, SESSION_COOKIE_NAME),
+          buildSessionCookie(req, '', 0, LEGACY_SESSION_COOKIE_NAME),
+        ],
       },
-      { 'Set-Cookie': clearCookies },
     );
     return true;
   }
 
   if (method === 'PATCH' && pathname === '/api/auth/profile') {
-    if (!auth.user) throw new UnauthorizedError();
+    const user = requireAuthUser(auth);
     const body = assertJsonObject(await readJsonBody(req));
-    const updated = authStore.updateProfile(auth.user.id, {
+    const updated = authStore.updateProfile(user.id, {
       display_name: optionalString(body, 'display_name', '显示名称'),
       email: optionalNullableString(body, 'email', '邮箱'),
     });
-    sendJson(res, 200, {
-      ok: true,
-      data: buildAuthStatus(authMode, rwkvPolicy, toPublicAuthUser(updated)),
-    });
+    sendJson(res, 200, { ok: true, data: buildAuthStatus(authMode, rwkvPolicy, toPublicAuthUser(updated)) });
     return true;
   }
 
   if (method === 'POST' && pathname === '/api/auth/password') {
-    if (!auth.user) throw new UnauthorizedError();
+    const user = requireAuthUser(auth);
     const body = assertJsonObject(await readJsonBody(req));
-    const currentPassword = requireString(body, 'current_password', '当前密码');
-    const newPassword = requireString(body, 'new_password', '新密码');
     authStore.changePassword(
-      auth.user.id,
-      currentPassword,
-      newPassword,
+      user.id,
+      requireString(body, 'current_password', '当前密码'),
+      requireString(body, 'new_password', '新密码'),
       auth.via === 'session' ? auth.rawSessionToken : undefined,
     );
     sendJson(res, 200, { ok: true, data: { updated: true } });
@@ -348,40 +323,32 @@ export async function handleAuthRoutes(
   }
 
   if (method === 'GET' && pathname === '/api/auth/tokens') {
-    if (!auth.user) throw new UnauthorizedError();
-    sendJson(res, 200, {
-      ok: true,
-      data: { tokens: authStore.listDeviceTokens(auth.user.id) },
-    });
+    const user = requireAuthUser(auth);
+    sendJson(res, 200, { ok: true, data: { tokens: authStore.listDeviceTokens(user.id) } });
     return true;
   }
 
   if (method === 'POST' && pathname === '/api/auth/tokens') {
-    if (!auth.user) throw new UnauthorizedError();
+    const user = requireAuthUser(auth);
     const body = assertJsonObject(await readJsonBody(req));
-    const label = requireString(body, 'label', '设备名称');
-    const created = authStore.createDeviceToken(auth.user.id, label);
+    const created = authStore.createDeviceToken(user.id, requireString(body, 'label', '设备名称'));
     sendJson(res, 201, { ok: true, data: created });
     return true;
   }
 
   const tokenDeleteMatch = /^\/api\/auth\/tokens\/([^/]+)$/.exec(pathname);
   if (method === 'DELETE' && tokenDeleteMatch) {
-    if (!auth.user) throw new UnauthorizedError();
+    const user = requireAuthUser(auth);
     const id = decodePathParam(tokenDeleteMatch[1]!, 'token_id');
-    sendJson(res, 200, {
-      ok: true,
-      data: authStore.revokeDeviceToken(auth.user.id, id),
-    });
+    sendJson(res, 200, { ok: true, data: authStore.revokeDeviceToken(user.id, id) });
     return true;
   }
 
   if (method === 'POST' && pathname === '/api/auth/redeem') {
-    if (!auth.user) throw new UnauthorizedError();
+    const user = requireAuthUser(auth);
     rateLimiter.consume('redeem', extractClientIp(req));
     const body = assertJsonObject(await readJsonBody(req));
-    const code = requireString(body, 'code', '授权码');
-    const redeemed = authStore.redeemLicenseCode(auth.user.id, code);
+    const redeemed = authStore.redeemLicenseCode(user.id, requireString(body, 'code', '授权码'));
     sendJson(res, 200, {
       ok: true,
       data: {
@@ -393,12 +360,10 @@ export async function handleAuthRoutes(
   }
 
   if (method === 'POST' && pathname === '/api/auth/invites') {
-    if (!auth.user) throw new UnauthorizedError();
-    if (auth.user.role !== 'owner') {
-      throw new ForbiddenError('仅 Owner 管理员可生成邀请码');
-    }
+    const user = requireAuthUser(auth);
+    if (user.role !== 'owner') throw new ForbiddenError('仅 Owner 管理员可生成邀请码');
     const body = assertJsonObject(await readJsonBody(req));
-    const invite = authStore.createInviteCode(auth.user.id, {
+    const invite = authStore.createInviteCode(user.id, {
       maxUses: optionalNumber(body, 'max_uses', 'max_uses'),
       expiresInHours: optionalNumber(body, 'expires_in_hours', 'expires_in_hours'),
     });

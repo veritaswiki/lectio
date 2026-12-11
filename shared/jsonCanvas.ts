@@ -1,7 +1,3 @@
-/**
- * Lectio Layer 2 — JSON Canvas v1.0 Open Format (https://jsoncanvas.org/spec/1.0/)
- * Bidirectional serializer, deserializer, and validator for `WhiteboardDetail`.
- */
 import {
   WHITEBOARD_ANCHORS,
   WHITEBOARD_COLORS,
@@ -90,22 +86,21 @@ const VALID_KINDS = new Set<string>(WHITEBOARD_ITEM_KINDS);
 const VALID_ANCHORS = new Set<string>(WHITEBOARD_ANCHORS);
 const VALID_STYLES = new Set<string>(WHITEBOARD_EDGE_STYLES);
 const CANVAS_COLOR_RE = /^(?:[1-6]|#[0-9a-fA-F]{6})$/;
-
-const LECTIO_TO_CANVAS_COLOR: Record<WhiteboardColor, string | undefined> = {
-  default: undefined, red: '1', orange: '2', yellow: '3', green: '4', blue: '5', purple: '6', grey: '#8b949e',
-};
-const CANVAS_TO_LECTIO_COLOR: Record<string, WhiteboardColor> = {
-  '1': 'red', '2': 'orange', '3': 'yellow', '4': 'green', '5': 'blue', '6': 'purple', '#8b949e': 'grey',
-};
-
-function isRecord(val: unknown): val is Record<string, unknown> {
-  return typeof val === 'object' && val !== null && !Array.isArray(val);
-}
-
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const SCHEME_OR_DRIVE_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 const ENCODED_TRAVERSAL_RE = /%(?:2e|2f|5c|00)/i;
 const CAS_SHA256_RE = /^cas:\/\/sha256\/[0-9a-f]{64}$/;
+
+const LECTIO_TO_CANVAS_COLOR = new Map<WhiteboardColor, string>([
+  ['red', '1'], ['orange', '2'], ['yellow', '3'], ['green', '4'], ['blue', '5'], ['purple', '6'], ['grey', '#8b949e'],
+]);
+const CANVAS_TO_LECTIO_COLOR = new Map<string, WhiteboardColor>([
+  ['1', 'red'], ['2', 'orange'], ['3', 'yellow'], ['4', 'green'], ['5', 'blue'], ['6', 'purple'], ['#8b949e', 'grey'],
+]);
+
+function isRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
 
 function isSafeHttpUrl(raw: string): boolean {
   if (CONTROL_CHAR_RE.test(raw)) return false;
@@ -113,9 +108,7 @@ function isSafeHttpUrl(raw: string): boolean {
   if (!trimmed) return false;
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
-    if (parsed.username !== '' || parsed.password !== '') return false;
-    return true;
+    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.username === '' && parsed.password === '';
   } catch {
     return false;
   }
@@ -123,8 +116,7 @@ function isSafeHttpUrl(raw: string): boolean {
 
 function hasUnsafeCanvasPath(value: string): boolean {
   if (!value || value.startsWith('/') || value.includes('\\')) return true;
-  if (CONTROL_CHAR_RE.test(value) || SCHEME_OR_DRIVE_RE.test(value)) return true;
-  if (ENCODED_TRAVERSAL_RE.test(value)) return true;
+  if (CONTROL_CHAR_RE.test(value) || SCHEME_OR_DRIVE_RE.test(value) || ENCODED_TRAVERSAL_RE.test(value)) return true;
   return value.split('/').some((seg) => seg === '' || seg === '.' || seg === '..');
 }
 
@@ -133,11 +125,16 @@ function isSafeCanvasFilePath(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed) return false;
   if (trimmed.startsWith('cas://sha256/')) return CAS_SHA256_RE.test(trimmed);
-  if (hasUnsafeCanvasPath(trimmed)) return false;
-  try {
-    const decoded = decodeURIComponent(trimmed);
-    if (decoded !== trimmed && hasUnsafeCanvasPath(decoded)) return false;
-  } catch {
+  let candidate = trimmed;
+  for (let pass = 0; pass < 3; pass += 1) {
+    if (hasUnsafeCanvasPath(candidate)) return false;
+    try {
+      const decoded = decodeURIComponent(candidate);
+      if (decoded === candidate) break;
+      candidate = decoded;
+    } catch {
+      break;
+    }
   }
   return true;
 }
@@ -146,20 +143,41 @@ function isSafeMediaContent(raw: string): boolean {
   if (isSafeHttpUrl(raw)) return true;
   const hashIdx = raw.indexOf('#');
   if (hashIdx > 0) {
-    const basePath = raw.slice(0, hashIdx);
-    const fragment = raw.slice(hashIdx);
-    return !CONTROL_CHAR_RE.test(fragment) && isSafeCanvasFilePath(basePath);
+    return !CONTROL_CHAR_RE.test(raw.slice(hashIdx)) && isSafeCanvasFilePath(raw.slice(0, hashIdx));
   }
   return isSafeCanvasFilePath(raw);
+}
+
+function fromCanvasColor(color: string | undefined, fallback: WhiteboardColor = 'default'): WhiteboardColor {
+  return color ? (CANVAS_TO_LECTIO_COLOR.get(color.toLowerCase()) ?? fallback) : fallback;
+}
+
+function pick<T extends string>(val: unknown, valid: Set<string>, fallback: T): T {
+  return typeof val === 'string' && valid.has(val) ? (val as T) : fallback;
+}
+
+function finiteOr(val: unknown, fallback: number): number {
+  return typeof val === 'number' && Number.isFinite(val) ? val : fallback;
+}
+
+function checkFinite(val: unknown, label: string, errors: string[], positive = false): void {
+  const ok = typeof val === 'number' && Number.isFinite(val) && (!positive || val > 0);
+  if (!ok) errors.push(`${label} must be ${positive ? 'positive' : 'finite'}`);
+}
+
+function checkOptionalEnum(val: unknown, valid: Set<string>, label: string, errors: string[]): void {
+  if (val !== undefined && (typeof val !== 'string' || !valid.has(val))) errors.push(`${label} invalid`);
+}
+
+function checkOptionalColor(val: unknown, label: string, errors: string[]): void {
+  if (val !== undefined && (typeof val !== 'string' || !CANVAS_COLOR_RE.test(val))) errors.push(`${label} invalid`);
 }
 
 function parseChildSummaries(raw: unknown): WhiteboardSummary[] {
   if (!Array.isArray(raw)) return [];
   const out: WhiteboardSummary[] = [];
   for (const entry of raw) {
-    if (!isRecord(entry)) continue;
-    if (typeof entry.id !== 'string' || entry.id.trim().length === 0) continue;
-    if (typeof entry.title !== 'string') continue;
+    if (!isRecord(entry) || typeof entry.id !== 'string' || !entry.id.trim() || typeof entry.title !== 'string') continue;
     out.push({
       id: entry.id,
       title: entry.title,
@@ -175,18 +193,6 @@ function parseChildSummaries(raw: unknown): WhiteboardSummary[] {
     });
   }
   return out;
-}
-
-function fromCanvasColor(color: string | undefined, fallback: WhiteboardColor = 'default'): WhiteboardColor {
-  return color ? (CANVAS_TO_LECTIO_COLOR[color.toLowerCase()] ?? fallback) : fallback;
-}
-
-function pick<T extends string>(val: unknown, valid: Set<string>, fallback: T): T {
-  return typeof val === 'string' && valid.has(val) ? (val as T) : fallback;
-}
-
-function finiteOr(val: unknown, fallback: number): number {
-  return typeof val === 'number' && Number.isFinite(val) ? val : fallback;
 }
 
 export function validateJsonCanvas(doc: unknown): { ok: boolean; errors: string[] } {
@@ -207,21 +213,23 @@ export function validateJsonCanvas(doc: unknown): { ok: boolean; errors: string[
   for (let i = 0; i < nodes.length; i += 1) {
     const raw = nodes[i];
     if (!isRecord(raw)) { errors.push(`nodes[${i}] must be an object`); continue; }
-    if (typeof raw.id !== 'string' || raw.id.trim().length === 0) errors.push(`nodes[${i}].id must be a non-empty string`);
+    if (typeof raw.id !== 'string' || !raw.id.trim()) errors.push(`nodes[${i}].id must be a non-empty string`);
     else if (nodeIds.has(raw.id)) errors.push(`nodes[${i}].id duplicates "${raw.id}"`);
     else nodeIds.add(raw.id);
 
     if (typeof raw.type !== 'string' || !VALID_NODE_TYPES.has(raw.type)) errors.push(`nodes[${i}].type invalid`);
-    if (typeof raw.x !== 'number' || !Number.isFinite(raw.x)) errors.push(`nodes[${i}].x must be finite`);
-    if (typeof raw.y !== 'number' || !Number.isFinite(raw.y)) errors.push(`nodes[${i}].y must be finite`);
-    if (typeof raw.width !== 'number' || !Number.isFinite(raw.width) || raw.width <= 0) errors.push(`nodes[${i}].width must be positive`);
-    if (typeof raw.height !== 'number' || !Number.isFinite(raw.height) || raw.height <= 0) errors.push(`nodes[${i}].height must be positive`);
-    if (raw.color !== undefined && (typeof raw.color !== 'string' || !CANVAS_COLOR_RE.test(raw.color))) errors.push(`nodes[${i}].color invalid`);
+    checkFinite(raw.x, `nodes[${i}].x`, errors);
+    checkFinite(raw.y, `nodes[${i}].y`, errors);
+    checkFinite(raw.width, `nodes[${i}].width`, errors, true);
+    checkFinite(raw.height, `nodes[${i}].height`, errors, true);
+    checkOptionalColor(raw.color, `nodes[${i}].color`, errors);
 
     if (raw.type === 'text' && typeof raw.text !== 'string') errors.push(`nodes[${i}].text must be a string`);
     if (raw.type === 'file') {
       if (typeof raw.file !== 'string' || !isSafeCanvasFilePath(raw.file)) errors.push(`nodes[${i}].file must be a safe path`);
-      if (raw.subpath !== undefined && (typeof raw.subpath !== 'string' || !raw.subpath.startsWith('#') || CONTROL_CHAR_RE.test(raw.subpath))) errors.push(`nodes[${i}].subpath must start with "#"`);
+      if (raw.subpath !== undefined && (typeof raw.subpath !== 'string' || !raw.subpath.startsWith('#') || CONTROL_CHAR_RE.test(raw.subpath))) {
+        errors.push(`nodes[${i}].subpath must start with "#"`);
+      }
     }
     if (raw.type === 'link' && (typeof raw.url !== 'string' || !isSafeHttpUrl(raw.url))) {
       errors.push(`nodes[${i}].url must be a valid http(s) URL`);
@@ -229,25 +237,25 @@ export function validateJsonCanvas(doc: unknown): { ok: boolean; errors: string[
     if (raw.type === 'group') {
       if (raw.label !== undefined && typeof raw.label !== 'string') errors.push(`nodes[${i}].label must be a string`);
       if (raw.background !== undefined && (typeof raw.background !== 'string' || !isSafeCanvasFilePath(raw.background))) errors.push(`nodes[${i}].background invalid`);
-      if (raw.backgroundStyle !== undefined && (typeof raw.backgroundStyle !== 'string' || !VALID_BG_STYLES.has(raw.backgroundStyle))) errors.push(`nodes[${i}].backgroundStyle invalid`);
+      checkOptionalEnum(raw.backgroundStyle, VALID_BG_STYLES, `nodes[${i}].backgroundStyle`, errors);
     }
   }
 
   for (let i = 0; i < edges.length; i += 1) {
     const raw = edges[i];
     if (!isRecord(raw)) { errors.push(`edges[${i}] must be an object`); continue; }
-    if (typeof raw.id !== 'string' || raw.id.trim().length === 0) errors.push(`edges[${i}].id must be a non-empty string`);
+    if (typeof raw.id !== 'string' || !raw.id.trim()) errors.push(`edges[${i}].id must be a non-empty string`);
     else if (edgeIds.has(raw.id)) errors.push(`edges[${i}].id duplicates "${raw.id}"`);
     else edgeIds.add(raw.id);
 
     if (typeof raw.fromNode !== 'string' || !nodeIds.has(raw.fromNode)) errors.push(`edges[${i}].fromNode missing node`);
     if (typeof raw.toNode !== 'string' || !nodeIds.has(raw.toNode)) errors.push(`edges[${i}].toNode missing node`);
-    if (raw.fromSide !== undefined && (typeof raw.fromSide !== 'string' || !VALID_SIDES.has(raw.fromSide))) errors.push(`edges[${i}].fromSide invalid`);
-    if (raw.toSide !== undefined && (typeof raw.toSide !== 'string' || !VALID_SIDES.has(raw.toSide))) errors.push(`edges[${i}].toSide invalid`);
-    if (raw.fromEnd !== undefined && (typeof raw.fromEnd !== 'string' || !VALID_ENDS.has(raw.fromEnd))) errors.push(`edges[${i}].fromEnd invalid`);
-    if (raw.toEnd !== undefined && (typeof raw.toEnd !== 'string' || !VALID_ENDS.has(raw.toEnd))) errors.push(`edges[${i}].toEnd invalid`);
+    checkOptionalEnum(raw.fromSide, VALID_SIDES, `edges[${i}].fromSide`, errors);
+    checkOptionalEnum(raw.toSide, VALID_SIDES, `edges[${i}].toSide`, errors);
+    checkOptionalEnum(raw.fromEnd, VALID_ENDS, `edges[${i}].fromEnd`, errors);
+    checkOptionalEnum(raw.toEnd, VALID_ENDS, `edges[${i}].toEnd`, errors);
     if (raw.label !== undefined && typeof raw.label !== 'string') errors.push(`edges[${i}].label must be a string`);
-    if (raw.color !== undefined && (typeof raw.color !== 'string' || !CANVAS_COLOR_RE.test(raw.color))) errors.push(`edges[${i}].color invalid`);
+    checkOptionalColor(raw.color, `edges[${i}].color`, errors);
   }
 
   return { ok: errors.length === 0, errors };
@@ -257,7 +265,7 @@ export function whiteboardToJsonCanvas(detail: WhiteboardDetail): JsonCanvasDocu
   const nodes: JsonCanvasNode[] = [];
 
   for (const sec of detail.sections) {
-    const color = LECTIO_TO_CANVAS_COLOR[sec.color];
+    const color = LECTIO_TO_CANVAS_COLOR.get(sec.color);
     nodes.push({
       id: sec.id,
       type: 'group',
@@ -272,7 +280,7 @@ export function whiteboardToJsonCanvas(detail: WhiteboardDetail): JsonCanvasDocu
   }
 
   for (const item of detail.items) {
-    const color = LECTIO_TO_CANVAS_COLOR[item.color];
+    const color = LECTIO_TO_CANVAS_COLOR.get(item.color);
     const base = {
       id: item.id,
       x: item.x,
@@ -301,7 +309,7 @@ export function whiteboardToJsonCanvas(detail: WhiteboardDetail): JsonCanvasDocu
   }
 
   const edges: JsonCanvasEdge[] = detail.edges.map((edge) => {
-    const color = LECTIO_TO_CANVAS_COLOR[edge.color];
+    const color = LECTIO_TO_CANVAS_COLOR.get(edge.color);
     return {
       id: edge.id,
       fromNode: edge.source_item_id,
@@ -377,8 +385,7 @@ export function jsonCanvasToWhiteboard(doc: unknown, fallbackId = 'wbd_canvas'):
           : meta.content
         : safeFallbackContent;
     items.push({
-      id: node.id, board_id: boardId, kind: resolvedKind,
-      ref_id: resolvedRefId,
+      id: node.id, board_id: boardId, kind: resolvedKind, ref_id: resolvedRefId,
       x: node.x, y: node.y, width: node.width, height: node.height,
       color: pick(meta?.color, VALID_COLORS, fromCanvasColor(node.color, 'default')),
       content: resolvedContent,
@@ -399,8 +406,6 @@ export function jsonCanvasToWhiteboard(doc: unknown, fallbackId = 'wbd_canvas'):
     };
   });
 
-  const children = isRecord(canvas.lectio) ? parseChildSummaries(canvas.lectio.children) : [];
-
   return {
     board: {
       id: boardId, title: boardTitle, parent_id: metaBoard && typeof metaBoard.parent_id === 'string' ? metaBoard.parent_id : null,
@@ -411,6 +416,6 @@ export function jsonCanvasToWhiteboard(doc: unknown, fallbackId = 'wbd_canvas'):
     items,
     sections,
     edges,
-    children,
+    children: isRecord(canvas.lectio) ? parseChildSummaries(canvas.lectio.children) : [],
   };
 }

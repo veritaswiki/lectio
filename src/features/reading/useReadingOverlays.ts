@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useState, type RefObject } from 'react';
-import { deriveChildExtractTitle } from '../../../shared/knowledgeTree.ts';
 import { plainText } from '../../../shared/parser.ts';
-import { formatClozeToken } from '../../../shared/syntaxBuilders.ts';
 import type { Extract, Topic } from '../../../shared/types.ts';
 import { api, type TopicPatch } from '../../api/client.ts';
 import { extractSentenceFromBlockRange } from '../../lib/domTextMap.ts';
@@ -9,6 +7,12 @@ import { errorMessage } from '../../ui/Formatters.ts';
 import type { ToastFn } from '../../ui/Toast.tsx';
 import type { CardComposerState, MarginTab } from './ReadingMargin.tsx';
 import type { SelectionState } from './SelectionBar.tsx';
+import {
+  buildComposerFromExtract,
+  buildComposerFromSelection,
+  findMatchingChildTopic,
+  parseSafeBlockIndex,
+} from './readingOverlayHelpers.ts';
 
 export interface SplitTarget {
   text: string;
@@ -68,10 +72,6 @@ export interface ReadingOverlaysController {
   submitComposerCard: (payload: { kind: 'cloze' | 'qa'; front: string; back?: string }) => Promise<void>;
 }
 
-function normalizeExcerptText(text: string): string {
-  return text.replace(/[#>*`\[\]]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
-}
-
 export function useReadingOverlays({
   topic,
   topics,
@@ -97,7 +97,6 @@ export function useReadingOverlays({
   const [batchKnownTargets, setBatchKnownTargets] = useState<string[] | null>(null);
   const [confirmDoneOpen, setConfirmDoneOpen] = useState(false);
 
-  // Reset per-document overlays & dialogs on topic change
   useEffect(() => {
     setSelection(null);
     setCardComposer(null);
@@ -114,6 +113,31 @@ export function useReadingOverlays({
     setSelection(null);
   }, []);
 
+  const dismissSelectionAndOpenMargin = useCallback(
+    (tab: MarginTab) => {
+      setSelection(null);
+      window.getSelection()?.removeAllRanges();
+      onSelectMarginTab(tab);
+      onOpenMargin();
+    },
+    [onOpenMargin, onSelectMarginTab],
+  );
+
+  const runBusy = useCallback(
+    async <T,>(task: () => Promise<T>, fallbackError: string): Promise<T | undefined> => {
+      setBusy(true);
+      try {
+        return await task();
+      } catch (err: unknown) {
+        toast(errorMessage(err, fallbackError), true);
+        return undefined;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [toast],
+  );
+
   const captureSelection = useCallback(() => {
     const s = window.getSelection();
     if (!s || s.isCollapsed || !proseRef.current) return;
@@ -127,13 +151,14 @@ export function useReadingOverlays({
     const rect = range.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return;
 
-    const blk = (range.startContainer.nodeType === Node.TEXT_NODE
-      ? range.startContainer.parentElement
-      : (range.startContainer as HTMLElement)
-    )?.closest<HTMLElement>('.blk');
-    const blockIndex = blk ? Number(blk.dataset.blockIndex) : 0;
+    const anchorEl =
+      range.startContainer.nodeType === Node.TEXT_NODE
+        ? range.startContainer.parentElement
+        : (range.startContainer as HTMLElement);
+    const blk = anchorEl?.closest<HTMLElement>('.blk') ?? null;
+    const blockIndex = parseSafeBlockIndex(blk?.dataset.blockIndex);
     const blockUid = blk?.dataset.blockUid ?? topic?.blocks?.find((b) => b.ord === blockIndex)?.uid ?? null;
-    const sentence = extractSentenceFromBlockRange(blk ?? null, range, text);
+    const sentence = extractSentenceFromBlockRange(blk, range, text);
     setSelection({ text, rect, blockIndex, blockUid, sentence });
   }, [proseRef, topic?.blocks]);
 
@@ -144,20 +169,16 @@ export function useReadingOverlays({
         setSelection(null);
       }
     };
-    const onDown = (e: MouseEvent) => {
+    const onPointerEvent = (e: MouseEvent) => {
       if ((e.target as HTMLElement | null)?.closest('.selection-bar')) return;
       clearIfCollapsed();
     };
-    const onUp = (e: MouseEvent) => {
-      if ((e.target as HTMLElement | null)?.closest('.selection-bar')) return;
-      clearIfCollapsed();
-    };
-    window.addEventListener('mousedown', onDown);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('mousedown', onPointerEvent);
+    window.addEventListener('mouseup', onPointerEvent);
     document.addEventListener('selectionchange', clearIfCollapsed);
     return () => {
-      window.removeEventListener('mousedown', onDown);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('mousedown', onPointerEvent);
+      window.removeEventListener('mouseup', onPointerEvent);
       document.removeEventListener('selectionchange', clearIfCollapsed);
     };
   }, []);
@@ -170,21 +191,15 @@ export function useReadingOverlays({
       opts?: { openNoteAfter?: boolean; asChildTopic?: boolean; openChildAfter?: boolean },
     ) => {
       if (!topic || !text.trim()) return;
-      const shouldSpawnChild = opts?.asChildTopic ?? true;
-      setBusy(true);
-      try {
+      await runBusy(async () => {
         const res = await api.createExtract({
           topic_id: topic.id,
           text: text.trim(),
           block_index: blockIndex,
           block_uid: blockUid,
-          as_child_topic: shouldSpawnChild,
+          as_child_topic: opts?.asChildTopic ?? true,
         });
-        setSelection(null);
-        window.getSelection()?.removeAllRanges();
-        onSelectMarginTab('extracts');
-        onOpenMargin();
-        // SuperMemo Reading Point: auto-record extract location on the parent topic
+        dismissSelectionAndOpenMargin('extracts');
         const snippet = plainText(blocks[blockIndex] ?? text).slice(0, 120);
         void onPatchTopic(
           topic.id,
@@ -207,62 +222,28 @@ export function useReadingOverlays({
           );
         }
         if (opts?.openNoteAfter) setAnnotateTarget(res.extract);
-      } catch (err: unknown) {
-        toast(errorMessage(err, '摘录失败'), true);
-      } finally {
-        setBusy(false);
-      }
+      }, '摘录失败');
     },
-    [blocks, onOpenMargin, onOpenTopic, onPatchTopic, onRefreshSnapshot, onSelectMarginTab, toast, topic],
+    [blocks, dismissSelectionAndOpenMargin, onOpenTopic, onPatchTopic, onRefreshSnapshot, runBusy, toast, topic],
   );
 
   const startClozeFromSelection = useCallback(() => {
     if (!selection) return;
-    const raw = blocks[selection.blockIndex] ?? selection.text;
-    const clozeToken = formatClozeToken(selection.text);
-    const draft = raw.includes(selection.text)
-      ? raw.replace(selection.text, clozeToken)
-      : clozeToken;
-    setCardComposer({
-      mode: 'cloze',
-      blockIndex: selection.blockIndex,
-      blockUid: selection.blockUid,
-      extractId: null,
-      clozeText: draft,
-      qaFront: '',
-      qaBack: selection.text,
-    });
-    setSelection(null);
-    window.getSelection()?.removeAllRanges();
-    onSelectMarginTab('extracts');
-    onOpenMargin();
-  }, [blocks, onOpenMargin, onSelectMarginTab, selection]);
+    setCardComposer(buildComposerFromSelection('cloze', selection, blocks));
+    dismissSelectionAndOpenMargin('extracts');
+  }, [blocks, dismissSelectionAndOpenMargin, selection]);
 
   const startQaFromSelection = useCallback(() => {
     if (!selection) return;
-    setCardComposer({
-      mode: 'qa',
-      blockIndex: selection.blockIndex,
-      blockUid: selection.blockUid,
-      extractId: null,
-      clozeText: selection.text,
-      qaFront: '',
-      qaBack: selection.text,
-    });
-    setSelection(null);
-    window.getSelection()?.removeAllRanges();
-    onSelectMarginTab('extracts');
-    onOpenMargin();
-  }, [onOpenMargin, onSelectMarginTab, selection]);
+    setCardComposer(buildComposerFromSelection('qa', selection, blocks));
+    dismissSelectionAndOpenMargin('extracts');
+  }, [blocks, dismissSelectionAndOpenMargin, selection]);
 
   const synthesizeNoteFromSelection = useCallback(() => {
     if (!selection) return;
     setNoteSeedText(selection.text);
-    setSelection(null);
-    window.getSelection()?.removeAllRanges();
-    onSelectMarginTab('note');
-    onOpenMargin();
-  }, [onOpenMargin, onSelectMarginTab, selection]);
+    dismissSelectionAndOpenMargin('note');
+  }, [dismissSelectionAndOpenMargin, selection]);
 
   const splitFromSelection = useCallback(() => {
     if (!selection) return;
@@ -272,15 +253,7 @@ export function useReadingOverlays({
 
   const openExtractInStudio = useCallback(
     (ex: Extract) => {
-      setCardComposer({
-        mode: 'cloze',
-        blockIndex: Math.max(0, ex.block_index),
-        blockUid: ex.block_uid,
-        extractId: ex.id,
-        clozeText: ex.text,
-        qaFront: '',
-        qaBack: ex.text,
-      });
+      setCardComposer(buildComposerFromExtract(ex));
       onSelectMarginTab('extracts');
       onOpenMargin();
     },
@@ -289,75 +262,41 @@ export function useReadingOverlays({
 
   const promoteExtractToTopic = useCallback(
     async (ex: Extract) => {
-      setBusy(true);
-      try {
+      await runBusy(async () => {
         const res = await api.promoteExtractToTopic(ex.id);
         await onRefreshSnapshot();
         toast(`已升级为子主题「${res.child_topic.title}」`);
-      } catch (err: unknown) {
-        toast(errorMessage(err, '升级为子主题失败'), true);
-      } finally {
-        setBusy(false);
-      }
+      }, '升级为子主题失败');
     },
-    [onRefreshSnapshot, toast],
+    [onRefreshSnapshot, runBusy, toast],
   );
 
   const handleOpenExtract = useCallback(
     async (ex: Extract, mode: 'read' | 'edit') => {
       if (!topic) return;
-      const expectedTitle = deriveChildExtractTitle(ex.text, topic.title);
-      const expectedNorm = normalizeExcerptText(expectedTitle).replace(/…$/, '');
-      const excerptNorm = normalizeExcerptText(ex.text);
-      const childCandidates = topics.filter(
-        (item) => item.parent_id === topic.id && !item.is_folder,
-      );
-      const existingChild =
-        childCandidates.find((item) => item.title.trim() === expectedTitle.trim()) ??
-        childCandidates.find((item) => {
-          const itemTitleNorm = normalizeExcerptText(item.title).replace(/…$/, '');
-          if (itemTitleNorm && expectedNorm && itemTitleNorm === expectedNorm) return true;
-          if (item.body) {
-            const itemBodyNorm = normalizeExcerptText(item.body);
-            if (excerptNorm.length >= 8 && itemBodyNorm.startsWith(excerptNorm.slice(0, 48))) {
-              return true;
-            }
-          }
-          if (itemTitleNorm.length >= 8 && excerptNorm.startsWith(itemTitleNorm)) {
-            return true;
-          }
-          return false;
-        });
-
-      let targetTopicId = existingChild?.id ?? null;
+      let targetTopicId = findMatchingChildTopic(ex, topic, topics)?.id ?? null;
       if (!targetTopicId) {
-        setBusy(true);
-        try {
+        const promotedId = await runBusy(async () => {
           const res = await api.promoteExtractToTopic(ex.id);
           await onRefreshSnapshot();
-          targetTopicId = res.child_topic.id;
-        } catch (err: unknown) {
-          toast(errorMessage(err, '打开摘录子文档失败'), true);
-          return;
-        } finally {
-          setBusy(false);
-        }
+          return res.child_topic.id;
+        }, '打开摘录子文档失败');
+        if (!promotedId) return;
+        targetTopicId = promotedId;
       }
-
       if (mode === 'edit') {
         (onEditTopic ?? onOpenTopic)(targetTopicId);
       } else {
         onOpenTopic(targetTopicId);
       }
     },
-    [onEditTopic, onOpenTopic, onRefreshSnapshot, toast, topic, topics],
+    [onEditTopic, onOpenTopic, onRefreshSnapshot, runBusy, topic, topics],
   );
 
   const submitComposerCard = useCallback(
     async (payload: { kind: 'cloze' | 'qa'; front: string; back?: string }) => {
       if (!topic || !cardComposer) return;
-      setBusy(true);
-      try {
+      await runBusy(async () => {
         const resolvedBlockUid =
           cardComposer.blockUid ??
           topic.blocks?.find((b) => b.ord === cardComposer.blockIndex)?.uid ??
@@ -377,13 +316,9 @@ export function useReadingOverlays({
             ? `已生成 ${res.cards.length} 张挖空卡并挂接至本文下级`
             : '已生成问答纸卡并挂接至本文下级',
         );
-      } catch (err: unknown) {
-        toast(errorMessage(err, '制卡失败'), true);
-      } finally {
-        setBusy(false);
-      }
+      }, '制卡失败');
     },
-    [cardComposer, onRefreshSnapshot, toast, topic],
+    [cardComposer, onRefreshSnapshot, runBusy, toast, topic],
   );
 
   return {
