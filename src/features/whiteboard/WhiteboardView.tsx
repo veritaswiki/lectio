@@ -8,6 +8,7 @@ import { appendWhiteboardCardToDailyNote } from '../outliner/outlinerWhiteboardS
 import { useWhiteboardController } from './useWhiteboardController.ts';
 import { WhiteboardCanvas } from './WhiteboardCanvas.tsx';
 import { WhiteboardChrome } from './WhiteboardChrome.tsx';
+import { computeCursorZoomViewport } from './whiteboardTypes.ts';
 
 export interface WhiteboardViewProps {
   initialBoardId?: string | null;
@@ -58,7 +59,6 @@ export function WhiteboardView({
 
   const { state, dispatch, stageSizeRef, addNewCardAt, groupSelectionIntoSection, createSubboardNode, fitViewport } = ctrl;
 
-  // Single-letter whiteboard hotkeys (V/N/C/T/G/W, Shift+1/2, Cmd+Z/Shift+Cmd+Z, Delete)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -120,6 +120,12 @@ export function WhiteboardView({
     };
   };
 
+  const handleStepZoom = (delta: number) => {
+    const { w, h } = stageSizeRef.current;
+    const nextVp = computeCursorZoomViewport(state.viewport, w / 2, h / 2, state.viewport.zoom + delta);
+    dispatch({ type: 'SET_VIEWPORT', viewport: nextVp, markDirty: true });
+  };
+
   return (
     <div className="wb-workspace" data-wb-board-id={ctrl.activeBoard?.id ?? ''}>
       <WhiteboardChrome
@@ -142,6 +148,7 @@ export function WhiteboardView({
         onReviewBoard={() => ctrl.startBoardOrSectionReview()}
         onOpenGraph={onOpenGraph}
         onFitAll={() => fitViewport(false)}
+        onStepZoom={handleStepZoom}
       />
 
       {ctrl.loading ? (

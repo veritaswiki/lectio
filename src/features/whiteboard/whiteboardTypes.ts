@@ -1,11 +1,3 @@
-/**
- * Lectio Wave H2 — Spatial Whiteboard Geometry, Palette & Memory Heat Helpers
- *
- * @experimental Wave H2 (Lectio × Heptabase Infinite Spatial Whiteboard)
- * Feature Flag: `lectio:ff:whiteboard` (default enabled; set '0'/'false' to disable)
- * Default Kill Date: 2026-12-27
- */
-
 import type {
   Card,
   WhiteboardAnchor,
@@ -20,12 +12,19 @@ export const WHITEBOARD_KILL_DATE = '2026-12-27';
 export const WHITEBOARD_MIN_ZOOM = 0.2;
 export const WHITEBOARD_MAX_ZOOM = 2.5;
 export const WHITEBOARD_UNDO_LIMIT = 30;
+export const WHITEBOARD_CARD_MIN_W = 200;
+export const WHITEBOARD_CARD_MAX_W = 960;
+export const WHITEBOARD_CARD_MIN_H = 120;
+export const WHITEBOARD_CARD_MAX_H = 960;
+export const WHITEBOARD_SNAP_GRID = 8;
+export const WHITEBOARD_SNAP_THRESHOLD = 6;
 
 export type WhiteboardMode =
   | 'idle'
   | 'panning'
   | 'selecting_marquee'
   | 'dragging_items'
+  | 'resizing_item'
   | 'connecting'
   | 'editing_inline';
 
@@ -41,6 +40,13 @@ export interface WorldRect {
   y: number;
   width: number;
   height: number;
+}
+
+export interface SnapGuide {
+  axis: 'x' | 'y';
+  pos: number;
+  start: number;
+  end: number;
 }
 
 export interface PaletteSwatch {
@@ -62,6 +68,117 @@ export const WHITEBOARD_SWATCHES: readonly PaletteSwatch[] = [
 export function clampZoom(zoom: number): number {
   if (!Number.isFinite(zoom)) return 1;
   return Math.max(WHITEBOARD_MIN_ZOOM, Math.min(WHITEBOARD_MAX_ZOOM, zoom));
+}
+
+export function clampCardSize(width: number, height: number): { width: number; height: number } {
+  const safeW = Number.isFinite(width) ? width : 280;
+  const safeH = Number.isFinite(height) ? height : 184;
+  return {
+    width: Math.max(WHITEBOARD_CARD_MIN_W, Math.min(WHITEBOARD_CARD_MAX_W, Math.round(safeW))),
+    height: Math.max(WHITEBOARD_CARD_MIN_H, Math.min(WHITEBOARD_CARD_MAX_H, Math.round(safeH))),
+  };
+}
+
+export function snapToGrid(value: number, step = WHITEBOARD_SNAP_GRID): number {
+  if (!Number.isFinite(value)) return 0;
+  if (!Number.isFinite(step) || step <= 1) return Math.round(value);
+  return Math.round(value / step) * step;
+}
+
+export function computeCursorZoomViewport(
+  viewport: WhiteboardViewport,
+  screenX: number,
+  screenY: number,
+  targetZoom: number,
+): WhiteboardViewport {
+  const curZoom = clampZoom(viewport.zoom);
+  const nextZoom = clampZoom(targetZoom);
+  const sx = Number.isFinite(screenX) ? screenX : 0;
+  const sy = Number.isFinite(screenY) ? screenY : 0;
+  const vx = Number.isFinite(viewport.x) ? viewport.x : 0;
+  const vy = Number.isFinite(viewport.y) ? viewport.y : 0;
+  const wx = (sx - vx) / curZoom;
+  const wy = (sy - vy) / curZoom;
+  return {
+    x: Math.round((sx - wx * nextZoom) * 10) / 10,
+    y: Math.round((sy - wy * nextZoom) * 10) / 10,
+    zoom: Math.round(nextZoom * 10000) / 10000,
+  };
+}
+
+export function snapCardDragPosition(
+  moving: WorldRect,
+  siblings: readonly WorldRect[],
+  opts?: { grid?: number; threshold?: number; disableSnap?: boolean },
+): { x: number; y: number; guides: SnapGuide[] } {
+  const rawX = Number.isFinite(moving.x) ? moving.x : 0;
+  const rawY = Number.isFinite(moving.y) ? moving.y : 0;
+  const w = Number.isFinite(moving.width) && moving.width > 0 ? moving.width : 0;
+  const h = Number.isFinite(moving.height) && moving.height > 0 ? moving.height : 0;
+  if (opts?.disableSnap) {
+    return { x: Math.round(rawX), y: Math.round(rawY), guides: [] };
+  }
+  const threshold = opts?.threshold ?? WHITEBOARD_SNAP_THRESHOLD;
+  const grid = opts?.grid ?? WHITEBOARD_SNAP_GRID;
+
+  let bestXDist = threshold + 0.001;
+  let snappedX: number | null = null;
+  let guideX: SnapGuide | null = null;
+
+  let bestYDist = threshold + 0.001;
+  let snappedY: number | null = null;
+  let guideY: SnapGuide | null = null;
+
+  for (const sib of siblings) {
+    const xPairs: Array<[number, number, number]> = [
+      [rawX, sib.x, sib.x],
+      [rawX, sib.x + sib.width, sib.x + sib.width],
+      [rawX + w, sib.x, sib.x - w],
+      [rawX + w, sib.x + sib.width, sib.x + sib.width - w],
+      [rawX + w / 2, sib.x + sib.width / 2, sib.x + sib.width / 2 - w / 2],
+    ];
+    for (const [mEdge, sEdge, candidateX] of xPairs) {
+      const dist = Math.abs(mEdge - sEdge);
+      if (dist < bestXDist) {
+        bestXDist = dist;
+        snappedX = Math.round(candidateX);
+        guideX = {
+          axis: 'x',
+          pos: Math.round(sEdge),
+          start: Math.round(Math.min(rawY, sib.y) - 16),
+          end: Math.round(Math.max(rawY + h, sib.y + sib.height) + 16),
+        };
+      }
+    }
+
+    const yPairs: Array<[number, number, number]> = [
+      [rawY, sib.y, sib.y],
+      [rawY, sib.y + sib.height, sib.y + sib.height],
+      [rawY + h, sib.y, sib.y - h],
+      [rawY + h, sib.y + sib.height, sib.y + sib.height - h],
+      [rawY + h / 2, sib.y + sib.height / 2, sib.y + sib.height / 2 - h / 2],
+    ];
+    for (const [mEdge, sEdge, candidateY] of yPairs) {
+      const dist = Math.abs(mEdge - sEdge);
+      if (dist < bestYDist) {
+        bestYDist = dist;
+        snappedY = Math.round(candidateY);
+        guideY = {
+          axis: 'y',
+          pos: Math.round(sEdge),
+          start: Math.round(Math.min(rawX, sib.x) - 16),
+          end: Math.round(Math.max(rawX + w, sib.x + sib.width) + 16),
+        };
+      }
+    }
+  }
+
+  const x = snappedX ?? snapToGrid(rawX, grid);
+  const y = snappedY ?? snapToGrid(rawY, grid);
+  const guides: SnapGuide[] = [];
+  if (guideX) guides.push(guideX);
+  if (guideY) guides.push(guideY);
+  return { x, y, guides };
 }
 
 export function screenToWorld(
