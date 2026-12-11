@@ -1,4 +1,4 @@
-import { BookMarked, FileUp, Globe, PenLine, Upload } from 'lucide-react';
+import { BookMarked, FileUp, Globe, Inbox, PenLine, Upload } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import type { Topic, VaultImportTarget } from '../../shared/types.ts';
 import { api } from '../api/client.ts';
@@ -7,6 +7,7 @@ import { errorMessage, fmtBytes } from '../ui/Formatters.ts';
 import { UiSegmentedControl, UiTabsBar } from '../ui/Primitives.tsx';
 import type { ToastFn } from '../ui/Toast.tsx';
 import { QuickCaptureChaptersTab, type ChapterImportSeed } from './QuickCaptureChaptersTab.tsx';
+import { QuickCaptureInboxTab } from './QuickCaptureInboxTab.tsx';
 
 export interface QuickCaptureModalProps {
   open: boolean;
@@ -19,7 +20,7 @@ export interface QuickCaptureModalProps {
   toast: ToastFn;
 }
 
-type CaptureTab = 'text' | 'url' | 'files' | 'chapters';
+type CaptureTab = 'text' | 'url' | 'files' | 'chapters' | 'triage';
 
 const PRIORITIES = [
   { value: 88, label: 'P88 高优精读' },
@@ -233,6 +234,14 @@ export function QuickCaptureModal({
             label: (
               <>
                 <BookMarked size={14} /> 智能分章导入
+              </>
+            ),
+          },
+          {
+            value: 'triage',
+            label: (
+              <>
+                <Inbox size={14} /> 收件箱分拣
               </>
             ),
           },
@@ -567,6 +576,17 @@ export function QuickCaptureModal({
         onClose={onClose}
         onMutated={onMutated}
         onOpenTopic={onOpenTopic}
+        toast={toast}
+      />
+
+      <QuickCaptureInboxTab
+        open={open}
+        active={tab === 'triage'}
+        onMutated={onMutated}
+        onOpenTopic={(topicId) => {
+          onOpenTopic(topicId);
+          onClose();
+        }}
         toast={toast}
       />
     </Dialog>

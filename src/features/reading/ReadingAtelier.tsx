@@ -327,6 +327,7 @@ export function ReadingAtelier({
     onOpenConfirmDone: () => overlays.setConfirmDoneOpen(true),
     onOpenBranchStats: () => overlays.setBranchStatsOpen(true),
     onCreateExtractFromText: overlays.createExtractFromText,
+    onCreateInlineClozeFromSelection: overlays.createInlineClozeFromSelection,
     onStartClozeFromSelection: overlays.startClozeFromSelection,
     onStartQaFromSelection: overlays.startQaFromSelection,
     onSplitFromSelection: overlays.splitFromSelection,

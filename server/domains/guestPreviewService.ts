@@ -1,4 +1,6 @@
+import crypto from 'node:crypto';
 import { DAY_MS } from '../../shared/constants.ts';
+import { parseClozeCards } from '../../shared/parser.ts';
 import type {
   AtomicNote,
   Card,
@@ -10,7 +12,10 @@ import type {
   Topic,
   WorkspaceSnapshot,
 } from '../../shared/types.ts';
+import { ValidationError } from '../errors.ts';
 import { SYMBIOTE_TEXTBOOK } from '../textbook.ts';
+import { htmlToCleanMarkdown } from '../vault/clipperAndConverters.ts';
+import { fetchSafePublicHtml } from '../vault/vaultClipAndExport.ts';
 
 function splitPreviewBlocks(topicId: string, body: string): DocBlock[] {
   if (!body.trim()) return [];
@@ -278,4 +283,160 @@ export function getGuestPreviewSnapshot(): WorkspaceSnapshot {
     cachedGuestSnapshot = buildGuestPreviewSnapshot();
   }
   return cachedGuestSnapshot;
+}
+
+export interface GuestPreviewContentInput {
+  markdown?: string;
+  url?: string;
+  title?: string;
+}
+
+export interface GuestPreviewContentResult {
+  topic: Topic;
+  cloze_count: number;
+  source_mode: 'markdown' | 'url';
+  read_only: true;
+  extracted_chars: number;
+  site_name?: string;
+}
+
+const MAX_GUEST_MARKDOWN_CHARS = 65_536;
+const MAX_GUEST_TITLE_CHARS = 160;
+const MAX_GUEST_URL_BYTES = 1_500_000;
+const GUEST_FRONTMATTER_RE = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n+|$)/;
+
+function parseGuestMarkdownTitle(rawMarkdown: string, explicitTitle?: string): { title: string; body: string } {
+  let fmTitle = '';
+  let body = rawMarkdown.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  const fmMatch = GUEST_FRONTMATTER_RE.exec(body);
+  if (fmMatch) {
+    const fmLines = fmMatch[1]!.split('\n');
+    for (const line of fmLines) {
+      const m = /^title\s*:\s*(.+)$/i.exec(line.trim());
+      if (m) {
+        fmTitle = m[1]!.trim().replace(/^["']|["']$/g, '').trim();
+        break;
+      }
+    }
+    body = body.slice(fmMatch[0].length);
+  }
+  const headingMatch = /^#\s+(.+)$/m.exec(body);
+  const resolvedTitle =
+    (explicitTitle?.trim() || fmTitle || headingMatch?.[1]?.trim() || 'Guest Preview').slice(0, MAX_GUEST_TITLE_CHARS);
+  return { title: resolvedTitle, body: body.trim() };
+}
+
+function buildGuestPreviewTopic(params: {
+  id: string;
+  title: string;
+  body: string;
+  sourceKind: 'starter' | 'web';
+  sourcePath: string | null;
+  reference: string;
+  nowMs: number;
+}): { topic: Topic; clozeCount: number } {
+  const blocks = splitPreviewBlocks(params.id, params.body);
+  const clozeCount = parseClozeCards(params.body).length;
+  const topic: Topic = {
+    id: params.id,
+    numeric_deck_id: 9,
+    parent_id: null,
+    title: params.title,
+    body: params.body,
+    source_kind: params.sourceKind,
+    source_path: params.sourcePath,
+    reference: params.reference,
+    is_folder: 0,
+    is_concept: 0,
+    tree_order: 0,
+    priority: 90,
+    a_factor: 1.8,
+    interval_days: 1,
+    due_at: params.nowMs,
+    read_at: null,
+    read_offset: 0,
+    read_point_text: null,
+    review_count: 0,
+    dwell_ms: 0,
+    pinned: 0,
+    status: 'open',
+    created_at: params.nowMs,
+    updated_at: params.nowMs,
+    last_edited_at: 0,
+    extract_count: 0,
+    card_count: clozeCount,
+    blocks,
+    links_in: [],
+    body_loaded: true,
+  };
+  return { topic, clozeCount };
+}
+
+export async function previewGuestContent(
+  input: GuestPreviewContentInput,
+  opts?: { allowLoopbackForTest?: boolean; nowMs?: number },
+): Promise<GuestPreviewContentResult> {
+  const rawUrl = typeof input.url === 'string' ? input.url.trim() : '';
+  const rawMarkdown = typeof input.markdown === 'string' ? input.markdown : '';
+  const explicitTitle = typeof input.title === 'string' ? input.title.trim().slice(0, MAX_GUEST_TITLE_CHARS) : undefined;
+  const nowMs = opts?.nowMs ?? Date.now();
+
+  if (rawUrl) {
+    const { rawHtml, finalHref, parsedUrl } = await fetchSafePublicHtml(rawUrl, {
+      allowLoopbackForTest: opts?.allowLoopbackForTest,
+      maxBytes: MAX_GUEST_URL_BYTES,
+    });
+    const conv = htmlToCleanMarkdown(rawHtml, finalHref);
+    const fallbackHost = parsedUrl.hostname.replace(/^www\./i, '');
+    const title = (explicitTitle || conv.title.trim() || fallbackHost).slice(0, MAX_GUEST_TITLE_CHARS);
+    const siteName = conv.siteName || fallbackHost;
+    const calloutParts = [`> Source: [${siteName}](${finalHref})`];
+    if (conv.author) calloutParts.push(conv.author);
+    if (conv.publishedAt) calloutParts.push(conv.publishedAt);
+    const body = `${calloutParts.join(' · ')}\n\n${conv.markdown}`.trim().slice(0, MAX_GUEST_MARKDOWN_CHARS);
+    const digest = crypto.createHash('sha256').update(`url:${finalHref}`, 'utf8').digest('hex').slice(0, 12);
+    const { topic, clozeCount } = buildGuestPreviewTopic({
+      id: `guest_prev_${digest}`,
+      title,
+      body,
+      sourceKind: 'web',
+      sourcePath: finalHref,
+      reference: [conv.author, siteName, finalHref].filter(Boolean).join(' · '),
+      nowMs,
+    });
+    return {
+      topic,
+      cloze_count: clozeCount,
+      source_mode: 'url',
+      read_only: true,
+      extracted_chars: conv.markdown.length,
+      site_name: siteName,
+    };
+  }
+
+  if (!rawMarkdown.trim()) {
+    throw new ValidationError('Provide non-empty markdown or a public http(s) URL to preview');
+  }
+  if (rawMarkdown.length > MAX_GUEST_MARKDOWN_CHARS) {
+    throw new ValidationError(`Markdown preview exceeds max length (${MAX_GUEST_MARKDOWN_CHARS})`);
+  }
+
+  const { title, body } = parseGuestMarkdownTitle(rawMarkdown, explicitTitle);
+  const digest = crypto.createHash('sha256').update(`md:${title}:${body}`, 'utf8').digest('hex').slice(0, 12);
+  const { topic, clozeCount } = buildGuestPreviewTopic({
+    id: `guest_prev_${digest}`,
+    title,
+    body,
+    sourceKind: 'starter',
+    sourcePath: null,
+    reference: 'Guest Preview (Read-Only)',
+    nowMs,
+  });
+  return {
+    topic,
+    cloze_count: clozeCount,
+    source_mode: 'markdown',
+    read_only: true,
+    extracted_chars: body.length,
+  };
 }

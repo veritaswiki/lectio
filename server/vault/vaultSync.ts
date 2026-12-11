@@ -320,7 +320,7 @@ export function parseTopicVaultClozeCards(topicId: string, body: string): Parsed
   return results;
 }
 
-function syncTopicVaultClozeCards(ctx: StoreContext, topic: Topic): RwkvCardMeta[] {
+export function syncTopicVaultClozeCards(ctx: StoreContext, topic: Topic): RwkvCardMeta[] {
   if (topic.is_folder) return [];
   const specs = parseTopicVaultClozeCards(topic.id, topic.body);
   const topicTrail = buildTopicBreadcrumb(ctx, topic.id) ?? topic.title;

@@ -21,7 +21,7 @@ import {
 } from './auth/quotaGuard.ts';
 import type { StorePool } from './auth/storePool.ts';
 import { getRuntimeMetadata, isTrustProxyEnabled } from './config.ts';
-import { getGuestPreviewSnapshot } from './domains/guestPreviewService.ts';
+import { getGuestPreviewSnapshot, previewGuestContent } from './domains/guestPreviewService.ts';
 import { PROJECT_ROOT } from './scheduler/types.ts';
 import {
   assertSchedulerMode,
@@ -390,6 +390,17 @@ export function createApiHandler(store: SymbioteStore) {
         return true;
       }
 
+      if (method === 'POST' && pathname === ROUTE_PATHS.guestPreview) {
+        const body = assertJsonObject(await readJsonBody(req, 131_072));
+        const data = await previewGuestContent({
+          markdown: optionalString(body, 'markdown'),
+          url: optionalString(body, 'url'),
+          title: optionalString(body, 'title'),
+        });
+        sendJson(res, 200, { ok: true, data });
+        return true;
+      }
+
       if (await dispatchStoreRoutes(store, req, res, method, pathname, url)) {
         return true;
       }
@@ -477,6 +488,17 @@ export function createMultiUserApiHandler(options: MultiUserApiOptions) {
           ok: true,
           data: getGuestPreviewSnapshot(),
         });
+        return true;
+      }
+
+      if (method === 'POST' && pathname === ROUTE_PATHS.guestPreview) {
+        const body = assertJsonObject(await readJsonBody(req, 131_072));
+        const data = await previewGuestContent({
+          markdown: optionalString(body, 'markdown'),
+          url: optionalString(body, 'url'),
+          title: optionalString(body, 'title'),
+        });
+        sendJson(res, 200, { ok: true, data });
         return true;
       }
 

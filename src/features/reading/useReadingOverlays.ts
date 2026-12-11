@@ -15,6 +15,13 @@ export interface SplitTarget {
   blockIndex: number;
 }
 
+export interface InlineClozeConfirmState {
+  token: string;
+  createdCount: number;
+  deduplicated: boolean;
+  seq: number;
+}
+
 export interface UseReadingOverlaysOptions {
   topic: Topic | null;
   topics: readonly Topic[];
@@ -52,12 +59,15 @@ export interface ReadingOverlaysController {
   setBatchKnownTargets: (targets: string[] | null) => void;
   confirmDoneOpen: boolean;
   setConfirmDoneOpen: (open: boolean) => void;
+  inlineClozeConfirm: InlineClozeConfirmState | null;
+  dismissInlineClozeConfirm: () => void;
   createExtractFromText: (
     text: string,
     blockIndex: number,
     blockUid: string | null,
     opts?: { openNoteAfter?: boolean; asChildTopic?: boolean; openChildAfter?: boolean },
   ) => Promise<void>;
+  createInlineClozeFromSelection: () => Promise<void>;
   startClozeFromSelection: () => void;
   startQaFromSelection: () => void;
   synthesizeNoteFromSelection: () => void;
@@ -96,19 +106,30 @@ export function useReadingOverlays({
   const [noteSeedText, setNoteSeedText] = useState<string | null>(null);
   const [batchKnownTargets, setBatchKnownTargets] = useState<string[] | null>(null);
   const [confirmDoneOpen, setConfirmDoneOpen] = useState(false);
+  const [inlineClozeConfirm, setInlineClozeConfirm] = useState<InlineClozeConfirmState | null>(null);
 
-  // Reset per-document overlays & dialogs on topic change
   useEffect(() => {
     setSelection(null);
     setCardComposer(null);
     setBranchStatsOpen(false);
     setBatchKnownTargets(null);
     setConfirmDoneOpen(false);
+    setInlineClozeConfirm(null);
     setParamsOpen(false);
     setAnnotateTarget(null);
     setDeleteTarget(null);
     setSplitTarget(null);
   }, [topic?.id]);
+
+  useEffect(() => {
+    if (!inlineClozeConfirm) return;
+    const timer = window.setTimeout(() => setInlineClozeConfirm(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [inlineClozeConfirm]);
+
+  const dismissInlineClozeConfirm = useCallback(() => {
+    setInlineClozeConfirm(null);
+  }, []);
 
   const clearSelection = useCallback(() => {
     setSelection(null);
@@ -215,6 +236,36 @@ export function useReadingOverlays({
     },
     [blocks, onOpenMargin, onOpenTopic, onPatchTopic, onRefreshSnapshot, onSelectMarginTab, toast, topic],
   );
+
+  const createInlineClozeFromSelection = useCallback(async () => {
+    if (!topic || !selection) return;
+    setBusy(true);
+    try {
+      const res = await api.createInlineCloze(topic.id, {
+        selected_text: selection.text,
+        block_index: selection.blockIndex,
+        block_uid: selection.blockUid,
+      });
+      setSelection(null);
+      window.getSelection()?.removeAllRanges();
+      setInlineClozeConfirm((prev) => ({
+        token: res.cloze_token,
+        createdCount: res.created_count,
+        deduplicated: res.deduplicated,
+        seq: (prev?.seq ?? 0) + 1,
+      }));
+      await onRefreshSnapshot();
+      toast(
+        res.deduplicated
+          ? '该选区已是挖空卡，已保持原卡片编号'
+          : `已原地生成 ${Math.max(1, res.created_count)} 张挖空卡并同步记忆流`,
+      );
+    } catch (err: unknown) {
+      toast(errorMessage(err, '行内挖空失败'), true);
+    } finally {
+      setBusy(false);
+    }
+  }, [onRefreshSnapshot, selection, toast, topic]);
 
   const startClozeFromSelection = useCallback(() => {
     if (!selection) return;
@@ -409,7 +460,10 @@ export function useReadingOverlays({
     setBatchKnownTargets,
     confirmDoneOpen,
     setConfirmDoneOpen,
+    inlineClozeConfirm,
+    dismissInlineClozeConfirm,
     createExtractFromText,
+    createInlineClozeFromSelection,
     startClozeFromSelection,
     startQaFromSelection,
     synthesizeNoteFromSelection,
