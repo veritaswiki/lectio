@@ -6,11 +6,7 @@ import { detectLanguage, normalizeWord } from '../../shared/vocab.ts';
 import { lookupOfflineDict } from '../../shared/vocabDict.ts';
 import { SQL_IN_CHUNK_SIZE } from '../config.ts';
 import type { StoreContext } from '../db/context.ts';
-import {
-  mergeDictResults,
-  resolvePrimaryPosFromSenses,
-  type ParsedDictResult,
-} from './dictMerger.ts';
+import { mergeDictResults, resolvePrimaryPosFromSenses, type ParsedDictResult } from './dictMerger.ts';
 import {
   parseDictCnHtml,
   parseIcibaPayload,
@@ -30,6 +26,7 @@ export const DEFAULT_DICT_TIMEOUT_MS = 2800;
 export const DEFAULT_DICT_CACHE_TTL_MS = 30 * DAY_MS;
 export const DICT_LOOKUP_LRU_MAX = 512;
 const DICT_MISS_LRU_TTL_MS = 5 * 60 * 1000;
+const SINGLE_ENGLISH_WORD_RE = /^[a-z][a-z'-]*$/i;
 
 interface DictMemLruEntry {
   hint: VocabDictHint | null;
@@ -38,16 +35,23 @@ interface DictMemLruEntry {
   epoch: number;
 }
 
-const dictMemLruByCtx = new WeakMap<StoreContext, Map<string, DictMemLruEntry>>();
-
-function getDictMemLru(ctx: StoreContext): Map<string, DictMemLruEntry> {
-  let map = dictMemLruByCtx.get(ctx);
-  if (!map) {
-    map = new Map<string, DictMemLruEntry>();
-    dictMemLruByCtx.set(ctx, map);
-  }
-  return map;
+export interface OnlineDictLookupOptions {
+  lang?: string;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  ttlMs?: number;
+  skipCache?: boolean;
 }
+
+interface DictCacheRow {
+  lang: string;
+  normalized: string;
+  payload_json: string;
+  primary_pos: string;
+  updated_at: number;
+}
+
+const dictMemLruByCtx = new WeakMap<StoreContext, Map<string, DictMemLruEntry>>();
 
 function readDictMemLru(
   ctx: StoreContext,
@@ -55,9 +59,8 @@ function readDictMemLru(
   ttlMs: number,
 ): { hit: true; hint: VocabDictHint | null } | { hit: false } {
   const map = dictMemLruByCtx.get(ctx);
-  if (!map) return { hit: false };
-  const entry = map.get(key);
-  if (!entry) return { hit: false };
+  const entry = map?.get(key);
+  if (!map || !entry) return { hit: false };
   if (entry.epoch !== ctx.dictCacheEpoch) {
     map.delete(key);
     return { hit: false };
@@ -72,13 +75,12 @@ function readDictMemLru(
   return { hit: true, hint: entry.hint ? { ...entry.hint, cached: true } : null };
 }
 
-function writeDictMemLru(
-  ctx: StoreContext,
-  key: string,
-  hint: VocabDictHint | null,
-  ttlMs: number,
-): void {
-  const map = getDictMemLru(ctx);
+function writeDictMemLru(ctx: StoreContext, key: string, hint: VocabDictHint | null, ttlMs: number): void {
+  let map = dictMemLruByCtx.get(ctx);
+  if (!map) {
+    map = new Map<string, DictMemLruEntry>();
+    dictMemLruByCtx.set(ctx, map);
+  }
   if (map.has(key)) {
     map.delete(key);
   } else {
@@ -100,29 +102,6 @@ export function getDictLookupLruSize(ctx: StoreContext): number {
   return dictMemLruByCtx.get(ctx)?.size ?? 0;
 }
 
-const SINGLE_ENGLISH_WORD_RE = /^[a-z][a-z'-]*$/i;
-
-export interface OnlineDictLookupOptions {
-  lang?: string;
-  fetchImpl?: typeof fetch;
-  timeoutMs?: number;
-  ttlMs?: number;
-  skipCache?: boolean;
-}
-
-interface DictCacheRow {
-  lang: string;
-  normalized: string;
-  payload_json: string;
-  primary_pos: string;
-  updated_at: number;
-}
-
-interface DictCachePosRow {
-  normalized: string;
-  primary_pos: string;
-}
-
 export function readCachedDictHint(
   ctx: StoreContext,
   rawOrNormalized: string,
@@ -131,7 +110,6 @@ export function readCachedDictHint(
 ): VocabDictHint | null {
   const normalized = normalizeWord(rawOrNormalized);
   if (!normalized) return null;
-
   const targetLang = (lang || detectLanguage(rawOrNormalized)).slice(0, 8);
   let row = ctx.queryGet<DictCacheRow>(
     'SELECT lang, normalized, payload_json, primary_pos, updated_at FROM dict_cache WHERE lang = ? AND normalized = ?',
@@ -145,29 +123,19 @@ export function readCachedDictHint(
     );
   }
   if (!row) return null;
-
   const ttlMs = opts.ttlMs ?? DEFAULT_DICT_CACHE_TTL_MS;
-  if (!opts.allowExpired && ttlMs > 0 && Date.now() - Number(row.updated_at || 0) > ttlMs) {
-    return null;
-  }
-
+  if (!opts.allowExpired && ttlMs > 0 && Date.now() - Number(row.updated_at || 0) > ttlMs) return null;
   try {
-    const parsed = JSON.parse(String(row.payload_json)) as VocabDictHint;
-    if (!parsed || typeof parsed !== 'object' || typeof parsed.headword !== 'string') {
-      return null;
-    }
-    return { ...parsed, cached: true };
+    const parsed = JSON.parse(String(row.payload_json)) as VocabDictHint | null;
+    return parsed && typeof parsed === 'object' && typeof parsed.headword === 'string'
+      ? { ...parsed, cached: true }
+      : null;
   } catch {
     return null;
   }
 }
 
-function writeCachedDictHint(
-  ctx: StoreContext,
-  normalized: string,
-  lang: string,
-  hint: VocabDictHint,
-): void {
+function writeCachedDictHint(ctx: StoreContext, normalized: string, lang: string, hint: VocabDictHint): void {
   const primaryPos = resolvePrimaryPosFromSenses(hint.senses ?? [], hint.pos);
   const { cached: _ignoredCached, ...storable } = hint;
   try {
@@ -185,7 +153,7 @@ function writeCachedDictHint(
       Date.now(),
     );
   } catch {
-    // Cache write failure must not break online lookup
+    return;
   }
 }
 
@@ -195,7 +163,6 @@ export function listCachedPosForWords(
   lang = 'en',
 ): Record<string, string> {
   if (!words || words.length === 0) return {};
-
   const lookupKeys = new Set<string>();
   for (const raw of words) {
     const norm = normalizeWord(raw);
@@ -210,26 +177,19 @@ export function listCachedPosForWords(
   const targetLang = lang.slice(0, 8) || 'en';
   const keysList = Array.from(lookupKeys);
   const result: Record<string, string> = {};
-
   for (let offset = 0; offset < keysList.length; offset += SQL_IN_CHUNK_SIZE) {
     const chunk = keysList.slice(offset, offset + SQL_IN_CHUNK_SIZE);
-    const placeholders = chunk.map(() => '?').join(', ');
-    const rows = ctx.queryAll<DictCachePosRow>(
-      `SELECT normalized, primary_pos
-       FROM dict_cache
-       WHERE lang = ? AND primary_pos != '' AND normalized IN (${placeholders})`,
+    const rows = ctx.queryAll<{ normalized: string; primary_pos: string }>(
+      `SELECT normalized, primary_pos FROM dict_cache WHERE lang = ? AND primary_pos != '' AND normalized IN (${chunk.map(() => '?').join(', ')})`,
       targetLang,
       ...chunk,
     );
     for (const row of rows) {
       const normalizedKey = String(row.normalized || '');
       const primaryPos = normalizePosShort(row.primary_pos);
-      if (normalizedKey && primaryPos) {
-        result[normalizedKey] = primaryPos;
-      }
+      if (normalizedKey && primaryPos) result[normalizedKey] = primaryPos;
     }
   }
-
   return result;
 }
 
@@ -239,7 +199,8 @@ async function fetchTextWithTimeout(
   timeoutMs: number,
 ): Promise<string | null> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(50, timeoutMs));
+  const safeTimeout = Number.isFinite(timeoutMs) ? Math.max(50, timeoutMs) : DEFAULT_DICT_TIMEOUT_MS;
+  const timer = setTimeout(() => controller.abort(), safeTimeout);
   try {
     const response = await fetchImpl(url, {
       signal: controller.signal,
@@ -248,8 +209,7 @@ async function fetchTextWithTimeout(
         'User-Agent': 'Lectio/1.0 (+https://lectio.wiki)',
       },
     });
-    if (!response.ok) return null;
-    return await response.text();
+    return response.ok ? await response.text() : null;
   } catch {
     return null;
   } finally {
@@ -257,15 +217,17 @@ async function fetchTextWithTimeout(
   }
 }
 
-async function fetchJsonWithTimeout(
+async function fetchJsonProvider(
   fetchImpl: typeof fetch,
   url: string,
   timeoutMs: number,
-): Promise<unknown> {
+  parser: (payload: unknown, query: string) => ParsedDictResult | null,
+  query: string,
+): Promise<ParsedDictResult | null> {
   const text = await fetchTextWithTimeout(fetchImpl, url, timeoutMs);
   if (!text) return null;
   try {
-    return JSON.parse(text) as unknown;
+    return parser(JSON.parse(text) as unknown, query);
   } catch {
     return null;
   }
@@ -273,70 +235,33 @@ async function fetchJsonWithTimeout(
 
 function toMyMemorySourceLang(lang: string): string | null {
   const lower = lang.trim().toLowerCase();
-  if (!lower || lower === 'zh' || lower === 'zh-cn' || lower === 'zh-tw') return null;
-  const map: Record<string, string> = {
-    en: 'en',
-    fr: 'fr',
-    de: 'de',
-    es: 'es',
-    ja: 'ja',
-    ko: 'ko',
-    ru: 'ru',
-    it: 'it',
-    pt: 'pt',
-  };
-  return map[lower] ?? (/^[a-z]{2,3}$/.test(lower) ? lower : null);
+  if (!lower || lower === 'zh' || lower.startsWith('zh-')) return null;
+  return /^[a-z]{2,3}$/.test(lower) ? lower : null;
 }
 
-async function fetchIciba(
-  fetchImpl: typeof fetch,
-  query: string,
-  timeoutMs: number,
-): Promise<ParsedDictResult | null> {
-  const url = `https://dict-mobile.iciba.com/interface/index.php?c=word&m=index&word=${encodeURIComponent(query)}`;
-  const payload = await fetchJsonWithTimeout(fetchImpl, url, timeoutMs);
-  return payload ? parseIcibaPayload(payload, query) : null;
-}
+const settledResult = (s: PromiseSettledResult<ParsedDictResult | null>): ParsedDictResult | null =>
+  s.status === 'fulfilled' ? s.value : null;
 
-async function fetchYoudao(
-  fetchImpl: typeof fetch,
-  query: string,
-  timeoutMs: number,
-): Promise<ParsedDictResult | null> {
-  const url = `https://dict.youdao.com/jsonapi?q=${encodeURIComponent(query)}&dicts=%7B%22count%22%3A3%2C%22dicts%22%3A%5B%5B%22ec%22%2C%22web_trans%22%2C%22simple%22%5D%5D%7D`;
-  const payload = await fetchJsonWithTimeout(fetchImpl, url, timeoutMs);
-  return payload ? parseYoudaoPayload(payload, query) : null;
-}
+const hasUsableSenses = (r: ParsedDictResult | null): boolean =>
+  Boolean(r && r.senses.some((sense) => sense.glosses.length > 0));
 
-async function fetchDictCn(
-  fetchImpl: typeof fetch,
-  query: string,
-  timeoutMs: number,
-): Promise<ParsedDictResult | null> {
-  const url = `https://apii.dict.cn/mini.php?q=${encodeURIComponent(query)}`;
-  const html = await fetchTextWithTimeout(fetchImpl, url, timeoutMs);
-  return html ? parseDictCnHtml(html, query) : null;
-}
-
-async function fetchMyMemory(
-  fetchImpl: typeof fetch,
-  query: string,
-  sourceLang: string,
-  timeoutMs: number,
-): Promise<ParsedDictResult | null> {
-  const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(query)}&langpair=${sourceLang}|zh-CN`;
-  const payload = await fetchJsonWithTimeout(fetchImpl, url, timeoutMs);
-  return payload ? parseMyMemoryPayload(payload, query) : null;
-}
-
-function settledResult(
-  settled: PromiseSettledResult<ParsedDictResult | null>,
-): ParsedDictResult | null {
-  return settled.status === 'fulfilled' ? settled.value : null;
-}
-
-function hasUsableSenses(result: ParsedDictResult | null): boolean {
-  return Boolean(result && result.senses.some((sense) => sense.glosses.length > 0));
+function resolveFallbackHint(
+  ctx: StoreContext,
+  memKey: string,
+  staleCached: VocabDictHint | null,
+  normalized: string,
+  lang: string,
+  offline: ReturnType<typeof lookupOfflineDict>,
+  cacheInLru: boolean,
+): VocabDictHint | null {
+  if (staleCached) {
+    if (cacheInLru) writeDictMemLru(ctx, memKey, staleCached, DICT_MISS_LRU_TTL_MS);
+    return { ...staleCached, cached: true };
+  }
+  const offlineMerged = mergeDictResults([], { query: normalized, lang, offline });
+  const offlineRes = offlineMerged ? { ...offlineMerged, cached: false } : null;
+  if (cacheInLru) writeDictMemLru(ctx, memKey, offlineRes, DICT_MISS_LRU_TTL_MS);
+  return offlineRes;
 }
 
 export async function lookupDictHintOnline(
@@ -348,8 +273,14 @@ export async function lookupDictHintOnline(
   if (!normalized) return null;
 
   const lang = (opts.lang || detectLanguage(rawWord)).slice(0, 8);
-  const ttlMs = opts.ttlMs ?? DEFAULT_DICT_CACHE_TTL_MS;
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_DICT_TIMEOUT_MS;
+  const ttlMs =
+    typeof opts.ttlMs === 'number' && Number.isFinite(opts.ttlMs)
+      ? opts.ttlMs
+      : DEFAULT_DICT_CACHE_TTL_MS;
+  const timeoutMs =
+    typeof opts.timeoutMs === 'number' && Number.isFinite(opts.timeoutMs)
+      ? opts.timeoutMs
+      : DEFAULT_DICT_TIMEOUT_MS;
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch;
   const memKey = `${lang}:${normalized}`;
 
@@ -366,38 +297,56 @@ export async function lookupDictHintOnline(
   const runLookup = async (): Promise<VocabDictHint | null> => {
     const staleCached = readCachedDictHint(ctx, normalized, lang, { allowExpired: true });
     const offline = lookupOfflineDict(rawWord);
-
     if (typeof fetchImpl !== 'function') {
-      if (staleCached) return { ...staleCached, cached: true };
-      const offlineMerged = mergeDictResults([], { query: normalized, lang, offline });
-      return offlineMerged ? { ...offlineMerged, cached: false } : null;
+      return resolveFallbackHint(ctx, memKey, staleCached, normalized, lang, offline, false);
     }
 
+    const encoded = encodeURIComponent(normalized);
     try {
       const [icibaSettled, youdaoSettled] = await Promise.allSettled([
-        fetchIciba(fetchImpl, normalized, timeoutMs),
-        fetchYoudao(fetchImpl, normalized, timeoutMs),
+        fetchJsonProvider(
+          fetchImpl,
+          `https://dict-mobile.iciba.com/interface/index.php?c=word&m=index&word=${encoded}`,
+          timeoutMs,
+          parseIcibaPayload,
+          normalized,
+        ),
+        fetchJsonProvider(
+          fetchImpl,
+          `https://dict.youdao.com/jsonapi?q=${encoded}&dicts=%7B%22count%22%3A3%2C%22dicts%22%3A%5B%5B%22ec%22%2C%22web_trans%22%2C%22simple%22%5D%5D%7D`,
+          timeoutMs,
+          parseYoudaoPayload,
+          normalized,
+        ),
       ]);
 
       const icibaRes = settledResult(icibaSettled);
       const youdaoRes = settledResult(youdaoSettled);
-      const primaryResults: Array<ParsedDictResult | null> = [icibaRes, youdaoRes];
-
       let dictCnRes: ParsedDictResult | null = null;
       let myMemoryRes: ParsedDictResult | null = null;
 
       if (!hasUsableSenses(icibaRes) && !hasUsableSenses(youdaoRes)) {
-        const fallbackTasks: Array<Promise<ParsedDictResult | null>> = [];
         const isSingleEnWord = lang === 'en' && SINGLE_ENGLISH_WORD_RE.test(normalized);
         const myMemoryLang = toMyMemorySourceLang(lang);
-
+        const fallbackTasks: Array<Promise<ParsedDictResult | null>> = [];
         if (isSingleEnWord) {
-          fallbackTasks.push(fetchDictCn(fetchImpl, normalized, timeoutMs));
+          fallbackTasks.push(
+            fetchTextWithTimeout(fetchImpl, `https://apii.dict.cn/mini.php?q=${encoded}`, timeoutMs).then(
+              (html) => (html ? parseDictCnHtml(html, normalized) : null),
+            ),
+          );
         }
         if (myMemoryLang) {
-          fallbackTasks.push(fetchMyMemory(fetchImpl, normalized, myMemoryLang, timeoutMs));
+          fallbackTasks.push(
+            fetchJsonProvider(
+              fetchImpl,
+              `https://api.mymemory.translated.net/get?q=${encoded}&langpair=${myMemoryLang}|zh-CN`,
+              timeoutMs,
+              parseMyMemoryPayload,
+              normalized,
+            ),
+          );
         }
-
         if (fallbackTasks.length > 0) {
           const fallbackSettled = await Promise.allSettled(fallbackTasks);
           let cursor = 0;
@@ -405,19 +354,13 @@ export async function lookupDictHintOnline(
             dictCnRes = settledResult(fallbackSettled[cursor]!);
             cursor += 1;
           }
-          if (myMemoryLang) {
-            myMemoryRes = settledResult(fallbackSettled[cursor]!);
-          }
+          if (myMemoryLang) myMemoryRes = settledResult(fallbackSettled[cursor]!);
         }
       }
 
-      const onlineResults = [...primaryResults, dictCnRes, myMemoryRes];
-      const anyOnlineSenses = onlineResults.some((result) => hasUsableSenses(result));
-
-      if (!anyOnlineSenses) {
-        if (staleCached) return { ...staleCached, cached: true };
-        const offlineMerged = mergeDictResults([], { query: normalized, lang, offline });
-        return offlineMerged ? { ...offlineMerged, cached: false } : null;
+      const onlineResults = [icibaRes, youdaoRes, dictCnRes, myMemoryRes];
+      if (!onlineResults.some((result) => hasUsableSenses(result))) {
+        return resolveFallbackHint(ctx, memKey, staleCached, normalized, lang, offline, false);
       }
 
       const merged = mergeDictResults(onlineResults, { query: normalized, lang, offline });
@@ -427,31 +370,12 @@ export async function lookupDictHintOnline(
         return { ...merged, cached: false };
       }
 
-      if (staleCached) {
-        writeDictMemLru(ctx, memKey, staleCached, DICT_MISS_LRU_TTL_MS);
-        return { ...staleCached, cached: true };
-      }
-      const offlineMerged = mergeDictResults([], { query: normalized, lang, offline });
-      const offlineRes = offlineMerged ? { ...offlineMerged, cached: false } : null;
-      writeDictMemLru(ctx, memKey, offlineRes, DICT_MISS_LRU_TTL_MS);
-      return offlineRes;
+      return resolveFallbackHint(ctx, memKey, staleCached, normalized, lang, offline, true);
     } catch {
-      if (staleCached) {
-        writeDictMemLru(ctx, memKey, staleCached, DICT_MISS_LRU_TTL_MS);
-        return { ...staleCached, cached: true };
-      }
-      const offlineMerged = mergeDictResults([], { query: normalized, lang, offline });
-      const offlineRes = offlineMerged ? { ...offlineMerged, cached: false } : null;
-      writeDictMemLru(ctx, memKey, offlineRes, DICT_MISS_LRU_TTL_MS);
-      return offlineRes;
+      return resolveFallbackHint(ctx, memKey, staleCached, normalized, lang, offline, true);
     }
   };
 
-  if (opts.fetchImpl) {
-    return runLookup();
-  }
-  return ctx.singleflight(
-    `dict:${lang}:${normalized}:${opts.skipCache ? 'skip' : 'cache'}`,
-    runLookup,
-  );
+  if (opts.fetchImpl) return runLookup();
+  return ctx.singleflight(`dict:${lang}:${normalized}:${opts.skipCache ? 'skip' : 'cache'}`, runLookup);
 }

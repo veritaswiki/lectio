@@ -14,8 +14,17 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { clamp } from './Formatters.ts';
 import { DURATION_MS, SPRING, usePresence, useSpringIndicator } from './motion.ts';
+import {
+  computePopoverPosition,
+  resolveRovingIndex,
+  shouldShowTabBadge,
+  type PopoverAlign,
+  type PopoverSide,
+} from './primitivesGeometry.ts';
+
+export { computePopoverPosition, resolveRovingIndex, shouldShowTabBadge } from './primitivesGeometry.ts';
+export type { PopoverAlign, PopoverPositionResult, PopoverSide, RectBox } from './primitivesGeometry.ts';
 
 export interface SegmentedOption<T extends string> {
   value: T;
@@ -45,32 +54,15 @@ export function UiSegmentedControl<T extends string>({
 }: UiSegmentedControlProps<T>) {
   const groupRef = useRef<HTMLDivElement | null>(null);
   const indicatorRef = useRef<HTMLSpanElement | null>(null);
-
-  useSpringIndicator(groupRef, indicatorRef, '[data-checked="true"]', value, {
-    spec: SPRING.pill,
-    axis: 'xy',
-  });
+  useSpringIndicator(groupRef, indicatorRef, '[data-checked="true"]', value, { spec: SPRING.pill, axis: 'xy' });
 
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const enabled = options.filter((o) => !o.disabled);
-    if (enabled.length < 2) return;
-    const idx = enabled.findIndex((o) => o.value === value);
-    let nextIdx = -1;
-    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-      nextIdx = (idx + 1 + enabled.length) % enabled.length;
-    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-      nextIdx = (idx - 1 + enabled.length) % enabled.length;
-    } else if (e.key === 'Home') {
-      nextIdx = 0;
-    } else if (e.key === 'End') {
-      nextIdx = enabled.length - 1;
-    }
+    const nextIdx = resolveRovingIndex(e.key, enabled.findIndex((o) => o.value === value), enabled.length, true);
     if (nextIdx >= 0) {
       e.preventDefault();
-      const target = enabled[nextIdx]!;
-      onValueChange(target.value);
-      const btns = groupRef.current?.querySelectorAll<HTMLButtonElement>('.ui-seg-item:not(:disabled)');
-      btns?.[nextIdx]?.focus();
+      onValueChange(enabled[nextIdx]!.value);
+      groupRef.current?.querySelectorAll<HTMLButtonElement>('.ui-seg-item:not(:disabled)')[nextIdx]?.focus();
     }
   };
 
@@ -141,43 +133,22 @@ export function UiTabsBar<T extends string>({
 }: UiTabsBarProps<T>) {
   const listRef = useRef<HTMLDivElement | null>(null);
   const indicatorRef = useRef<HTMLSpanElement | null>(null);
-
-  useSpringIndicator(listRef, indicatorRef, '[data-selected="true"]', value, {
-    spec: SPRING.pill,
-    axis: 'x',
-  });
+  useSpringIndicator(listRef, indicatorRef, '[data-selected="true"]', value, { spec: SPRING.pill, axis: 'x' });
 
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (items.length < 2) return;
-    const idx = items.findIndex((i) => i.value === value);
-    let nextIdx = -1;
-    if (e.key === 'ArrowRight') nextIdx = (idx + 1 + items.length) % items.length;
-    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + items.length) % items.length;
-    else if (e.key === 'Home') nextIdx = 0;
-    else if (e.key === 'End') nextIdx = items.length - 1;
+    const nextIdx = resolveRovingIndex(e.key, items.findIndex((i) => i.value === value), items.length, false);
     if (nextIdx >= 0) {
       e.preventDefault();
       onValueChange(items[nextIdx]!.value);
-      const btns = listRef.current?.querySelectorAll<HTMLButtonElement>('.ui-tabs-tab');
-      btns?.[nextIdx]?.focus();
+      listRef.current?.querySelectorAll<HTMLButtonElement>('.ui-tabs-tab')[nextIdx]?.focus();
     }
   };
 
   return (
     <div className={`ui-tabs ui-tabs-${variant}${className ? ` ${className}` : ''}`}>
-      <div
-        ref={listRef}
-        role="tablist"
-        aria-label={ariaLabel}
-        onKeyDown={handleKeyDown}
-        className="ui-tabs-list"
-      >
+      <div ref={listRef} role="tablist" aria-label={ariaLabel} onKeyDown={handleKeyDown} className="ui-tabs-list">
         {items.map((item) => {
           const selected = item.value === value;
-          const showBadge =
-            item.badge !== undefined &&
-            item.badge !== null &&
-            (typeof item.badge === 'number' ? item.badge > 0 : String(item.badge) !== '0' && String(item.badge).length > 0);
           return (
             <button
               key={item.value}
@@ -198,7 +169,7 @@ export function UiTabsBar<T extends string>({
               }}
             >
               <span className="ui-tabs-label">{item.label}</span>
-              {showBadge && <span className="ui-tabs-count num">{item.badge}</span>}
+              {shouldShowTabBadge(item.badge) && <span className="ui-tabs-count num">{item.badge}</span>}
             </button>
           );
         })}
@@ -217,13 +188,7 @@ export interface UiSwitchProps {
   className?: string;
 }
 
-export function UiSwitch({
-  checked,
-  onCheckedChange,
-  'aria-label': ariaLabel,
-  disabled,
-  className,
-}: UiSwitchProps) {
+export function UiSwitch({ checked, onCheckedChange, 'aria-label': ariaLabel, disabled, className }: UiSwitchProps) {
   return (
     <button
       type="button"
@@ -241,8 +206,6 @@ export function UiSwitch({
     </button>
   );
 }
-
-/* ── Zero-Dependency Accessible Popover with Viewport Clamping & Presence ── */
 
 interface PopoverContextValue {
   open: boolean;
@@ -262,17 +225,11 @@ export interface UiPopoverProps {
   children: ReactNode;
 }
 
-export function UiPopover({
-  open: controlledOpen,
-  defaultOpen = false,
-  onOpenChange,
-  children,
-}: UiPopoverProps) {
+export function UiPopover({ open: controlledOpen, defaultOpen = false, onOpenChange, children }: UiPopoverProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
   const [titleCount, setTitleCount] = useState(0);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const titleId = useId();
-
   const open = controlledOpen !== undefined ? controlledOpen : uncontrolledOpen;
   const setOpen = useCallback(
     (next: boolean) => {
@@ -287,19 +244,13 @@ export function UiPopover({
   }, []);
 
   return (
-    <PopoverCtx.Provider
-      value={{ open, setOpen, triggerRef, titleId, hasTitle: titleCount > 0, registerTitle }}
-    >
+    <PopoverCtx.Provider value={{ open, setOpen, triggerRef, titleId, hasTitle: titleCount > 0, registerTitle }}>
       {children}
     </PopoverCtx.Provider>
   );
 }
 
-export function UiPopoverTrigger({
-  onClick,
-  children,
-  ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement>) {
+export function UiPopoverTrigger({ onClick, children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement>) {
   const ctx = useContext(PopoverCtx);
   return (
     <button
@@ -320,8 +271,8 @@ export function UiPopoverTrigger({
 }
 
 export interface UiPopoverContentProps extends HTMLAttributes<HTMLDivElement> {
-  side?: 'top' | 'bottom' | 'left' | 'right';
-  align?: 'start' | 'center' | 'end';
+  side?: PopoverSide;
+  align?: PopoverAlign;
   sideOffset?: number;
 }
 
@@ -337,48 +288,30 @@ export function UiPopoverContent({
   const ctx = useContext(PopoverCtx);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const { mounted, state } = usePresence(Boolean(ctx?.open), DURATION_MS.exit);
-  const [pos, setPos] = useState<{ x: number; y: number; origin: string }>({
-    x: 12,
-    y: 56,
-    origin: 'top center',
-  });
+  const [pos, setPos] = useState({ x: 12, y: 56, origin: 'top center' });
 
   const updatePos = useCallback(() => {
     const trigger = ctx?.triggerRef.current;
     const content = contentRef.current;
     if (!trigger || !content) return;
-    const tRect = trigger.getBoundingClientRect();
-    const cRect = content.getBoundingClientRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const pad = 10;
-
-    let x = tRect.left;
-    if (align === 'center') x = tRect.left + tRect.width / 2 - cRect.width / 2;
-    else if (align === 'end') x = tRect.right - cRect.width;
-
-    let y = tRect.bottom + sideOffset;
-    let originY = 'top';
-    if (side === 'top' || (side === 'bottom' && y + cRect.height > vh - pad && tRect.top - cRect.height - sideOffset >= pad)) {
-      y = tRect.top - cRect.height - sideOffset;
-      originY = 'bottom';
-    }
-
-    const clampedX = clamp(Math.round(x), pad, Math.max(pad, vw - cRect.width - pad));
-    const clampedY = clamp(Math.round(y), pad, Math.max(pad, vh - cRect.height - pad));
-    const originX = align === 'end' ? 'right' : align === 'start' ? 'left' : 'center';
-    setPos({ x: clampedX, y: clampedY, origin: `${originY} ${originX}` });
+    setPos(
+      computePopoverPosition(
+        trigger.getBoundingClientRect(),
+        content.getBoundingClientRect(),
+        { width: window.innerWidth, height: window.innerHeight },
+        { side, align, sideOffset },
+      ),
+    );
   }, [align, ctx?.triggerRef, side, sideOffset]);
 
   useLayoutEffect(() => {
     if (!mounted) return;
     updatePos();
-    const onResize = () => updatePos();
-    window.addEventListener('resize', onResize);
-    window.addEventListener('scroll', onResize, true);
+    window.addEventListener('resize', updatePos);
+    window.addEventListener('scroll', updatePos, true);
     return () => {
-      window.removeEventListener('resize', onResize);
-      window.removeEventListener('scroll', onResize, true);
+      window.removeEventListener('resize', updatePos);
+      window.removeEventListener('scroll', updatePos, true);
     };
   }, [mounted, updatePos]);
 
@@ -393,8 +326,7 @@ export function UiPopoverContent({
     };
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
-      if (!target) return;
-      if (contentRef.current?.contains(target) || ctx.triggerRef.current?.contains(target)) return;
+      if (!target || contentRef.current?.contains(target) || ctx.triggerRef.current?.contains(target)) return;
       ctx.setOpen(false);
     };
     window.addEventListener('keydown', onKeyDown, true);
@@ -426,10 +358,7 @@ export function UiPopoverContent({
         aria-labelledby={ctx?.hasTitle ? ctx.titleId : undefined}
         data-state={state}
         className={`ui-popover-surface ${className}`.trim()}
-        style={{
-          transformOrigin: pos.origin,
-          ...style,
-        }}
+        style={{ transformOrigin: pos.origin, ...style }}
         {...rest}
       >
         {children}
@@ -439,17 +368,10 @@ export function UiPopoverContent({
   );
 }
 
-export function UiPopoverTitle({
-  className = '',
-  children,
-  ...rest
-}: HTMLAttributes<HTMLHeadingElement>) {
+export function UiPopoverTitle({ className = '', children, ...rest }: HTMLAttributes<HTMLHeadingElement>) {
   const ctx = useContext(PopoverCtx);
   const registerTitle = ctx?.registerTitle;
-  useEffect(() => {
-    if (!registerTitle) return;
-    return registerTitle();
-  }, [registerTitle]);
+  useEffect(() => (registerTitle ? registerTitle() : undefined), [registerTitle]);
   return (
     <h3 id={ctx?.titleId} className={className} {...rest}>
       {children}

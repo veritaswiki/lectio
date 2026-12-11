@@ -15,16 +15,8 @@ import {
   X,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
-import {
-  mapBinaryGradeToRating,
-  type MiniGradeMode,
-} from '../../../shared/miniSystem.ts';
-import type {
-  Card,
-  CardRatingPreview,
-  ReviewRating,
-  Topic,
-} from '../../../shared/types.ts';
+import { mapBinaryGradeToRating, type MiniGradeMode } from '../../../shared/miniSystem.ts';
+import type { Card, CardRatingPreview, ReviewRating, Topic } from '../../../shared/types.ts';
 import type { ElementParametersTarget } from '../../app/ElementParametersDialog.tsx';
 import type { MoveElementTarget } from '../../app/MoveElementDialog.tsx';
 import { useWorkspaceCopy } from '../../lib/i18n.ts';
@@ -39,6 +31,32 @@ import {
   RATINGS,
   type DrillMode,
 } from './reviewUtils.ts';
+
+function GhostActionButton(props: {
+  icon: ReactNode;
+  label: string;
+  kbd?: string;
+  title?: string;
+  active?: boolean;
+  disabled?: boolean;
+  ariaPressed?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={`mem-ghost-btn${props.active ? ' is-on' : ''}`}
+      title={props.title}
+      aria-pressed={props.ariaPressed}
+      disabled={props.disabled}
+      onClick={props.onClick}
+    >
+      {props.icon}
+      <span>{props.label}</span>
+      {Boolean(props.kbd) && <kbd className="mono mem-kbd-hint">{props.kbd}</kbd>}
+    </button>
+  );
+}
 
 export interface ReviewTopicCardProps {
   topic: Topic;
@@ -71,26 +89,67 @@ export function ReviewTopicCard({
   onAdvanceStreamTopic,
   onSkipStreamTopic,
 }: ReviewTopicCardProps) {
-  const rawBody =
-    topic.body_loaded === false ? (topicBodyCache[topic.id] ?? '') : topic.body;
+  const rawBody = topic.body_loaded === false ? (topicBodyCache[topic.id] ?? '') : topic.body;
   const previewText = formatTopicPreviewText(rawBody);
   const topPercent = computeTopicTopPercent(topic.priority);
-  const parentTitle = topic.parent_id ? topicTitleById.get(topic.parent_id) ?? null : null;
+  const parentTitle = topic.parent_id ? (topicTitleById.get(topic.parent_id) ?? null) : null;
+  const priorityLabel = Number.isFinite(topic.priority) ? Math.round(topic.priority) : 0;
+  const aFactorLabel = Number.isFinite(topic.a_factor) ? topic.a_factor.toFixed(1) : '0.0';
+
+  const menuItems = [
+    {
+      key: 'params',
+      icon: <SlidersHorizontal size={13} strokeWidth={1.75} />,
+      label: '元素参数',
+      kbd: '⌃⇧P',
+      onAction: () => onSetParamsTarget({ kind: 'topic', topic }),
+    },
+    {
+      key: 'move',
+      icon: <FolderTree size={13} strokeWidth={1.75} />,
+      label: '移动主题节点',
+      kbd: '⇧⌃V',
+      onAction: () =>
+        onSetMoveTarget({
+          kind: 'topic',
+          id: topic.id,
+          title: topic.title,
+          currentParentId: topic.parent_id,
+        }),
+    },
+    {
+      key: 'dismiss',
+      sepBefore: true,
+      icon: <CheckCircle2 size={13} strokeWidth={1.75} />,
+      label: '移出队列（保留正文）',
+      kbd: '⌃D',
+      disabled: topicActionBusy,
+      onAction: () => void onDismissStreamTopic(topic),
+    },
+    {
+      key: 'done',
+      icon: <Scissors size={13} strokeWidth={1.75} />,
+      label: '消化清空并移出',
+      danger: true,
+      disabled: topicActionBusy,
+      onAction: () => onSetConfirmDoneTopic(topic),
+    },
+  ];
 
   return (
     <article className="mem-flashcard mem-topic-card" aria-live="polite">
       <header className="mem-card-meta">
         <div className="mem-card-origin">
           <span className="mem-topic-badge mono">渐进阅读队列</span>
-          {parentTitle && (
-            <span className="mem-breadcrumb" title={parentTitle}>
+          {Boolean(parentTitle) && (
+            <span className="mem-breadcrumb" title={parentTitle ?? undefined}>
               {parentTitle}
             </span>
           )}
         </div>
         <div className="mem-card-badges">
           <span className="mem-card-meta-inline mem-micro-desktop-only mono tabular-nums">
-            P{Math.round(topic.priority)} (Top {topPercent}%) · AF {topic.a_factor.toFixed(1)}× · 间隔{' '}
+            P{priorityLabel} (Top {topPercent}%) · AF {aFactorLabel}× · 间隔{' '}
             {fmtCompactInterval(topic.interval_days)}
           </span>
           <div className="mem-card-hover-actions">
@@ -103,61 +162,24 @@ export function ReviewTopicCard({
                 <MoreHorizontal size={14} strokeWidth={1.75} />
               </UiPopoverTrigger>
               <UiPopoverContent align="end" sideOffset={6} className="mem-card-menu">
-                <button
-                  type="button"
-                  className="mem-card-menu-item"
-                  onClick={() => {
-                    onSetCardMenuOpen(false);
-                    onSetParamsTarget({ kind: 'topic', topic });
-                  }}
-                >
-                  <SlidersHorizontal size={13} strokeWidth={1.75} />
-                  <span>元素参数</span>
-                  <kbd className="mono mem-kbd-hint">⌃⇧P</kbd>
-                </button>
-                <button
-                  type="button"
-                  className="mem-card-menu-item"
-                  onClick={() => {
-                    onSetCardMenuOpen(false);
-                    onSetMoveTarget({
-                      kind: 'topic',
-                      id: topic.id,
-                      title: topic.title,
-                      currentParentId: topic.parent_id,
-                    });
-                  }}
-                >
-                  <FolderTree size={13} strokeWidth={1.75} />
-                  <span>移动主题节点</span>
-                  <kbd className="mono mem-kbd-hint">⇧⌃V</kbd>
-                </button>
-                <hr className="mem-row-menu-sep" />
-                <button
-                  type="button"
-                  className="mem-card-menu-item"
-                  disabled={topicActionBusy}
-                  onClick={() => {
-                    onSetCardMenuOpen(false);
-                    void onDismissStreamTopic(topic);
-                  }}
-                >
-                  <CheckCircle2 size={13} strokeWidth={1.75} />
-                  <span>移出队列（保留正文）</span>
-                  <kbd className="mono mem-kbd-hint">⌃D</kbd>
-                </button>
-                <button
-                  type="button"
-                  className="mem-card-menu-item is-danger"
-                  disabled={topicActionBusy}
-                  onClick={() => {
-                    onSetCardMenuOpen(false);
-                    onSetConfirmDoneTopic(topic);
-                  }}
-                >
-                  <Scissors size={13} strokeWidth={1.75} />
-                  <span>消化清空并移出</span>
-                </button>
+                {menuItems.map((item) => (
+                  <div key={item.key}>
+                    {Boolean(item.sepBefore) && <hr className="mem-row-menu-sep" />}
+                    <button
+                      type="button"
+                      className={`mem-card-menu-item${item.danger ? ' is-danger' : ''}`}
+                      disabled={item.disabled}
+                      onClick={() => {
+                        onSetCardMenuOpen(false);
+                        item.onAction();
+                      }}
+                    >
+                      {item.icon}
+                      <span>{item.label}</span>
+                      {Boolean(item.kbd) && <kbd className="mono mem-kbd-hint">{item.kbd}</kbd>}
+                    </button>
+                  </div>
+                ))}
               </UiPopoverContent>
             </UiPopover>
           </div>
@@ -166,7 +188,7 @@ export function ReviewTopicCard({
 
       <div key={topic.id} className="mem-card-body is-card-enter">
         <h2 className="mem-topic-title serif">{topic.title}</h2>
-        {topic.reference && <div className="mem-card-ref">出处：{topic.reference}</div>}
+        {Boolean(topic.reference) && <div className="mem-card-ref">出处：{topic.reference}</div>}
         <p className="mem-topic-excerpt">
           {previewText
             ? previewText.slice(0, 260) + (previewText.length > 260 ? '…' : '')
@@ -196,26 +218,20 @@ export function ReviewTopicCard({
           </button>
         </div>
         <div className="mem-ghost-row is-pinned">
-          <button
-            type="button"
-            className="mem-ghost-btn"
+          <GhostActionButton
+            icon={<Check size={12} strokeWidth={1.75} />}
+            label="推进本轮"
             disabled={topicActionBusy}
             title="记录本轮阅读并按 A-Factor 推算下一次渐进阅读间隔"
             onClick={() => void onAdvanceStreamTopic(topic)}
-          >
-            <Check size={12} strokeWidth={1.75} />
-            <span>推进本轮</span>
-          </button>
-          <button
-            type="button"
-            className="mem-ghost-btn"
+          />
+          <GhostActionButton
+            icon={<SkipForward size={12} strokeWidth={1.75} />}
+            label="跳过"
+            kbd="S"
             title="本轮跳过并移至队尾 (S)"
             onClick={() => onSkipStreamTopic(topic)}
-          >
-            <SkipForward size={12} strokeWidth={1.75} />
-            <span>跳过</span>
-            <kbd className="mono mem-kbd-hint">S</kbd>
-          </button>
+          />
         </div>
       </footer>
     </article>
@@ -276,30 +292,56 @@ export function ReviewCardActions({
     3: memCopy.good,
     4: memCopy.easy,
   };
+  const scheduleBtn = (
+    <GhostActionButton
+      icon={<CalendarClock size={12} strokeWidth={1.75} />}
+      label={memCopy.scheduleBtn}
+      kbd="J"
+      active={intervalPickerOpen}
+      title={`${memCopy.scheduleBtn} (J)`}
+      onClick={onToggleIntervalPicker}
+    />
+  );
   const undoGhostBtn = effectiveCanUndo ? (
-    <button
-      type="button"
-      className="mem-ghost-btn"
+    <GhostActionButton
+      icon={<RotateCcw size={12} strokeWidth={1.75} />}
+      label={memCopy.undoBtn}
+      kbd="⌘Z"
       disabled={submitting}
       title={`${memCopy.undoBtn} (⌘Z)`}
       onClick={() => void onRunUndo()}
-    >
-      <RotateCcw size={12} strokeWidth={1.75} />
-      <span>{memCopy.undoBtn}</span>
-      <kbd className="mono mem-kbd-hint">⌘Z</kbd>
-    </button>
+    />
   ) : null;
+
+  const binaryButtons = [
+    {
+      key: 'bad',
+      tone: 'tone-again',
+      pressed: pressedRating === 1 || pressedRating === 2,
+      icon: <X size={14} strokeWidth={2} />,
+      label: memCopy.forgot,
+      kbd: '1',
+      hint: formatBinaryBadHint(drillMode, ratingPreview),
+      rating: mapBinaryGradeToRating('bad'),
+    },
+    {
+      key: 'good',
+      tone: 'tone-good',
+      pressed: pressedRating === 3 || pressedRating === 4,
+      icon: <Check size={14} strokeWidth={2} />,
+      label: memCopy.remembered,
+      kbd: 'Enter',
+      hint: formatBinaryGoodHint(drillMode, ratingPreview),
+      rating: mapBinaryGradeToRating('good'),
+    },
+  ];
 
   return (
     <footer className="mem-card-actions">
       {!revealed ? (
         <div className="mem-reveal-stack">
           <div className="mem-reveal-primary">
-            <button
-              type="button"
-              className="btn btn-accent-solid mem-reveal-btn"
-              onClick={onReveal}
-            >
+            <button type="button" className="btn btn-accent-solid mem-reveal-btn" onClick={onReveal}>
               <span>{memCopy.revealAnswer}</span>
               <kbd className="mono mem-kbd-hint">Space</kbd>
             </button>
@@ -311,51 +353,35 @@ export function ReviewCardActions({
           >
             {activeCard.kind !== 'occlusion' && (
               <>
-                <button
-                  type="button"
-                  className={`mem-ghost-btn${hintLevel > 0 ? ' is-on' : ''}`}
-                  title={`${memCopy.hintBtn} (H)`}
-                  aria-pressed={hintLevel > 0}
+                <GhostActionButton
+                  icon={<Lightbulb size={12} strokeWidth={1.75} />}
+                  label={memCopy.hintBtn}
+                  kbd="H"
+                  active={hintLevel > 0}
+                  ariaPressed={hintLevel > 0}
                   disabled={hintLevel >= 2}
+                  title={`${memCopy.hintBtn} (H)`}
                   onClick={onAdvanceHint}
-                >
-                  <Lightbulb size={12} strokeWidth={1.75} />
-                  <span>{memCopy.hintBtn}</span>
-                  <kbd className="mono mem-kbd-hint">H</kbd>
-                </button>
-                <button
-                  type="button"
-                  className={`mem-ghost-btn${typeCheckEnabled ? ' is-on' : ''}`}
+                />
+                <GhostActionButton
+                  icon={<Keyboard size={12} strokeWidth={1.75} />}
+                  label={memCopy.typeCheckBtn}
+                  kbd="T"
+                  active={typeCheckEnabled}
+                  ariaPressed={typeCheckEnabled}
                   title={`${memCopy.typeCheckBtn} (T)`}
-                  aria-pressed={typeCheckEnabled}
                   onClick={onToggleTypeCheck}
-                >
-                  <Keyboard size={12} strokeWidth={1.75} />
-                  <span>{memCopy.typeCheckBtn}</span>
-                  <kbd className="mono mem-kbd-hint">T</kbd>
-                </button>
+                />
               </>
             )}
-            <button
-              type="button"
-              className="mem-ghost-btn"
+            <GhostActionButton
+              icon={<SkipForward size={12} strokeWidth={1.75} />}
+              label={memCopy.skipBtn}
+              kbd="S"
               title={`${memCopy.skipBtn} (S)`}
               onClick={onSkipCard}
-            >
-              <SkipForward size={12} strokeWidth={1.75} />
-              <span>{memCopy.skipBtn}</span>
-              <kbd className="mono mem-kbd-hint">S</kbd>
-            </button>
-            <button
-              type="button"
-              className={`mem-ghost-btn${intervalPickerOpen ? ' is-on' : ''}`}
-              title={`${memCopy.scheduleBtn} (J)`}
-              onClick={onToggleIntervalPicker}
-            >
-              <CalendarClock size={12} strokeWidth={1.75} />
-              <span>{memCopy.scheduleBtn}</span>
-              <kbd className="mono mem-kbd-hint">J</kbd>
-            </button>
+            />
+            {scheduleBtn}
             {undoGhostBtn}
           </div>
         </div>
@@ -364,36 +390,22 @@ export function ReviewCardActions({
           <div className="mem-rate-row">
             {gradeMode === 'binary' ? (
               <div className="mem-rate-grid is-binary" role="group" aria-label={memCopy.heading}>
-                <button
-                  type="button"
-                  className={`mem-rate-btn tone-again is-binary-btn${pressedRating === 1 || pressedRating === 2 ? ' is-kbd-press' : ''}`}
-                  disabled={submitting}
-                  onClick={() => void onSubmitRating(mapBinaryGradeToRating('bad'))}
-                >
-                  <span className="mem-rate-main">
-                    <X size={14} strokeWidth={2} />
-                    <span>{memCopy.forgot}</span>
-                    <kbd className="mono mem-kbd-hint">1</kbd>
-                  </span>
-                  <span className="mem-rate-interval mono">
-                    {formatBinaryBadHint(drillMode, ratingPreview)}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className={`mem-rate-btn tone-good is-binary-btn${pressedRating === 3 || pressedRating === 4 ? ' is-kbd-press' : ''}`}
-                  disabled={submitting}
-                  onClick={() => void onSubmitRating(mapBinaryGradeToRating('good'))}
-                >
-                  <span className="mem-rate-main">
-                    <Check size={14} strokeWidth={2} />
-                    <span>{memCopy.remembered}</span>
-                    <kbd className="mono mem-kbd-hint">Enter</kbd>
-                  </span>
-                  <span className="mem-rate-interval mono">
-                    {formatBinaryGoodHint(drillMode, ratingPreview)}
-                  </span>
-                </button>
+                {binaryButtons.map((btn) => (
+                  <button
+                    key={btn.key}
+                    type="button"
+                    className={`mem-rate-btn ${btn.tone} is-binary-btn${btn.pressed ? ' is-kbd-press' : ''}`}
+                    disabled={submitting}
+                    onClick={() => void onSubmitRating(btn.rating)}
+                  >
+                    <span className="mem-rate-main">
+                      {btn.icon}
+                      <span>{btn.label}</span>
+                      <kbd className="mono mem-kbd-hint">{btn.kbd}</kbd>
+                    </span>
+                    <span className="mem-rate-interval mono">{btn.hint}</span>
+                  </button>
+                ))}
               </div>
             ) : (
               <div className="mem-rate-grid" role="group" aria-label={memCopy.heading}>
@@ -412,11 +424,9 @@ export function ReviewCardActions({
                         <span>{ratingLabels[r.rating]}</span>
                       </span>
                       {drillMode === 'final_drill' ? (
-                        <span className="mem-rate-interval mono">
-                          {r.rating >= 3 ? '✓' : '↻'}
-                        </span>
+                        <span className="mem-rate-interval mono">{r.rating >= 3 ? '✓' : '↻'}</span>
                       ) : (
-                        previewOpt && (
+                        previewOpt !== null && (
                           <span className="mem-rate-interval mono">
                             {fmtCompactInterval(previewOpt.scheduled_days)}
                           </span>
@@ -429,31 +439,18 @@ export function ReviewCardActions({
             )}
           </div>
           <div className="mem-ghost-row is-pinned">
-            <button
-              type="button"
-              className={`mem-ghost-btn${intervalPickerOpen ? ' is-on' : ''}`}
-              title={`${memCopy.scheduleBtn} (J)`}
-              onClick={onToggleIntervalPicker}
-            >
-              <CalendarClock size={12} strokeWidth={1.75} />
-              <span>{memCopy.scheduleBtn}</span>
-              <kbd className="mono mem-kbd-hint">J</kbd>
-            </button>
+            {scheduleBtn}
             {!focusScreen && (
-              <button
-                type="button"
-                className="mem-ghost-btn"
+              <GhostActionButton
+                icon={<TrendingUp size={12} strokeWidth={1.75} />}
+                label={memCopy.insightBtn}
                 onClick={() => onSelectInsightTab('curve')}
-              >
-                <TrendingUp size={12} strokeWidth={1.75} />
-                <span>{memCopy.insightBtn}</span>
-              </button>
+              />
             )}
             {undoGhostBtn}
           </div>
         </div>
       )}
-
       {intervalPickerNode}
     </footer>
   );

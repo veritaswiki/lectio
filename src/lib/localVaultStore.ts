@@ -1,10 +1,3 @@
-/**
- * Lectio Local-First Browser Store (IndexedDB + OPFS Snapshot + In-Memory Fallback)
- *
- * Persists workspace entity snapshots (`topics`, `cards`, `notes`, `whiteboards`,
- * `outliner_blocks`) and an offline mutation outbox with deterministic fallback
- * when `indexedDB` is unavailable (Node tests or restricted private mode).
- */
 import type { SyncEntityType, SyncOp } from '../../shared/causalSync.ts';
 import type { AtomicNote, Card, Topic, WorkspaceSnapshot } from '../../shared/types.ts';
 
@@ -47,13 +40,6 @@ export interface OpfsExportResult {
   reason?: string;
 }
 
-const DB_NAME = 'lectio_local_vault_v1';
-const DB_VERSION = 1;
-const STORE_SNAPSHOTS = 'snapshots';
-const STORE_MUTATIONS = 'mutations';
-const SNAPSHOT_KEY = 'workspace_v1';
-const SAFE_OPFS_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-
 interface VaultStorageAdapter {
   kind: 'indexeddb' | 'memory';
   putSnapshot(snapshot: LocalWorkspaceSnapshot): Promise<void>;
@@ -64,16 +50,85 @@ interface VaultStorageAdapter {
   clear(): Promise<void>;
 }
 
-function deepClone<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
+interface OpfsWritableStream {
+  write(data: string): Promise<void>;
+  close(): Promise<void>;
+  abort?(): Promise<void>;
 }
+
+interface OpfsDirectoryHandle {
+  getFileHandle(
+    name: string,
+    options?: { create?: boolean },
+  ): Promise<{
+    createWritable(): Promise<OpfsWritableStream>;
+    getFile(): Promise<{ text(): Promise<string> }>;
+  }>;
+}
+
+const DB_NAME = 'lectio_local_vault_v1';
+const DB_VERSION = 1;
+const STORE_SNAPSHOTS = 'snapshots';
+const STORE_MUTATIONS = 'mutations';
+const SNAPSHOT_KEY = 'workspace_v1';
+const SAFE_OPFS_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+const FALLBACK_ENGINE_BASE = {
+  active_mode: 'fsrs-6' as const,
+  requested_mode: 'fsrs-6' as const,
+  effective_mode: 'fsrs-6' as const,
+  degraded: true,
+  degraded_reason: 'offline-local-vault',
+  worker_alive: false,
+  model_name: 'FSRS-6 (Offline Cache)',
+  model_version: 'fsrs' as const,
+  parameter_count: 0,
+  supports_curves: false,
+  gpu_predict_available: false,
+  state_precision: 'fp32' as const,
+  processed_review_count: 0,
+  undo_depth: 0,
+  last_latency_ms: 0,
+  data_dir: '',
+  db_path: '',
+  mirror_dir: '',
+  mirror_file_count: 0,
+  available_models: [],
+};
+
+const FALLBACK_TELEMETRY_BASE = {
+  today_dwell_ms: 0,
+  today_topics_advanced: 0,
+  today_extracts_created: 0,
+  today_cards_created: 0,
+  today_reviews_completed: 0,
+  total_extracts_count: 0,
+  cards_from_reading_ratio: 0,
+  daily_reading_budget: 20,
+  target_retention: 0.9,
+  read_font_size: 17,
+  read_leading: 1.85,
+  ui_font_scale: 1,
+  read_font_family: 'serif' as const,
+  read_font_custom_family: '',
+  active_hook_topic_id: null,
+  trash_count: 0,
+  undo_available: 0,
+  redo_available: 0,
+  last_undo_label: null,
+  last_redo_label: null,
+};
+
+const deepClone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+const finiteOrNow = (value: unknown): number =>
+  typeof value === 'number' && Number.isFinite(value) ? value : Date.now();
+const toArray = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 
 function sortMutations(entries: OfflineMutationEntry[]): OfflineMutationEntry[] {
   return entries.slice().sort((a, b) => {
     if (a.hlc_ts !== b.hlc_ts) return a.hlc_ts - b.hlc_ts;
-    const al = a.hlc_logical ?? 0;
-    const bl = b.hlc_logical ?? 0;
-    if (al !== bl) return al - bl;
+    const logicalDiff = (a.hlc_logical ?? 0) - (b.hlc_logical ?? 0);
+    if (logicalDiff !== 0) return logicalDiff;
     if (a.created_at !== b.created_at) return a.created_at - b.created_at;
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
@@ -82,7 +137,6 @@ function sortMutations(entries: OfflineMutationEntry[]): OfflineMutationEntry[] 
 function createMemoryAdapter(): VaultStorageAdapter {
   let snapshot: LocalWorkspaceSnapshot | null = null;
   const mutations = new Map<string, OfflineMutationEntry>();
-
   return {
     kind: 'memory',
     async putSnapshot(next) {
@@ -95,7 +149,7 @@ function createMemoryAdapter(): VaultStorageAdapter {
       mutations.set(entry.id, deepClone(entry));
     },
     async listMutations() {
-      return sortMutations(Array.from(mutations.values()).map((m) => deepClone(m)));
+      return sortMutations(Array.from(mutations.values(), (m) => deepClone(m)));
     },
     async deleteMutation(id) {
       return mutations.delete(id);
@@ -112,9 +166,7 @@ function openVaultDb(): Promise<IDBDatabase> {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
-      if (!db.objectStoreNames.contains(STORE_SNAPSHOTS)) {
-        db.createObjectStore(STORE_SNAPSHOTS);
-      }
+      if (!db.objectStoreNames.contains(STORE_SNAPSHOTS)) db.createObjectStore(STORE_SNAPSHOTS);
       if (!db.objectStoreNames.contains(STORE_MUTATIONS)) {
         db.createObjectStore(STORE_MUTATIONS, { keyPath: 'id' });
       }
@@ -135,7 +187,7 @@ function createIndexedDbAdapter(): VaultStorageAdapter {
   let dbPromise: Promise<IDBDatabase> | null = null;
   const getDb = () => {
     if (!dbPromise) {
-      const pending: Promise<IDBDatabase> = openVaultDb().then(
+      const pending = openVaultDb().then(
         (db) => {
           db.onclose = () => {
             if (dbPromise === pending) dbPromise = null;
@@ -155,43 +207,38 @@ function createIndexedDbAdapter(): VaultStorageAdapter {
     }
     return dbPromise;
   };
+  const withStore = async <T>(
+    storeName: string,
+    mode: IDBTransactionMode,
+    fn: (store: IDBObjectStore) => Promise<T>,
+  ): Promise<T> => fn((await getDb()).transaction(storeName, mode).objectStore(storeName));
 
   return {
     kind: 'indexeddb',
-    async putSnapshot(next) {
-      const db = await getDb();
-      const tx = db.transaction(STORE_SNAPSHOTS, 'readwrite');
-      await runIdbRequest(tx.objectStore(STORE_SNAPSHOTS).put(next, SNAPSHOT_KEY));
-    },
-    async getSnapshot() {
-      const db = await getDb();
-      const tx = db.transaction(STORE_SNAPSHOTS, 'readonly');
-      const result = await runIdbRequest(tx.objectStore(STORE_SNAPSHOTS).get(SNAPSHOT_KEY));
-      return (result as LocalWorkspaceSnapshot | undefined) ?? null;
-    },
-    async putMutation(entry) {
-      const db = await getDb();
-      const tx = db.transaction(STORE_MUTATIONS, 'readwrite');
-      await runIdbRequest(tx.objectStore(STORE_MUTATIONS).put(entry));
-    },
-    async listMutations() {
-      const db = await getDb();
-      const tx = db.transaction(STORE_MUTATIONS, 'readonly');
-      const rows = (await runIdbRequest(tx.objectStore(STORE_MUTATIONS).getAll())) as OfflineMutationEntry[];
-      return sortMutations(rows);
-    },
-    async deleteMutation(id) {
-      const db = await getDb();
-      const tx = db.transaction(STORE_MUTATIONS, 'readwrite');
-      const store = tx.objectStore(STORE_MUTATIONS);
-      const existing = await runIdbRequest(store.get(id));
-      if (!existing) return false;
-      await runIdbRequest(store.delete(id));
-      return true;
-    },
+    putSnapshot: (next) =>
+      withStore(STORE_SNAPSHOTS, 'readwrite', async (s) => {
+        await runIdbRequest(s.put(next, SNAPSHOT_KEY));
+      }),
+    getSnapshot: () =>
+      withStore(STORE_SNAPSHOTS, 'readonly', async (s) => {
+        return ((await runIdbRequest(s.get(SNAPSHOT_KEY))) as LocalWorkspaceSnapshot | undefined) ?? null;
+      }),
+    putMutation: (entry) =>
+      withStore(STORE_MUTATIONS, 'readwrite', async (s) => {
+        await runIdbRequest(s.put(entry));
+      }),
+    listMutations: () =>
+      withStore(STORE_MUTATIONS, 'readonly', async (s) =>
+        sortMutations((await runIdbRequest(s.getAll())) as OfflineMutationEntry[]),
+      ),
+    deleteMutation: (id) =>
+      withStore(STORE_MUTATIONS, 'readwrite', async (s) => {
+        if (!(await runIdbRequest(s.get(id)))) return false;
+        await runIdbRequest(s.delete(id));
+        return true;
+      }),
     async clear() {
-      const db = await getDb();
-      const tx = db.transaction([STORE_SNAPSHOTS, STORE_MUTATIONS], 'readwrite');
+      const tx = (await getDb()).transaction([STORE_SNAPSHOTS, STORE_MUTATIONS], 'readwrite');
       await Promise.all([
         runIdbRequest(tx.objectStore(STORE_SNAPSHOTS).clear()),
         runIdbRequest(tx.objectStore(STORE_MUTATIONS).clear()),
@@ -204,13 +251,12 @@ const memoryFallback = createMemoryAdapter();
 let activeAdapter: VaultStorageAdapter | null = null;
 let mutationSeq = 0;
 
-function hasIndexedDb(): boolean {
-  return typeof indexedDB !== 'undefined' && indexedDB !== null && typeof indexedDB.open === 'function';
-}
-
 function getAdapter(): VaultStorageAdapter {
-  if (activeAdapter) return activeAdapter;
-  activeAdapter = hasIndexedDb() ? createIndexedDbAdapter() : memoryFallback;
+  if (!activeAdapter) {
+    const hasIdb =
+      typeof indexedDB !== 'undefined' && indexedDB !== null && typeof indexedDB.open === 'function';
+    activeAdapter = hasIdb ? createIndexedDbAdapter() : memoryFallback;
+  }
   return activeAdapter;
 }
 
@@ -236,12 +282,12 @@ export async function saveWorkspaceSnapshot(
 ): Promise<LocalWorkspaceSnapshot> {
   const snapshot: LocalWorkspaceSnapshot = {
     version: 1,
-    saved_at: typeof input.saved_at === 'number' && Number.isFinite(input.saved_at) ? input.saved_at : Date.now(),
-    topics: Array.isArray(input.topics) ? input.topics : [],
-    cards: Array.isArray(input.cards) ? input.cards : [],
-    notes: Array.isArray(input.notes) ? input.notes : [],
-    whiteboards: Array.isArray(input.whiteboards) ? input.whiteboards : [],
-    outliner_blocks: Array.isArray(input.outliner_blocks) ? input.outliner_blocks : [],
+    saved_at: finiteOrNow(input.saved_at),
+    topics: toArray(input.topics),
+    cards: toArray(input.cards),
+    notes: toArray(input.notes),
+    whiteboards: toArray(input.whiteboards),
+    outliner_blocks: toArray(input.outliner_blocks),
   };
   await withFallback((adapter) => adapter.putSnapshot(snapshot));
   return snapshot;
@@ -256,7 +302,7 @@ function isEntityRecord(value: unknown): value is Record<string, unknown> & { id
     value &&
       typeof value === 'object' &&
       typeof (value as { id?: unknown }).id === 'string' &&
-      (value as { id: string }).id.length > 0,
+      (value as { id: string }).id.trim().length > 0,
   );
 }
 
@@ -283,61 +329,16 @@ export function buildFallbackWorkspaceSnapshot(
   const notes = cached.notes.filter(isEntityRecord) as unknown as AtomicNote[];
   if (topics.length === 0 && cards.length === 0 && notes.length === 0) return null;
 
-  const savedAt = typeof cached.saved_at === 'number' && Number.isFinite(cached.saved_at)
-    ? cached.saved_at
-    : Date.now();
   const readingQueue = topics.filter(
     (t) => !t.is_folder && t.status !== 'archived' && t.status !== 'done',
   );
-
   return {
-    engine: {
-      active_mode: 'fsrs-6',
-      requested_mode: 'fsrs-6',
-      effective_mode: 'fsrs-6',
-      degraded: true,
-      degraded_reason: 'offline-local-vault',
-      worker_alive: false,
-      model_name: 'FSRS-6 (Offline Cache)',
-      model_version: 'fsrs',
-      parameter_count: 0,
-      supports_curves: false,
-      gpu_predict_available: false,
-      state_precision: 'fp32',
-      registered_cards: cards.length,
-      processed_review_count: 0,
-      undo_depth: 0,
-      last_latency_ms: 0,
-      data_dir: '',
-      db_path: '',
-      mirror_dir: '',
-      mirror_file_count: 0,
-      available_models: [],
-    },
+    engine: { ...FALLBACK_ENGINE_BASE, registered_cards: cards.length },
     telemetry: {
-      today_dwell_ms: 0,
-      today_topics_advanced: 0,
-      today_extracts_created: 0,
-      today_cards_created: 0,
-      today_reviews_completed: 0,
+      ...FALLBACK_TELEMETRY_BASE,
       due_topics_count: readingQueue.length,
       total_topics_count: topics.length,
-      total_extracts_count: 0,
       total_cards_count: cards.length,
-      cards_from_reading_ratio: 0,
-      daily_reading_budget: 20,
-      target_retention: 0.9,
-      read_font_size: 17,
-      read_leading: 1.85,
-      ui_font_scale: 1,
-      read_font_family: 'serif',
-      read_font_custom_family: '',
-      active_hook_topic_id: null,
-      trash_count: 0,
-      undo_available: 0,
-      redo_available: 0,
-      last_undo_label: null,
-      last_redo_label: null,
     },
     topics,
     reading_queue: readingQueue,
@@ -345,7 +346,7 @@ export function buildFallbackWorkspaceSnapshot(
     cards,
     cards_loaded: cards.length > 0,
     stream: {
-      query_timestamp_ms: savedAt,
+      query_timestamp_ms: finiteOrNow(cached.saved_at),
       horizon_offset_sec: 0,
       target_retention: 0.9,
       include_unseen: true,
@@ -365,10 +366,9 @@ export function buildFallbackWorkspaceSnapshot(
 
 export async function enqueueMutation(input: EnqueueMutationInput): Promise<OfflineMutationEntry> {
   mutationSeq += 1;
-  const createdAt =
-    typeof input.created_at === 'number' && Number.isFinite(input.created_at) ? input.created_at : Date.now();
+  const createdAt = finiteOrNow(input.created_at);
   const entry: OfflineMutationEntry = {
-    id: input.id && input.id.trim() ? input.id.trim() : `mut_${createdAt}_${mutationSeq}`,
+    id: input.id?.trim() || `mut_${createdAt}_${mutationSeq}`,
     entity_type: input.entity_type,
     entity_id: input.entity_id,
     op: input.op,
@@ -387,27 +387,13 @@ export async function listPendingMutations(): Promise<OfflineMutationEntry[]> {
 }
 
 export async function ackMutation(id: string): Promise<boolean> {
-  if (!id || !id.trim()) return false;
-  return withFallback((adapter) => adapter.deleteMutation(id.trim()));
+  const trimmed = id?.trim();
+  return trimmed ? withFallback((adapter) => adapter.deleteMutation(trimmed)) : false;
 }
 
 export async function clearLocalVault(): Promise<void> {
   mutationSeq = 0;
   await withFallback((adapter) => adapter.clear());
-}
-
-interface OpfsWritableStream {
-  write(data: string): Promise<void>;
-  close(): Promise<void>;
-}
-
-interface OpfsFileHandle {
-  createWritable(): Promise<OpfsWritableStream>;
-  getFile(): Promise<{ text(): Promise<string> }>;
-}
-
-interface OpfsDirectoryHandle {
-  getFileHandle(name: string, options?: { create?: boolean }): Promise<OpfsFileHandle>;
 }
 
 function getOpfsDirectoryFn(): (() => Promise<OpfsDirectoryHandle>) | null {
@@ -416,9 +402,8 @@ function getOpfsDirectoryFn(): (() => Promise<OpfsDirectoryHandle>) | null {
   return typeof storage?.getDirectory === 'function' ? () => storage.getDirectory!() : null;
 }
 
-function isSafeOpfsFilename(filename: string): boolean {
-  return SAFE_OPFS_NAME_RE.test(filename) && !filename.includes('..');
-}
+const isSafeOpfsFilename = (name: string): boolean =>
+  SAFE_OPFS_NAME_RE.test(name) && !name.includes('..');
 
 export async function exportSnapshotToOpfs(
   snapshot: LocalWorkspaceSnapshot,
@@ -428,18 +413,20 @@ export async function exportSnapshotToOpfs(
     return { ok: false, bytes: 0, reason: 'Invalid OPFS snapshot filename' };
   }
   const getDir = getOpfsDirectoryFn();
-  if (!getDir) {
-    return { ok: false, bytes: 0, reason: 'OPFS unavailable in current runtime' };
-  }
+  if (!getDir) return { ok: false, bytes: 0, reason: 'OPFS unavailable in current runtime' };
+  let writable: OpfsWritableStream | null = null;
   try {
-    const root = await getDir();
-    const handle = await root.getFileHandle(filename, { create: true });
-    const writable = await handle.createWritable();
+    const handle = await (await getDir()).getFileHandle(filename, { create: true });
+    writable = await handle.createWritable();
     const encoded = JSON.stringify(snapshot);
     await writable.write(encoded);
     await writable.close();
+    writable = null;
     return { ok: true, bytes: encoded.length };
   } catch (err: unknown) {
+    if (writable) {
+      await (writable.abort ? writable.abort() : writable.close()).catch(() => undefined);
+    }
     return { ok: false, bytes: 0, reason: err instanceof Error ? err.message : 'OPFS write failed' };
   }
 }
@@ -451,12 +438,11 @@ export async function readSnapshotFromOpfs(
   const getDir = getOpfsDirectoryFn();
   if (!getDir) return null;
   try {
-    const root = await getDir();
-    const handle = await root.getFileHandle(filename, { create: false });
-    const file = await handle.getFile();
-    const parsed = JSON.parse(await file.text()) as Partial<LocalWorkspaceSnapshot>;
-    if (parsed.version !== 1 || !Array.isArray(parsed.topics)) return null;
-    return parsed as LocalWorkspaceSnapshot;
+    const handle = await (await getDir()).getFileHandle(filename, { create: false });
+    const parsed = JSON.parse(await (await handle.getFile()).text()) as Partial<LocalWorkspaceSnapshot> | null;
+    return parsed && typeof parsed === 'object' && parsed.version === 1 && Array.isArray(parsed.topics)
+      ? (parsed as LocalWorkspaceSnapshot)
+      : null;
   } catch {
     return null;
   }

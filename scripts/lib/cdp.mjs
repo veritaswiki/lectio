@@ -163,7 +163,8 @@ function ensureSignalCleanupHooks() {
 export async function launchChrome({ width = 1440, height = 1000, chromeBin } = {}) {
   const chrome = chromeBin || findChrome();
   if (!chrome) throw new Error('找不到 Chrome/Chromium；可用 CHROME_BIN 指定');
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'symbiote-chrome-'));
+  const tmpRoot = process.platform === 'linux' && fs.existsSync('/tmp') ? '/tmp' : os.tmpdir();
+  const userDataDir = fs.mkdtempSync(path.join(tmpRoot, 'lec-'));
   ensureSignalCleanupHooks();
   const child = spawn(
     chrome,
@@ -181,7 +182,7 @@ export async function launchChrome({ width = 1440, height = 1000, chromeBin } = 
       `--user-data-dir=${userDataDir}`,
       'about:blank',
     ],
-    { env: ensureLoopbackNoProxy({ ...process.env }), stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32' },
+    { env: ensureLoopbackNoProxy({ ...process.env, TMPDIR: tmpRoot }), stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32' },
   );
 
   let stderr = '';
