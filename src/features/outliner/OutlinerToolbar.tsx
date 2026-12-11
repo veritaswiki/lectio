@@ -1,8 +1,9 @@
-import { ChevronRight, Database, Eye, EyeOff, Play, RotateCcw } from 'lucide-react';
+import { ChevronRight, Database, Eye, EyeOff, FileText, ListTree, MoreHorizontal, Play, RotateCcw } from 'lucide-react';
+import { useState } from 'react';
 import type { OutlinerNode } from '../../../shared/types.ts';
 import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import { truncate } from '../../ui/Formatters.ts';
-import { UiSegmentedControl } from '../../ui/Primitives.tsx';
+import { UiPopover, UiPopoverContent, UiPopoverTrigger } from '../../ui/Primitives.tsx';
 import type { OutlinerSaveState, OutlinerViewMode } from './outlinerTypes.ts';
 
 export interface OutlinerToolbarProps {
@@ -15,6 +16,7 @@ export interface OutlinerToolbarProps {
   saveState: OutlinerSaveState;
   isVirtualDoc?: boolean;
   attrCount: number;
+  blockCount?: number;
   canUndo: boolean;
   canReviewBranch: boolean;
   onZoomTo: (nodeId: string | null) => void;
@@ -35,6 +37,7 @@ export function OutlinerToolbar({
   saveState,
   isVirtualDoc = false,
   attrCount,
+  blockCount,
   canUndo,
   canReviewBranch,
   onZoomTo,
@@ -45,33 +48,44 @@ export function OutlinerToolbar({
   onUndo,
 }: OutlinerToolbarProps) {
   const olCopy = useWorkspaceCopy().outliner;
-  const viewModeOptions: ReadonlyArray<{ value: OutlinerViewMode; label: string }> = [
-    { value: 'outliner', label: olCopy.modeOutliner },
-    { value: 'prose', label: olCopy.modeProse },
-  ];
+  const [menuOpen, setMenuOpen] = useState(false);
+  const showTransientSave = saveState === 'saving' || saveState === 'error';
+  const statusLabel =
+    saveState === 'saving'
+      ? olCopy.stateSaving
+      : saveState === 'dirty'
+        ? olCopy.stateDirty
+        : saveState === 'error'
+          ? olCopy.stateError
+          : isVirtualDoc
+            ? olCopy.stateDraft
+            : olCopy.stateSynced;
+
   return (
-    <div className="ol-toolbar">
-      <nav className="ol-breadcrumb" aria-label={olCopy.title}>
-        <button
-          type="button"
-          className={`ol-crumb-btn${zoomRootId === null ? ' is-current' : ''}`}
-          onClick={() => onZoomTo(null)}
-        >
-          {truncate(docTitle, 28)}
-        </button>
-        {breadcrumb.map((crumb) => (
-          <span key={crumb.id} className="ol-crumb-seg">
-            <ChevronRight size={12} strokeWidth={1.75} aria-hidden="true" />
-            <button
-              type="button"
-              className={`ol-crumb-btn${crumb.id === zoomRootId ? ' is-current' : ''}`}
-              onClick={() => onZoomTo(crumb.id)}
-            >
-              {truncate(crumb.text || '…', 22)}
-            </button>
-          </span>
-        ))}
-      </nav>
+    <div className={`ol-toolbar${zoomRootId !== null ? ' is-zoomed' : ''}`}>
+      {zoomRootId !== null && (
+        <nav className="ol-breadcrumb" aria-label={olCopy.title}>
+          <button
+            type="button"
+            className="ol-crumb-btn"
+            onClick={() => onZoomTo(null)}
+          >
+            {truncate(docTitle, 28)}
+          </button>
+          {breadcrumb.map((crumb) => (
+            <span key={crumb.id} className="ol-crumb-seg">
+              <ChevronRight size={12} strokeWidth={1.75} aria-hidden="true" />
+              <button
+                type="button"
+                className={`ol-crumb-btn${crumb.id === zoomRootId ? ' is-current' : ''}`}
+                onClick={() => onZoomTo(crumb.id)}
+              >
+                {truncate(crumb.text || '…', 22)}
+              </button>
+            </span>
+          ))}
+        </nav>
+      )}
 
       <div className="ol-toolbar-actions">
         {zoomRootId !== null && canReviewBranch && (
@@ -85,61 +99,89 @@ export function OutlinerToolbar({
           </button>
         )}
 
-        {attrCount > 0 && (
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={onSyncAttrs}
+        {showTransientSave && (
+          <span className={`ol-save-state mono state-${saveState}`}>
+            {statusLabel}
+          </span>
+        )}
+
+        <UiPopover open={menuOpen} onOpenChange={setMenuOpen}>
+          <UiPopoverTrigger
+            className="icon-btn ol-overflow-btn"
+            title={olCopy.title}
+            aria-label={olCopy.title}
           >
-            <Database size={12} strokeWidth={1.75} />
-            <span className="num">{olCopy.syncAttrs(attrCount)}</span>
-          </button>
-        )}
+            <MoreHorizontal size={15} strokeWidth={1.75} />
+          </UiPopoverTrigger>
+          <UiPopoverContent align="end" sideOffset={6} className="ol-overflow-menu">
+            <div className="ol-overflow-meta mono">
+              <span className={`state-${saveState}`}>{statusLabel}</span>
+              {typeof blockCount === 'number' && (
+                <span className="tabular-nums">{olCopy.footerBlocks(blockCount)}</span>
+              )}
+            </div>
 
-        {!hideViewModeToggle && (
-          <UiSegmentedControl<OutlinerViewMode>
-            value={viewMode}
-            onValueChange={onViewModeChange}
-            aria-label={olCopy.modeOutliner}
-            size="sm"
-            options={viewModeOptions}
-          />
-        )}
+            {!hideViewModeToggle && (
+              <button
+                type="button"
+                className="ol-overflow-item"
+                onClick={() => {
+                  onViewModeChange(viewMode === 'outliner' ? 'prose' : 'outliner');
+                  setMenuOpen(false);
+                }}
+              >
+                {viewMode === 'outliner' ? (
+                  <FileText size={13} strokeWidth={1.75} />
+                ) : (
+                  <ListTree size={13} strokeWidth={1.75} />
+                )}
+                <span>{viewMode === 'outliner' ? olCopy.modeProse : olCopy.modeOutliner}</span>
+                <kbd className="mono ol-overflow-kbd">⌘K</kbd>
+              </button>
+            )}
 
-        <button
-          type="button"
-          className={`icon-btn${focusMode ? ' is-on' : ''}`}
-          title="Focus Mode"
-          aria-label="Focus Mode"
-          aria-pressed={focusMode}
-          onClick={onToggleFocusMode}
-        >
-          {focusMode ? <EyeOff size={14} strokeWidth={1.75} /> : <Eye size={14} strokeWidth={1.75} />}
-        </button>
+            <button
+              type="button"
+              className={`ol-overflow-item${focusMode ? ' is-active' : ''}`}
+              aria-pressed={focusMode}
+              onClick={() => {
+                onToggleFocusMode();
+                setMenuOpen(false);
+              }}
+            >
+              {focusMode ? <EyeOff size={13} strokeWidth={1.75} /> : <Eye size={13} strokeWidth={1.75} />}
+              <span>Focus Mode</span>
+            </button>
 
-        {canUndo && (
-          <button
-            type="button"
-            className="icon-btn"
-            title="Undo"
-            aria-label="Undo"
-            onClick={onUndo}
-          >
-            <RotateCcw size={14} strokeWidth={1.75} />
-          </button>
-        )}
+            {canUndo && (
+              <button
+                type="button"
+                className="ol-overflow-item"
+                onClick={() => {
+                  onUndo();
+                  setMenuOpen(false);
+                }}
+              >
+                <RotateCcw size={13} strokeWidth={1.75} />
+                <span>Undo</span>
+              </button>
+            )}
 
-        <span className={`ol-save-state mono state-${saveState}`}>
-          {saveState === 'saving'
-            ? olCopy.stateSaving
-            : saveState === 'dirty'
-              ? olCopy.stateDirty
-              : saveState === 'error'
-                ? olCopy.stateError
-                : isVirtualDoc
-                  ? olCopy.stateDraft
-                  : olCopy.stateSynced}
-        </span>
+            {attrCount > 0 && (
+              <button
+                type="button"
+                className="ol-overflow-item"
+                onClick={() => {
+                  onSyncAttrs();
+                  setMenuOpen(false);
+                }}
+              >
+                <Database size={13} strokeWidth={1.75} />
+                <span className="num">{olCopy.syncAttrs(attrCount)}</span>
+              </button>
+            )}
+          </UiPopoverContent>
+        </UiPopover>
       </div>
     </div>
   );

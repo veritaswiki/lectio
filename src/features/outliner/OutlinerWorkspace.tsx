@@ -19,7 +19,6 @@ import { extractWikiLinks } from '../../../shared/parser.ts';
 import type { AtomicNote, Card, OutlinerNode, Topic } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
 import type { ReviewScope } from '../../app/workspaceTypes.ts';
-import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import { ContextMenu, type ContextMenuEntry } from '../../ui/ContextMenu.tsx';
 import { shouldPreserveNativeContextMenuEvent } from '../../ui/contextMenuModel.ts';
 import { errorMessage, truncate } from '../../ui/Formatters.ts';
@@ -41,6 +40,7 @@ export interface OutlinerWorkspaceProps {
   docId: string;
   docTitle: string;
   docKind: 'note' | 'topic';
+  guestPreview?: boolean;
   initialMarkdown?: string;
   initialNodes?: OutlinerNode[];
   initialRefCounts?: Record<string, number>;
@@ -61,6 +61,7 @@ export function OutlinerWorkspace({
   docId,
   docTitle,
   docKind,
+  guestPreview = false,
   initialMarkdown = '',
   initialNodes,
   initialRefCounts,
@@ -76,8 +77,8 @@ export function OutlinerWorkspace({
   onRefreshSnapshot,
   toast,
 }: OutlinerWorkspaceProps) {
-  const olCopy = useWorkspaceCopy().outliner;
   const pinboard = usePinboard();
+  const isGuestDoc = guestPreview || docId.startsWith('guest_') || docId.startsWith('virtual_daily_');
   const [state, dispatch] = useReducer(outlinerReducer, undefined, () =>
     createInitialOutlinerState(
       docId,
@@ -98,20 +99,26 @@ export function OutlinerWorkspace({
   initialRefCountsRef.current = initialRefCounts;
   const skipInitialFetchRef = useRef(skipInitialFetch);
   skipInitialFetchRef.current = skipInitialFetch;
+  const isGuestDocRef = useRef(isGuestDoc);
+  isGuestDocRef.current = isGuestDoc;
   const activeDocIdRef = useRef(docId);
   activeDocIdRef.current = docId;
 
   const refreshRefCounts = useCallback(async (targetDocId: string) => {
+    if (isGuestDoc || targetDocId.startsWith('guest_') || targetDocId.startsWith('virtual_daily_')) {
+      if (activeDocIdRef.current === targetDocId) setRefCounts({});
+      return;
+    }
     try {
       const counts = await api.getBlockRefCounts(targetDocId);
       if (activeDocIdRef.current === targetDocId) setRefCounts(counts);
     } catch {
       if (activeDocIdRef.current === targetDocId) setRefCounts({});
     }
-  }, []);
+  }, [isGuestDoc]);
 
   useEffect(() => {
-    if (skipInitialFetchRef.current) {
+    if (skipInitialFetchRef.current || isGuestDocRef.current) {
       const preset = initialNodesRef.current;
       const nodes =
         preset && preset.length > 0
@@ -150,6 +157,10 @@ export function OutlinerWorkspace({
 
   const persistNodes = useCallback(
     async (nodesToSave: OutlinerNode[]) => {
+      if (guestPreview) {
+        dispatch({ type: 'SET_SAVE_STATE', saveState: 'idle' });
+        return;
+      }
       let targetDocId = docId;
       dispatch({ type: 'SET_SAVE_STATE', saveState: 'saving' });
       try {
@@ -183,7 +194,7 @@ export function OutlinerWorkspace({
         }
       }
     },
-    [docId, isVirtualDoc, onMarkdownSaved, onMaterializeDoc, onRefreshSnapshot, refreshRefCounts, toast],
+    [docId, guestPreview, isVirtualDoc, onMarkdownSaved, onMaterializeDoc, onRefreshSnapshot, refreshRefCounts, toast],
   );
 
   useEffect(() => {
@@ -216,6 +227,7 @@ export function OutlinerWorkspace({
       .filter((n) => n.id !== excludeId && n.text.trim().length > 0 && (!q || n.text.toLowerCase().includes(q.toLowerCase())))
       .slice(0, 6);
     setBlockRefHits(localMatches);
+    if (isGuestDoc) return;
 
     let active = true;
     const timer = window.setTimeout(() => {
@@ -239,12 +251,44 @@ export function OutlinerWorkspace({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [state.blockRefPicker, state.nodes]);
+  }, [isGuestDoc, state.blockRefPicker, state.nodes]);
 
   const visibleItems = useMemo(
     () => flattenVisibleOutliner(state.nodes, state.zoomRootId),
     [state.nodes, state.zoomRootId],
   );
+
+  useEffect(() => {
+    const onOutlinerAction = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ action?: string; mode?: 'outliner' | 'prose' }>
+      ).detail;
+      if (!detail || typeof detail.action !== 'string') return;
+      if (detail.action === 'toggle-view-mode' && docKind !== 'topic') {
+        dispatch({
+          type: 'SET_VIEW_MODE',
+          mode: state.viewMode === 'outliner' ? 'prose' : 'outliner',
+        });
+      } else if (
+        detail.action === 'set-view-mode' &&
+        docKind !== 'topic' &&
+        (detail.mode === 'outliner' || detail.mode === 'prose')
+      ) {
+        dispatch({ type: 'SET_VIEW_MODE', mode: detail.mode });
+      } else if (detail.action === 'toggle-focus-mode') {
+        dispatch({ type: 'TOGGLE_FOCUS_MODE' });
+      } else if (detail.action === 'new-block') {
+        const targetId =
+          state.focusedNodeId ?? visibleItems[visibleItems.length - 1]?.node.id ?? null;
+        if (targetId) dispatch({ type: 'INSERT_AFTER', nodeId: targetId });
+      } else if (detail.action === 'focus-today') {
+        const firstId = visibleItems[0]?.node.id ?? null;
+        if (firstId) dispatch({ type: 'FOCUS_NODE', nodeId: firstId });
+      }
+    };
+    window.addEventListener('lectio:outliner-action', onOutlinerAction);
+    return () => window.removeEventListener('lectio:outliner-action', onOutlinerAction);
+  }, [docKind, state.focusedNodeId, state.viewMode, visibleItems]);
   const breadcrumb = useMemo(
     () => getZoomBreadcrumb(state.nodes, state.zoomRootId),
     [state.nodes, state.zoomRootId],
@@ -513,6 +557,7 @@ export function OutlinerWorkspace({
         saveState={state.saveState}
         isVirtualDoc={isVirtualDoc}
         attrCount={detectedAttrs.length}
+        blockCount={state.nodes.length}
         canUndo={state.undoStack.length > 0}
         canReviewBranch={Boolean(onStartScopedReview)}
         onZoomTo={(nodeId) => dispatch({ type: 'ZOOM_TO', nodeId })}
@@ -594,11 +639,6 @@ export function OutlinerWorkspace({
         ariaLabel="大纲块上下文菜单"
         onClose={() => setRowMenu(null)}
       />
-
-      <footer className="ol-footer mono">
-        <span>{olCopy.footerHint}</span>
-        <span className="ol-footer-count tabular-nums">{olCopy.footerBlocks(state.nodes.length)}</span>
-      </footer>
     </section>
   );
 }

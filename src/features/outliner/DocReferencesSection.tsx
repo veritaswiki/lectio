@@ -11,6 +11,7 @@ import { usePinboard } from '../pinboard/PinboardContext.tsx';
 export interface DocReferencesSectionProps {
   docId: string;
   docTitle: string;
+  guestPreview?: boolean;
   defaultOpen?: boolean;
   initialData?: DocReferencesResult | null;
   skipInitialFetch?: boolean;
@@ -21,6 +22,7 @@ export interface DocReferencesSectionProps {
 export function DocReferencesSection({
   docId,
   docTitle,
+  guestPreview = false,
   defaultOpen = false,
   initialData = null,
   skipInitialFetch = false,
@@ -42,7 +44,7 @@ export function DocReferencesSection({
 
   const loadRefs = useCallback(async () => {
     if (!docId) return;
-    if (docId.startsWith('guest_top_')) {
+    if (guestPreview || docId.startsWith('guest_') || docId.startsWith('virtual_daily_')) {
       setData({ doc_id: docId, doc_title: docTitle, linked: [], unlinked: [] });
       setLoading(false);
       return;
@@ -63,7 +65,7 @@ export function DocReferencesSection({
     } finally {
       setLoading(false);
     }
-  }, [docId, docTitle]);
+  }, [docId, docTitle, guestPreview]);
 
   useEffect(() => {
     setDrafts({});

@@ -378,8 +378,11 @@ export function OutlinerRow({
               ref={displayRef}
               className="ol-rich-display"
               tabIndex={0}
-              onClick={() => {
-                onFocus(node.id);
+              onClick={(e) => {
+                if ((e.target as HTMLElement | null)?.closest('a, button')) return;
+                const sel = window.getSelection();
+                if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return;
+                enterEdit();
               }}
               onDoubleClick={() => {
                 enterEdit();

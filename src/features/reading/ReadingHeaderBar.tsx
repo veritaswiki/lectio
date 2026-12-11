@@ -332,11 +332,12 @@ export function ReadingHeaderBar({
         <div className="doc-meta-row">
           <div className="doc-meta-left">
             <span className="doc-meta-summary num">
-              {scrollState.scrollable && scrollState.percent > 5
+              {(scrollState.scrollable && scrollState.percent > 5
                 ? scrollState.ratio >= 0.96
                   ? readCopy.readDone
                   : readCopy.minutesLeft(estimateRemainingMinutes(estMin, scrollState.ratio))
-                : readCopy.minutesEst(estMin)}{' '}
+                : readCopy.minutesEst(estMin)
+              ).replace(/^~\s*/, '')}{' '}
               · {readCopy.cardsCount(topic.card_count)}
               {topic.review_count > 0 && (
                 <span className="doc-meta-rounds"> · {readCopy.roundsCount(topic.review_count)}</span>
@@ -434,7 +435,7 @@ export function ReadingHeaderBar({
               onClick={onAdvanceReadingRound}
             >
               <Check size={13.5} strokeWidth={1.9} className="doc-advance-ico" aria-hidden="true" />
-              <span>{readCopy.advanceRound}</span>
+              <span className="doc-advance-label">{readCopy.advanceRound}</span>
             </button>
           </div>
         </div>

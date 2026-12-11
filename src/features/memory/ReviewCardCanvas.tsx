@@ -171,7 +171,7 @@ function TodayFlowCompleteCard({ props }: { props: ReviewCardCanvasProps }) {
   const showDrillBtn = props.drillMode === 'stream' && props.sessionDrillCount > 0;
   const hasRemaining = Boolean(props.activeCard || props.activeTopicItem);
   return (
-    <div className="mem-empty-card mem-today-complete is-card-enter" data-today-flow-complete="true">
+    <div className="mem-empty-card mem-today-complete is-card-enter is-stage-centered" data-today-flow-complete="true">
       <EmptyState
         compact
         icon={<CompletionCheckmark size={34} />}
@@ -226,7 +226,7 @@ function ReviewEmptyCard({ props }: { props: ReviewCardCanvasProps }) {
   const memCopy = useWorkspaceCopy().memory;
   const showDrillBtn = props.drillMode === 'stream' && props.sessionDrillCount > 0;
   return (
-    <div className="mem-empty-card is-card-enter">
+    <div className="mem-empty-card is-card-enter is-stage-centered">
       <EmptyState
         compact
         icon={
@@ -508,7 +508,7 @@ export function ReviewCardCanvas(props: ReviewCardCanvasProps) {
   const lockedBodyMinHeight = bodyHeightLock.cardId === card.id ? bodyHeightLock.minHeight : 0;
 
   return (
-    <article className="mem-flashcard" aria-live="polite">
+    <article className="mem-flashcard is-stage-centered" aria-live="polite">
       <ReviewCardHeader props={props} card={card} />
 
       <div

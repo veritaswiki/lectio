@@ -338,7 +338,10 @@ async function main() {
     if (dailyAudit.reviewCountAfterDaily !== reviewCountBefore) {
       failures.push(`I3 FAIL: Daily inflated review badge from ${reviewCountBefore} to ${dailyAudit.reviewCountAfterDaily}`);
     }
-    if (dailyAudit.textareasAfterClick !== 0) failures.push(`I1 FAIL: Clicking Daily text hijacked into ${dailyAudit.textareasAfterClick} textarea`);
+    if (dailyAudit.textareasAfterClick < 1) failures.push(`I1 FAIL: Clicking Daily bullet did not enter direct edit mode (${dailyAudit.textareasAfterClick})`);
+    await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+    await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape' });
+    await delay(120);
     if (dailyAudit.activeSidebarTitle && dailyAudit.topTitle !== dailyAudit.activeSidebarTitle) {
       failures.push(`Daily date mismatch: sidebar="${dailyAudit.activeSidebarTitle}" vs main="${dailyAudit.topTitle}"`);
     }
