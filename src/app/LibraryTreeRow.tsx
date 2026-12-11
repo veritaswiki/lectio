@@ -9,7 +9,7 @@ import {
   SquareDashed,
   TextQuote,
 } from 'lucide-react';
-import type { CSSProperties, KeyboardEvent } from 'react';
+import { memo, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
 import { errorMessage } from '../ui/Formatters.ts';
 import type { ToastFn } from '../ui/Toast.tsx';
 import {
@@ -41,14 +41,13 @@ export interface LibraryTreeRowProps {
   depth: number;
   rowIdx: number;
   hoistDepthOffset: number;
-  activeTopicId: string | null;
-  activeCardId: string | null;
-  activeTargetId: string | null;
-  effectiveExpanded: ReadonlySet<string>;
-  renamingId: string | null;
+  isActive: boolean;
+  isTabStop: boolean;
+  isExpanded: boolean;
+  isRenaming: boolean;
   renameDraft: string;
-  dragId: string | null;
-  dropTarget: DropTargetState;
+  dragIdRef: RefObject<string | null>;
+  dropPos: 'before' | 'inside' | 'after' | null;
   onSetDragId: (id: string | null) => void;
   onSetDropTarget: (
     next: DropTargetState | ((cur: DropTargetState) => DropTargetState),
@@ -74,19 +73,18 @@ export interface LibraryTreeRowProps {
   toast: ToastFn;
 }
 
-export function LibraryTreeRow({
+export const LibraryTreeRow = memo(function LibraryTreeRow({
   node,
   depth,
   rowIdx,
   hoistDepthOffset,
-  activeTopicId,
-  activeCardId,
-  activeTargetId,
-  effectiveExpanded,
-  renamingId,
+  isActive,
+  isTabStop,
+  isExpanded,
+  isRenaming,
   renameDraft,
-  dragId,
-  dropTarget,
+  dragIdRef,
+  dropPos,
   onSetDragId,
   onSetDropTarget,
   onSetDropRootHot,
@@ -105,19 +103,14 @@ export function LibraryTreeRow({
   const isCard = node.kind === 'card';
   const isTopicBacked = isTopicBackedNode(node);
   const hasChildren = node.children.length > 0;
-  const isExpanded = hasChildren && effectiveExpanded.has(node.id);
-  const isActive = isCard
-    ? Boolean(activeCardId && node.id === activeCardId)
-    : isTopicBacked && !isFolder && !activeCardId && node.id === activeTopicId;
   const isDismissed = isCard
     ? Boolean(node.card?.suspended)
     : isTopicBacked && !isFolder && node.topic.status !== 'open';
-  const isRenaming = isTopicBacked && renamingId === node.id;
 
   return (
     <div
       role="treeitem"
-      tabIndex={isActive || (!activeTargetId && rowIdx === 0) ? 0 : -1}
+      tabIndex={isTabStop ? 0 : -1}
       data-tree-row={node.id}
       data-tree-kind={node.kind}
       data-card-kind={node.cardKind}
@@ -128,7 +121,7 @@ export function LibraryTreeRow({
         isActive,
         isExpanded,
         isDismissed,
-        dropPos: dropTarget?.id === node.id ? dropTarget.pos : null,
+        dropPos,
       })}
       style={{ '--tree-depth': depth } as CSSProperties}
       draggable={isTopicBacked && !isRenaming}
@@ -139,32 +132,31 @@ export function LibraryTreeRow({
         e.dataTransfer.setData('text/plain', node.id);
       }}
       onDragOver={(e) => {
-        if (!dragId || dragId === node.id || !isTopicBacked) return;
+        const currentDragId = dragIdRef.current;
+        if (!currentDragId || currentDragId === node.id || !isTopicBacked) return;
         e.preventDefault();
         e.stopPropagation();
         const rect = e.currentTarget.getBoundingClientRect();
         const ratio = (e.clientY - rect.top) / rect.height;
-        onSetDropTarget({
-          id: node.id,
-          pos: ratio < 0.25 ? 'before' : ratio > 0.75 ? 'after' : 'inside',
-        });
+        const nextPos = ratio < 0.25 ? 'before' : ratio > 0.75 ? 'after' : 'inside';
+        onSetDropTarget((cur) => (cur?.id === node.id && cur.pos === nextPos ? cur : { id: node.id, pos: nextPos }));
       }}
       onDragLeave={() => onSetDropTarget((cur) => (cur?.id === node.id ? null : cur))}
       onDrop={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        const sourceId = dragId;
-        const target = dropTarget;
+        const sourceId = dragIdRef.current;
+        const pos = dropPos;
         onSetDragId(null);
         onSetDropTarget(null);
-        if (!sourceId || sourceId === node.id || !target || !isTopicBacked) return;
+        if (!sourceId || sourceId === node.id || !pos || !isTopicBacked) return;
         const placement =
-          target.pos === 'before'
+          pos === 'before'
             ? { beforeId: node.id }
-            : target.pos === 'after'
+            : pos === 'after'
               ? { afterId: node.id }
               : undefined;
-        const nextParent = target.pos === 'inside' ? node.id : node.topic.parent_id;
+        const nextParent = pos === 'inside' ? node.id : node.topic.parent_id;
         void onMoveTopic(sourceId, nextParent, placement).catch((err) =>
           toast(errorMessage(err, '移动失败'), true),
         );
@@ -253,9 +245,9 @@ export function LibraryTreeRow({
       )}
     </div>
   );
-}
+});
 
-export function LibraryTreeHoistBar({
+export const LibraryTreeHoistBar = memo(function LibraryTreeHoistBar({
   hoistedNode,
   hoistAncestors,
   onSetHoistedId,
@@ -315,4 +307,4 @@ export function LibraryTreeHoistBar({
       </div>
     </div>
   );
-}
+});

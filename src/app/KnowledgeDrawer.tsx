@@ -1,5 +1,5 @@
 import { Library, Pin, Trash2, X } from 'lucide-react';
-import { lazy, Suspense } from 'react';
+import { lazy, memo, Suspense, useCallback, useMemo } from 'react';
 import type {
   Card,
   Extract,
@@ -84,7 +84,7 @@ export interface KnowledgeDrawerProps {
   toast: ToastFn;
 }
 
-export function KnowledgeDrawer({
+export const KnowledgeDrawer = memo(function KnowledgeDrawer({
   mounted,
   state,
   pinned,
@@ -119,6 +119,85 @@ export function KnowledgeDrawer({
   onSetMode,
   toast,
 }: KnowledgeDrawerProps) {
+  const docCount = useMemo(() => {
+    let count = 0;
+    for (const topic of topics) {
+      if (!topic.is_folder) count += 1;
+    }
+    return count;
+  }, [topics]);
+
+  const handleOpenTopic = useCallback(
+    (id: string) => {
+      onOpenTopic(id);
+      if (!pinned) onClose();
+    },
+    [onOpenTopic, pinned, onClose],
+  );
+
+  const handleSelectCard = useCallback(
+    (cardId: string, initialMode?: CardOpenMode) => {
+      onSelectCard(cardId, initialMode);
+      if (!pinned) onClose();
+    },
+    [onSelectCard, pinned, onClose],
+  );
+
+  const handlePracticeCard = useCallback(
+    (card: Card) => {
+      onPracticeCard(card);
+      if (!pinned) onClose();
+    },
+    [onPracticeCard, pinned, onClose],
+  );
+
+  const handleRenameTopic = useCallback(
+    async (id: string, title: string) => {
+      await onPatchTopic(id, { title });
+      toast('已重命名');
+    },
+    [onPatchTopic, toast],
+  );
+
+  const handlePatchTopic = useCallback(
+    async (
+      id: string,
+      patch: { title?: string; priority?: number; pinned?: number; is_concept?: number; status?: TopicStatus },
+    ) => {
+      await onPatchTopic(id, patch);
+    },
+    [onPatchTopic],
+  );
+
+  const handleReviewBranch = useCallback(
+    (id: string, title: string) => {
+      onSetReviewScope({ id, title, kind: 'branch' });
+      onSetMode('memory');
+      if (!pinned) onClose();
+      toast(`已锁定复习分支：${title}`);
+    },
+    [onSetReviewScope, onSetMode, pinned, onClose, toast],
+  );
+
+  const handleRandomTestBranch = useCallback(
+    (id: string, title: string) => {
+      onSetReviewScope({ id, title, kind: 'random_branch' });
+      onSetMode('memory');
+      if (!pinned) onClose();
+      toast(`已启动分支随机抽测 (F11)：${title}`);
+    },
+    [onSetReviewScope, onSetMode, pinned, onClose, toast],
+  );
+
+  const handleOpenTrash = useCallback(() => {
+    onOpenTrash();
+    if (!pinned) onClose();
+  }, [onOpenTrash, pinned, onClose]);
+
+  const handleResetSidebarWidth = useCallback(() => {
+    onSidebarWidthChange(SIDEBAR_WIDTH_DEFAULT);
+  }, [onSidebarWidthChange]);
+
   if (!mounted) return null;
 
   return (
@@ -141,7 +220,7 @@ export function KnowledgeDrawer({
             <Library size={14} strokeWidth={1.75} />
             <strong>资料库</strong>
             <span className="num">
-              {fmtCompactCount(topics.filter((t) => !t.is_folder).length)} 篇
+              {fmtCompactCount(docCount)} 篇
             </span>
           </div>
           <div className="knowledge-drawer-actions">
@@ -182,46 +261,22 @@ export function KnowledgeDrawer({
                 activeTopicId={activeTopicId}
                 activeCardId={activeCardId}
                 activeHookTopicId={activeHookTopicId}
-                onOpenTopic={(id) => {
-                  onOpenTopic(id);
-                  if (!pinned) onClose();
-                }}
-                onSelectCard={(cardId, initialMode) => {
-                  onSelectCard(cardId, initialMode);
-                  if (!pinned) onClose();
-                }}
-                onPracticeCard={(card) => {
-                  onPracticeCard(card);
-                  if (!pinned) onClose();
-                }}
+                onOpenTopic={handleOpenTopic}
+                onSelectCard={handleSelectCard}
+                onPracticeCard={handlePracticeCard}
                 onOpenHistory={onOpenHistory}
                 onUndo={onUndo}
                 onRefreshSnapshot={onRefreshSnapshot}
                 onRefreshCards={onRefreshCards}
                 onCreateTopic={onCreateTopic}
                 onMoveTopic={onMoveTopic}
-                onRenameTopic={async (id, title) => {
-                  await onPatchTopic(id, { title });
-                  toast('已重命名');
-                }}
-                onPatchTopic={async (id, patch) => {
-                  await onPatchTopic(id, patch);
-                }}
+                onRenameTopic={handleRenameTopic}
+                onPatchTopic={handlePatchTopic}
                 onDuplicateTopic={onDuplicateTopic}
                 onSetHookTopic={onSetHookTopic}
                 onDeleteTopic={onDeleteTopic}
-                onReviewBranch={(id, title) => {
-                  onSetReviewScope({ id, title, kind: 'branch' });
-                  onSetMode('memory');
-                  if (!pinned) onClose();
-                  toast(`已锁定复习分支：${title}`);
-                }}
-                onRandomTestBranch={(id, title) => {
-                  onSetReviewScope({ id, title, kind: 'random_branch' });
-                  onSetMode('memory');
-                  if (!pinned) onClose();
-                  toast(`已启动分支随机抽测 (F11)：${title}`);
-                }}
+                onReviewBranch={handleReviewBranch}
+                onRandomTestBranch={handleRandomTestBranch}
                 toast={toast}
               />
             </Suspense>
@@ -236,10 +291,7 @@ export function KnowledgeDrawer({
               title={`打开垃圾箱（${fmtCompactCount(trashCount)} 项可恢复）`}
               aria-label="打开垃圾箱"
               onMouseEnter={prefetchTrashDialog}
-              onClick={() => {
-                onOpenTrash();
-                if (!pinned) onClose();
-              }}
+              onClick={handleOpenTrash}
             >
               <Trash2 size={14} strokeWidth={1.75} />
               <span>垃圾箱</span>
@@ -257,11 +309,11 @@ export function KnowledgeDrawer({
               min={SIDEBAR_WIDTH_MIN}
               max={SIDEBAR_WIDTH_MAX}
               onChange={onSidebarWidthChange}
-              onDoubleClick={() => onSidebarWidthChange(SIDEBAR_WIDTH_DEFAULT)}
+              onDoubleClick={handleResetSidebarWidth}
             />
           </Suspense>
         )}
       </aside>
     </>
   );
-}
+});

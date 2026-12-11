@@ -6,12 +6,6 @@ export interface SpringSpec {
   mass: number;
 }
 
-/**
- * Unified Apple Fluid Interfaces Spring Presets
- * - pill: snappy sliding indicator (Dock, SegmentedControl, Tabs) — zero wobble
- * - sheet: grounded drawers & panels — interruptible mid-flight
- * - micro: icon swaps & tactile micro-confirmations
- */
 export const SPRING = {
   pill: { stiffness: 520, damping: 38, mass: 0.9 },
   sheet: { stiffness: 420, damping: 36, mass: 0.95 },
@@ -38,10 +32,6 @@ export function scrollBehavior(): ScrollBehavior {
   return prefersReducedMotion() ? 'auto' : 'smooth';
 }
 
-/**
- * Presence hook for enter + exit transitions without heavy animation libraries.
- * Keeps content mounted for `exitMs` while `data-state="closing"` plays its GPU exit curve.
- */
 export function usePresence(
   open: boolean,
   exitMs: number = DURATION_MS.exit,
@@ -95,11 +85,6 @@ function stepSpring(axis: SpringAxis, dt: number, spec: SpringSpec): boolean {
   return settled;
 }
 
-/**
- * Interruptible spring indicator with velocity-preserving mid-flight retargeting.
- * - axis='x' (tab underlines): pure compositor translate3d + scaleX
- * - axis='xy' (rounded pills): GPU translate3d positioning + exact width/height for razor-sharp border-radius
- */
 export function useSpringIndicator(
   containerRef: RefObject<HTMLElement | null>,
   indicatorRef: RefObject<HTMLElement | null>,
@@ -198,7 +183,6 @@ export function useSpringIndicator(
         return;
       }
 
-      // Preserve live velocity & presentation position for Apple-grade mid-flight interruption
       st.x.target = target.x;
       st.y.target = target.y;
       st.w.target = target.w;
@@ -236,13 +220,24 @@ export function useSpringIndicator(
     syncTarget(!stateRef.current.initialized);
 
     let ro: ResizeObserver | null = null;
+    let resizeRafId: number | null = null;
     if (typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(() => syncTarget(true));
+      ro = new ResizeObserver(() => {
+        if (resizeRafId !== null) cancelAnimationFrame(resizeRafId);
+        resizeRafId = requestAnimationFrame(() => {
+          resizeRafId = null;
+          syncTarget(true);
+        });
+      });
       ro.observe(container);
     }
 
     return () => {
       ro?.disconnect();
+      if (resizeRafId !== null) {
+        cancelAnimationFrame(resizeRafId);
+        resizeRafId = null;
+      }
       if (stateRef.current.rafId !== null) {
         cancelAnimationFrame(stateRef.current.rafId);
         stateRef.current.rafId = null;
@@ -251,10 +246,6 @@ export function useSpringIndicator(
   }, [activeKey, activeSelector, axisMode, containerRef, indicatorRef, spec]);
 }
 
-/**
- * Crisp micro-animated icon swap (Sun/Moon, Copy/Check, Play/Pause).
- * Pure GPU transform + opacity via CSS keyframe, zero layout shift.
- */
 export function AnimatedIconSwap({
   iconKey,
   children,
@@ -274,9 +265,6 @@ export function AnimatedIconSwap({
   );
 }
 
-/**
- * Restrained Apple-grade emerald checkmark with smooth stroke-draw on review completion.
- */
 export function CompletionCheckmark({ size = 34 }: { size?: number }) {
   return createElement(
     'span',

@@ -9,7 +9,7 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import { type DragEvent, useState } from 'react';
+import { memo, type DragEvent, useState } from 'react';
 import { usePinboard } from '../features/pinboard/PinboardContext.tsx';
 import { GOLDEN_PATH_COPY, toggleUiLocale, useUiLocale } from '../lib/i18n.ts';
 import { fmtCompactCount } from '../ui/Formatters.ts';
@@ -46,7 +46,7 @@ export interface AppTopbarProps {
   onOpenAuth?: () => void;
 }
 
-export function AppTopbar({
+export const AppTopbar = memo(function AppTopbar({
   mode,
   drawerOpen,
   showDrawerToggle,
@@ -108,6 +108,7 @@ export function AppTopbar({
         {showDrawerToggle && (
           <button
             type="button"
+            data-touch-target="true"
             className={`topbar-drawer-btn${drawerOpen ? ' is-on' : ''}`}
             title={topbarCopy.libraryTitle}
             aria-label={topbarCopy.libraryAria}
@@ -216,6 +217,7 @@ export function AppTopbar({
       <div className="topbar-right">
         <button
           type="button"
+          data-touch-target="true"
           className={`topbar-search-btn${mode === 'system' ? ' is-hide-mobile' : ''}`}
           title={topbarCopy.searchTitle}
           aria-label={topbarCopy.searchAria}
@@ -300,6 +302,7 @@ export function AppTopbar({
 
         <button
           type="button"
+          data-touch-target="true"
           className="btn btn-capture"
           title={topbarCopy.captureTitle}
           onMouseEnter={onPrefetchCapture}
@@ -312,4 +315,4 @@ export function AppTopbar({
       </div>
     </header>
   );
-}
+});

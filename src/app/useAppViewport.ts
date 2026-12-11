@@ -9,10 +9,6 @@ export interface UseAppViewportOptions {
   updateLayout: (patch: Partial<LayoutConfig>) => void;
 }
 
-/**
- * Coordinates responsive viewport detection, passive reading scroll Focus-Fade,
- * and library drawer open/pin behavior across workspace modes.
- */
 export function useAppViewport({
   mode,
   activeTopicId,
@@ -54,7 +50,6 @@ export function useAppViewport({
     });
   }, [drawerOpen, drawerPinned, supportsLibraryDrawer, updateLayout]);
 
-  // Track mobile breakpoint (<= 640px) so desktop never mounts the bottom dock
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const mq = window.matchMedia('(max-width: 640px)');
@@ -64,14 +59,12 @@ export function useAppViewport({
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  // Auto-close unpinned library drawer when switching into modes that have their own left panel
   useEffect(() => {
     if (!supportsLibraryDrawer && drawerOpen && !drawerPinned) {
       updateLayout({ sidebarOpen: false, sidebarPinned: false });
     }
   }, [supportsLibraryDrawer, drawerOpen, drawerPinned, updateLayout]);
 
-  // Track Reading scroll depth (> 80px) passively for desktop Focus-Fade without per-frame re-renders
   useEffect(() => {
     if (mode !== 'read') {
       readingScrolledRef.current = false;

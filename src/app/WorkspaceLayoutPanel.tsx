@@ -1,10 +1,11 @@
 import { GripVertical } from 'lucide-react';
-import { useState } from 'react';
-import { UiSegmentedControl, UiSwitch } from '../ui/Primitives.tsx';
+import { memo, useCallback, useRef } from 'react';
+import { UiSegmentedControl, UiSwitch, type SegmentedOption } from '../ui/Primitives.tsx';
 import { Stepper } from '../ui/Stepper.tsx';
 import {
   PROSE_MEASURE_MAX,
   PROSE_MEASURE_MIN,
+  resolveActiveLayoutPreset,
   SIDEBAR_WIDTH_MAX,
   SIDEBAR_WIDTH_MIN,
   type LayoutConfig,
@@ -21,7 +22,6 @@ export interface WorkspaceLayoutPanelProps {
   onReorderMarginTabs: (from: MarginTab, to: MarginTab) => void;
   onApplyPreset: (preset: LayoutPresetId) => void;
   compact?: boolean;
-  /** Hide typography/appearance controls already owned by Appearance settings (deduplication). */
   hideTypographyDuplicates?: boolean;
 }
 
@@ -45,7 +45,28 @@ const MARGIN_TAB_LABELS: Record<MarginTab, string> = {
   outline: '章节目录',
 };
 
-function PresetWireframe({ kind }: { kind: LayoutPresetId }) {
+const MARGIN_DOCK_OPTIONS: ReadonlyArray<SegmentedOption<MarginDock>> = [
+  { value: 'right', label: '右侧' },
+  { value: 'left', label: '左侧' },
+  { value: 'bottom', label: '底部' },
+  { value: 'float', label: '悬浮' },
+];
+
+const DENSITY_OPTIONS: ReadonlyArray<SegmentedOption<LayoutDensity>> = [
+  { value: 'compact', label: '紧凑' },
+  { value: 'comfortable', label: '舒适' },
+  { value: 'relaxed', label: '舒朗' },
+];
+
+const RADIUS_OPTIONS: ReadonlyArray<SegmentedOption<SurfaceRadius>> = [
+  { value: 'swiss', label: '瑞士锐角' },
+  { value: 'soft', label: '柔和书页' },
+];
+
+const formatPx = (v: number) => `${v}px`;
+const formatCh = (v: number) => `${v}ch`;
+
+const PresetWireframe = memo(function PresetWireframe({ kind }: { kind: LayoutPresetId }) {
   return (
     <svg className="preset-wireframe" viewBox="0 0 64 40" width="64" height="40" aria-hidden="true">
       <rect x="1" y="1" width="62" height="38" rx="3" fill="none" stroke="currentColor" strokeOpacity="0.28" />
@@ -84,9 +105,9 @@ function PresetWireframe({ kind }: { kind: LayoutPresetId }) {
       )}
     </svg>
   );
-}
+});
 
-export function WorkspaceLayoutPanel({
+export const WorkspaceLayoutPanel = memo(function WorkspaceLayoutPanel({
   layout,
   onUpdate,
   onReorderMarginTabs,
@@ -94,7 +115,50 @@ export function WorkspaceLayoutPanel({
   compact = false,
   hideTypographyDuplicates = false,
 }: WorkspaceLayoutPanelProps) {
-  const [dragMarginTab, setDragMarginTab] = useState<MarginTab | null>(null);
+  const dragMarginTabRef = useRef<MarginTab | null>(null);
+  const activePreset = resolveActiveLayoutPreset(layout);
+
+  const handleSidebarPinnedChange = useCallback(
+    (checked: boolean) =>
+      onUpdate({ sidebarPinned: checked, sidebarOpen: checked ? true : layout.sidebarOpen }),
+    [layout.sidebarOpen, onUpdate],
+  );
+  const handleSidebarWidthChange = useCallback(
+    (sidebarWidth: number) => onUpdate({ sidebarWidth }),
+    [onUpdate],
+  );
+  const handleMarginDockChange = useCallback(
+    (marginDock: MarginDock) => onUpdate({ marginDock, marginOpen: true }),
+    [onUpdate],
+  );
+  const handleMarginHeightChange = useCallback(
+    (marginHeight: number) => onUpdate({ marginHeight }),
+    [onUpdate],
+  );
+  const handleMarginWidthChange = useCallback(
+    (marginWidth: number) => onUpdate({ marginWidth }),
+    [onUpdate],
+  );
+  const handleProseMeasureChange = useCallback(
+    (proseMeasureCh: number) => onUpdate({ proseMeasureCh }),
+    [onUpdate],
+  );
+  const handleDensityChange = useCallback(
+    (density: LayoutDensity) => onUpdate({ density }),
+    [onUpdate],
+  );
+  const handleRadiusChange = useCallback(
+    (surfaceRadius: SurfaceRadius) => onUpdate({ surfaceRadius }),
+    [onUpdate],
+  );
+  const handleShowDocTabsChange = useCallback(
+    (showDocTabs: boolean) => onUpdate({ showDocTabs }),
+    [onUpdate],
+  );
+  const handleSubtleScrollbarsChange = useCallback(
+    (subtleScrollbars: boolean) => onUpdate({ subtleScrollbars }),
+    [onUpdate],
+  );
 
   return (
     <div className={compact ? 'customizer-body' : 'settings-stack'}>
@@ -109,13 +173,7 @@ export function WorkspaceLayoutPanel({
         )}
         <div className="preset-grid">
           {LAYOUT_PRESETS.map((p) => {
-            const isActive =
-              (p.id === 'standard' && layout.marginOpen && layout.marginDock === 'right' && layout.marginTabOrder[0] !== 'vocab') ||
-              (p.id === 'focus' && !layout.marginOpen) ||
-              (p.id === 'language' && layout.marginOpen && layout.marginDock === 'right' && layout.marginTabOrder[0] === 'vocab') ||
-              (p.id === 'research' && layout.marginOpen && layout.marginDock === 'bottom') ||
-              (p.id === 'floating' && layout.marginOpen && layout.marginDock === 'float') ||
-              (p.id === 'mirrored' && layout.marginOpen && layout.marginDock === 'left');
+            const isActive = activePreset === p.id;
             return (
               <button
                 key={p.id}
@@ -154,9 +212,7 @@ export function WorkspaceLayoutPanel({
                 <span>固定停靠</span>
                 <UiSwitch
                   checked={layout.sidebarPinned}
-                  onCheckedChange={(checked) =>
-                    onUpdate({ sidebarPinned: checked, sidebarOpen: checked ? true : layout.sidebarOpen })
-                  }
+                  onCheckedChange={handleSidebarPinnedChange}
                   aria-label="固定左侧资料库侧栏"
                 />
               </label>
@@ -165,9 +221,9 @@ export function WorkspaceLayoutPanel({
                 min={SIDEBAR_WIDTH_MIN}
                 max={SIDEBAR_WIDTH_MAX}
                 step={16}
-                format={(v) => `${v}px`}
+                format={formatPx}
                 label="侧栏宽度"
-                onChange={(v) => onUpdate({ sidebarWidth: v })}
+                onChange={handleSidebarWidthChange}
               />
             </div>
           </div>
@@ -180,14 +236,9 @@ export function WorkspaceLayoutPanel({
             <div className="customizer-row-ctrl">
               <UiSegmentedControl<MarginDock>
                 value={layout.marginDock}
-                onValueChange={(dock) => onUpdate({ marginDock: dock, marginOpen: true })}
+                onValueChange={handleMarginDockChange}
                 aria-label="研读栏停靠位置"
-                options={[
-                  { value: 'right', label: '右侧' },
-                  { value: 'left', label: '左侧' },
-                  { value: 'bottom', label: '底部' },
-                  { value: 'float', label: '悬浮' },
-                ]}
+                options={MARGIN_DOCK_OPTIONS}
               />
               {layout.marginDock === 'bottom' ? (
                 <Stepper
@@ -195,9 +246,9 @@ export function WorkspaceLayoutPanel({
                   min={180}
                   max={480}
                   step={20}
-                  format={(v) => `${v}px`}
+                  format={formatPx}
                   label="底部高度"
-                  onChange={(v) => onUpdate({ marginHeight: v })}
+                  onChange={handleMarginHeightChange}
                 />
               ) : (
                 <Stepper
@@ -205,9 +256,9 @@ export function WorkspaceLayoutPanel({
                   min={280}
                   max={560}
                   step={16}
-                  format={(v) => `${v}px`}
+                  format={formatPx}
                   label="研读栏宽度"
-                  onChange={(v) => onUpdate({ marginWidth: v })}
+                  onChange={handleMarginWidthChange}
                 />
               )}
             </div>
@@ -224,14 +275,19 @@ export function WorkspaceLayoutPanel({
                   key={tabId}
                   className="customizer-drag-item"
                   draggable
-                  onDragStart={() => setDragMarginTab(tabId)}
+                  onDragStart={() => {
+                    dragMarginTabRef.current = tabId;
+                  }}
                   onDragOver={(e) => {
                     e.preventDefault();
-                    if (dragMarginTab && dragMarginTab !== tabId) {
-                      onReorderMarginTabs(dragMarginTab, tabId);
+                    const dragged = dragMarginTabRef.current;
+                    if (dragged && dragged !== tabId) {
+                      onReorderMarginTabs(dragged, tabId);
                     }
                   }}
-                  onDragEnd={() => setDragMarginTab(null)}
+                  onDragEnd={() => {
+                    dragMarginTabRef.current = null;
+                  }}
                 >
                   <GripVertical size={13} className="drag-grip-ico" />
                   <span>{MARGIN_TAB_LABELS[tabId]}</span>
@@ -262,9 +318,9 @@ export function WorkspaceLayoutPanel({
                 min={PROSE_MEASURE_MIN}
                 max={PROSE_MEASURE_MAX}
                 step={2}
-                format={(v) => `${v}ch`}
+                format={formatCh}
                 label="正文版心宽度"
-                onChange={(v) => onUpdate({ proseMeasureCh: v })}
+                onChange={handleProseMeasureChange}
               />
             </div>
 
@@ -276,22 +332,15 @@ export function WorkspaceLayoutPanel({
               <div className="customizer-row-ctrl">
                 <UiSegmentedControl<LayoutDensity>
                   value={layout.density}
-                  onValueChange={(d) => onUpdate({ density: d })}
+                  onValueChange={handleDensityChange}
                   aria-label="界面密度"
-                  options={[
-                    { value: 'compact', label: '紧凑' },
-                    { value: 'comfortable', label: '舒适' },
-                    { value: 'relaxed', label: '舒朗' },
-                  ]}
+                  options={DENSITY_OPTIONS}
                 />
                 <UiSegmentedControl<SurfaceRadius>
                   value={layout.surfaceRadius}
-                  onValueChange={(r) => onUpdate({ surfaceRadius: r })}
+                  onValueChange={handleRadiusChange}
                   aria-label="圆角风格"
-                  options={[
-                    { value: 'swiss', label: '瑞士锐角' },
-                    { value: 'soft', label: '柔和书页' },
-                  ]}
+                  options={RADIUS_OPTIONS}
                 />
               </div>
             </div>
@@ -306,7 +355,7 @@ export function WorkspaceLayoutPanel({
                   <span>文档标签</span>
                   <UiSwitch
                     checked={layout.showDocTabs}
-                    onCheckedChange={(checked) => onUpdate({ showDocTabs: checked })}
+                    onCheckedChange={handleShowDocTabsChange}
                     aria-label="显示文档标签"
                   />
                 </label>
@@ -314,7 +363,7 @@ export function WorkspaceLayoutPanel({
                   <span>隐形滚动条</span>
                   <UiSwitch
                     checked={layout.subtleScrollbars}
-                    onCheckedChange={(checked) => onUpdate({ subtleScrollbars: checked })}
+                    onCheckedChange={handleSubtleScrollbarsChange}
                     aria-label="启用隐形滚动条"
                   />
                 </label>
@@ -325,4 +374,4 @@ export function WorkspaceLayoutPanel({
       )}
     </div>
   );
-}
+});

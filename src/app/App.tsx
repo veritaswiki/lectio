@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { requiresHostedSignIn } from '../../shared/runtimeMode.ts';
 import type { AtomicNote, Extract, RevisionEntityType, Topic } from '../../shared/types.ts';
 import { api } from '../api/client.ts';
@@ -8,6 +8,7 @@ import { usePinnedCards } from '../features/pinboard/usePinnedCards.ts';
 import { ReadingAtelier } from '../features/reading/ReadingAtelier.tsx';
 import { flushOfflineReviewQueue } from '../lib/offlineReviewQueue.ts';
 import { ErrorBoundary } from '../ui/ErrorBoundary.tsx';
+import { restoreFocusTarget } from '../ui/focusRestore.ts';
 import { DURATION_MS, usePresence } from '../ui/motion.ts';
 import { BootSkeleton } from '../ui/Skeleton.tsx';
 import {
@@ -189,6 +190,36 @@ export function App() {
     }
   }, [store.refreshSnapshot, store.retention, toast]);
 
+  const closeDrawer = useCallback(() => setDrawerOpen(false), [setDrawerOpen]);
+  const handleSidebarWidthChange = useCallback(
+    (sidebarWidth: number) => updateLayout({ sidebarWidth }),
+    [updateLayout],
+  );
+  const openTrash = useCallback(() => setTrashOpen(true), []);
+  const closeTrash = useCallback(() => setTrashOpen(false), []);
+  const closeCustomizer = useCallback(() => setCustomizerOpen(false), []);
+  const closePalette = useCallback(() => setPaletteOpen(false), []);
+  const closeCapture = useCallback(() => setCaptureOpen(false), []);
+  const closeHistory = useCallback(() => setHistoryTarget(null), []);
+  const openGraphModal = useCallback(() => setGraphOpen(true), []);
+  const closeGraph = useCallback(() => setGraphOpen(false), []);
+  const openCommandsPalette = useCallback(() => openPalette('commands'), [openPalette]);
+  const prefetchSystem = useCallback(() => prefetchWorkspace('system'), []);
+  const openCardById = useCallback((id: string) => store.openCard(id), [store.openCard]);
+
+  const prevModeRef = useRef(store.mode);
+  useEffect(() => {
+    if (prevModeRef.current === store.mode) return;
+    prevModeRef.current = store.mode;
+    if (paletteOpen || captureOpen || customizerOpen || trashOpen || graphOpen) return;
+    const raf = window.requestAnimationFrame(() => {
+      if (document.activeElement === document.body || document.activeElement === document.documentElement || !document.activeElement) {
+        restoreFocusTarget(null, { force: false });
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [captureOpen, customizerOpen, graphOpen, paletteOpen, store.mode, trashOpen]);
+
   const commandOptions = useMemo<UseAppCommandsOptions>(
     () => ({
       store,
@@ -208,7 +239,8 @@ export function App() {
       setCaptureOpen,
       setCustomizerOpen,
       setLexiconSubTab,
-      onOpenGraph: () => setGraphOpen(true),
+      onOpenGraph: openGraphModal,
+      currentMode: store.mode,
       toast,
     }),
     [
@@ -216,6 +248,7 @@ export function App() {
       effectiveDrawerPinned,
       isDarkTheme,
       layout,
+      openGraphModal,
       readingPrefs,
       setDrawerOpen,
       store,
@@ -226,6 +259,11 @@ export function App() {
       updateReadingPrefs,
       zenMode,
     ],
+  );
+
+  const toggleTheme = useCallback(
+    () => store.setTheme(isDarkTheme ? 'light' : 'dark'),
+    [isDarkTheme, store.setTheme],
   );
 
   const showChrome = !zenMode || store.mode !== 'read';
@@ -302,10 +340,10 @@ export function App() {
       activeHookTopicId={store.activeHookTopicId}
       trashCount={store.trashCount}
       trashOpen={trashOpen}
-      onClose={() => setDrawerOpen(false)}
+      onClose={closeDrawer}
       onTogglePin={toggleDrawerPin}
-      onOpenTrash={() => setTrashOpen(true)}
-      onSidebarWidthChange={(sidebarWidth) => updateLayout({ sidebarWidth })}
+      onOpenTrash={openTrash}
+      onSidebarWidthChange={handleSidebarWidthChange}
       onOpenTopic={store.openTopic}
       onSelectCard={store.openCard}
       onPracticeCard={store.practiceCard}
@@ -358,9 +396,9 @@ export function App() {
               onCloseDocTab={store.closeDocTab}
               onReorderDocTabs={store.reorderDocTabs}
               onPrefetchPalette={prefetchCommandPalette}
-              onOpenPalette={() => openPalette('commands')}
-              onToggleTheme={() => store.setTheme(isDarkTheme ? 'light' : 'dark')}
-              onPrefetchSystem={() => prefetchWorkspace('system')}
+              onOpenPalette={openCommandsPalette}
+              onToggleTheme={toggleTheme}
+              onPrefetchSystem={prefetchSystem}
               onPrefetchCapture={prefetchQuickCaptureModal}
               onOpenCapture={openCaptureModal}
               showGuestAuthAction={requiresHostedSignIn(store.authStatus)}
@@ -386,7 +424,12 @@ export function App() {
             </Suspense>
           )}
 
-          <main key={store.mode} className="workspace-stage ui-view-enter">
+          <main
+            key={store.mode}
+            className="workspace-stage ui-view-enter"
+            tabIndex={-1}
+            data-workspace-focus-target="true"
+          >
             {store.mode === 'read' && (
               <ErrorBoundary label="精读工作台">
                 <ReadingAtelier
@@ -500,7 +543,7 @@ export function App() {
 
         <AppModals
           customizerOpen={customizerOpen}
-          onCloseCustomizer={() => setCustomizerOpen(false)}
+          onCloseCustomizer={closeCustomizer}
           layout={layout}
           onUpdateLayout={updateLayout}
           onReorderMarginTabs={reorderMarginTabs}
@@ -508,26 +551,27 @@ export function App() {
           onResetLayout={resetLayout}
           paletteOpen={paletteOpen}
           paletteTab={paletteTab}
-          onClosePalette={() => setPaletteOpen(false)}
+          activeMode={store.mode}
+          onClosePalette={closePalette}
           onNavigate={store.setMode}
           commandOptions={commandOptions}
           recentVisits={store.recentVisits}
           onOpenTopic={openTopicById}
           onOpenNote={openNoteWithMargin}
-          onOpenCard={(id) => store.openCard(id)}
+          onOpenCard={openCardById}
           captureOpen={captureOpen}
-          onCloseCapture={() => setCaptureOpen(false)}
+          onCloseCapture={closeCapture}
           topics={snap.topics}
           activeHookTopicId={store.activeHookTopicId}
           onRefreshSnapshot={store.refreshSnapshot}
           trashOpen={trashOpen}
-          onCloseTrash={() => setTrashOpen(false)}
+          onCloseTrash={closeTrash}
           onApplySnapshot={store.applyAuthoritativeSnapshot}
           onUndo={store.triggerUndo}
           historyTarget={historyTarget}
-          onCloseHistory={() => setHistoryTarget(null)}
+          onCloseHistory={closeHistory}
           graphOpen={graphOpen}
-          onCloseGraph={() => setGraphOpen(false)}
+          onCloseGraph={closeGraph}
           notes={snap.notes}
           cards={store.cards}
           onOpenWhiteboard={openWhiteboardById}
