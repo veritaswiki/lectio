@@ -7,18 +7,22 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
 } from 'react';
 import {
   flattenVisibleOutliner,
   getZoomBreadcrumb,
   parseMarkdownToOutliner,
   serializeOutlinerToMarkdown,
+  type OutlinerTreeItem,
 } from '../../../shared/outliner.ts';
 import { extractWikiLinks } from '../../../shared/parser.ts';
 import type { AtomicNote, Card, OutlinerNode, Topic } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
 import type { ReviewScope } from '../../app/workspaceTypes.ts';
 import { useWorkspaceCopy } from '../../lib/i18n.ts';
+import { ContextMenu, type ContextMenuEntry } from '../../ui/ContextMenu.tsx';
+import { shouldPreserveNativeContextMenuEvent } from '../../ui/contextMenuModel.ts';
 import { errorMessage, truncate } from '../../ui/Formatters.ts';
 import type { ToastFn } from '../../ui/Toast.tsx';
 import { usePinboard } from '../pinboard/PinboardContext.tsx';
@@ -82,6 +86,7 @@ export function OutlinerWorkspace({
   );
   const [refCounts, setRefCounts] = useState<Record<string, number>>(() => initialRefCounts ?? {});
   const [blockRefHits, setBlockRefHits] = useState<OutlinerNode[]>([]);
+  const [rowMenu, setRowMenu] = useState<{ item: OutlinerTreeItem; x: number; y: number } | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const hydratingRef = useRef(true);
   const ctrlCChordAtRef = useRef<number>(0);
@@ -470,6 +475,52 @@ export function OutlinerWorkspace({
     [blockRefHits, state.blockRefPicker, state.nodes, state.templatePicker, state.zoomRootId, templateMatches, toast],
   );
 
+  const handleRowContextMenu = useCallback(
+    (e: ReactMouseEvent<HTMLDivElement>, item: OutlinerTreeItem) => {
+      if (shouldPreserveNativeContextMenuEvent(e, { container: e.currentTarget })) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dispatch({ type: 'FOCUS_NODE', nodeId: item.node.id });
+      setRowMenu({ item, x: e.clientX, y: e.clientY });
+    },
+    [],
+  );
+
+  const rowMenuEntries = useMemo<ContextMenuEntry[]>(() => {
+    if (!rowMenu) return [];
+    const { item } = rowMenu;
+    const node = item.node;
+    const refCount = refCounts[node.id] ?? 0;
+    const entries: ContextMenuEntry[] = [
+      { kind: 'group', id: 'ol-edit-g', label: '编辑与聚焦' },
+      { kind: 'item', id: 'ol-edit', label: '编辑此块', shortcut: 'E', action: () => dispatch({ type: 'START_EDIT_NODE', nodeId: node.id }) },
+      { kind: 'item', id: 'ol-zoom', label: '聚焦此分支', action: () => dispatch({ type: 'ZOOM_TO', nodeId: node.id }) },
+    ];
+    if (item.hasChildren) {
+      entries.push({
+        kind: 'item',
+        id: 'ol-collapse',
+        label: node.collapsed ? '展开子节点' : '折叠子节点',
+        action: () => dispatch({ type: 'TOGGLE_COLLAPSE', nodeId: node.id }),
+      });
+    }
+    entries.push(
+      { kind: 'sep', id: 'ol-sep-collab' },
+      { kind: 'group', id: 'ol-collab-g', label: '协作与引用' },
+      { kind: 'item', id: 'ol-wb', label: '发送到空间白板', action: () => void handleSendToWhiteboard(node.id, node.text) },
+      { kind: 'item', id: 'ol-pin', label: '置顶到右侧分屏', action: () => handleShiftPin(node.id, node.text) },
+    );
+    if (refCount > 0) {
+      entries.push({
+        kind: 'item',
+        id: 'ol-refs',
+        label: `查看 ${refCount} 处块引用`,
+        action: () => void handleOpenBlockRefs(node.id),
+      });
+    }
+    return entries;
+  }, [handleOpenBlockRefs, handleSendToWhiteboard, handleShiftPin, refCounts, rowMenu]);
+
   return (
     <section
       className={`ol-workspace ol-workspace-fluid${state.focusMode ? ' is-focus-mode' : ''}`}
@@ -536,6 +587,7 @@ export function OutlinerWorkspace({
                 onShiftPin={handleShiftPin}
                 onSendToWhiteboard={(id, txt) => void handleSendToWhiteboard(id, txt)}
                 onOpenBlockRefs={(blockId) => void handleOpenBlockRefs(blockId)}
+                onContextMenuRow={handleRowContextMenu}
                 onLocalBlockUpdated={(blockId, nextText) =>
                   dispatch({ type: 'UPDATE_TEXT', nodeId: blockId, text: nextText })
                 }
@@ -619,6 +671,15 @@ export function OutlinerWorkspace({
           ))}
         </div>
       )}
+
+      <ContextMenu
+        open={Boolean(rowMenu)}
+        x={rowMenu?.x ?? 0}
+        y={rowMenu?.y ?? 0}
+        entries={rowMenuEntries}
+        ariaLabel="大纲块上下文菜单"
+        onClose={() => setRowMenu(null)}
+      />
 
       <footer className="ol-footer mono">
         <span>{olCopy.footerHint}</span>
