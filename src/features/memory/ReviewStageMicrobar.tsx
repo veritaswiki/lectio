@@ -38,6 +38,9 @@ export interface ReviewStageMicrobarProps {
   onEnterFocusScreen: () => void;
   onExitFocusScreen: () => void;
   dualTrackRemaining: number;
+  quotaCompletedToday?: number;
+  quotaSoftGoal?: number;
+  quotaGoalMet?: boolean;
   reviewScope: ReviewScope | null;
   onClearScope: () => void;
   nonDefaultModePill: NonDefaultModePill | null;
@@ -110,6 +113,9 @@ export function ReviewStageMicrobar(props: ReviewStageMicrobarProps) {
     onEnterFocusScreen,
     onExitFocusScreen,
     dualTrackRemaining,
+    quotaCompletedToday,
+    quotaSoftGoal,
+    quotaGoalMet = false,
     reviewScope,
     onClearScope,
     nonDefaultModePill,
@@ -241,6 +247,15 @@ export function ReviewStageMicrobar(props: ReviewStageMicrobarProps) {
       </button>
     );
 
+  const calmRemainLabel =
+    quotaSoftGoal !== undefined && quotaCompletedToday !== undefined
+      ? quotaGoalMet
+        ? `${quotaCompletedToday} / ${quotaSoftGoal}`
+        : `${quotaCompletedToday} / ${quotaSoftGoal}`
+      : dualTrackRemaining > 0
+        ? memCopy.remaining(dualTrackRemaining)
+        : memCopy.remainingZero;
+
   if (focusScreen) {
     return (
       <div
@@ -251,7 +266,7 @@ export function ReviewStageMicrobar(props: ReviewStageMicrobarProps) {
         <div className="mem-microbar is-focus">
           <div className="mem-microbar-left">
             <span className="mem-micro-remain mono tabular-nums">
-              {dualTrackRemaining > 0 ? memCopy.remaining(dualTrackRemaining) : memCopy.remainingZero}
+              {calmRemainLabel}
             </span>
           </div>
           <div className="mem-microbar-controls">
@@ -333,7 +348,7 @@ export function ReviewStageMicrobar(props: ReviewStageMicrobarProps) {
           )}
 
           <span className="mem-micro-remain mono tabular-nums">
-            {dualTrackRemaining > 0 ? memCopy.remaining(dualTrackRemaining) : memCopy.remainingZero}
+            {calmRemainLabel}
           </span>
         </div>
 

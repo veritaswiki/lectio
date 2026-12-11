@@ -35,6 +35,7 @@ export interface ReviewStageProps {
   horizonSec: number;
   onHorizonSecChange: (value: number) => void;
   todayReviewsCompleted: number;
+  dailySoftQuota?: number;
   onRefreshSnapshot: (opts?: { force_full?: boolean; include_cards?: boolean }) => Promise<unknown>;
   onMutatedCards: () => void;
   onOpenTopic: (topicId: string) => void;

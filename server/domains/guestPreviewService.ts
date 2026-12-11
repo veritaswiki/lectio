@@ -1,16 +1,23 @@
+import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
+import net from 'node:net';
 import { DAY_MS } from '../../shared/constants.ts';
+import { extractSuggestedClozesFromBody } from '../../shared/todayFlow.ts';
 import type {
   AtomicNote,
   Card,
   DocBlock,
   EngineStatus,
   Extract,
+  GuestPreviewContentResult,
   ReadingTelemetry,
   StreamQueuePayload,
   Topic,
   WorkspaceSnapshot,
 } from '../../shared/types.ts';
+import { TooManyRequestsError, ValidationError } from '../errors.ts';
 import { SYMBIOTE_TEXTBOOK } from '../textbook.ts';
+import { cleanImportedTitle, htmlToCleanMarkdown } from '../vault/clipperAndConverters.ts';
 
 function splitPreviewBlocks(topicId: string, body: string): DocBlock[] {
   if (!body.trim()) return [];
@@ -278,4 +285,258 @@ export function getGuestPreviewSnapshot(): WorkspaceSnapshot {
     cachedGuestSnapshot = buildGuestPreviewSnapshot();
   }
   return cachedGuestSnapshot;
+}
+
+const MAX_GUEST_PREVIEW_TEXT_CHARS = 32_768;
+const MAX_GUEST_PREVIEW_HTML_BYTES = 512 * 1024;
+const GUEST_PREVIEW_FETCH_TIMEOUT_MS = 5_000;
+const GUEST_PREVIEW_RATE_MAX = 20;
+const GUEST_PREVIEW_RATE_WINDOW_MS = 5 * 60_000;
+const GUEST_PREVIEW_MAX_BUCKETS = 2_048;
+
+export class GuestPreviewRateLimiter {
+  private readonly buckets = new Map<string, number[]>();
+  private readonly maxReq: number;
+  private readonly windowMs: number;
+
+  constructor(maxReq = GUEST_PREVIEW_RATE_MAX, windowMs = GUEST_PREVIEW_RATE_WINDOW_MS) {
+    this.maxReq = maxReq;
+    this.windowMs = windowMs;
+  }
+
+  consume(ip: string, now = Date.now()): void {
+    const cutoff = now - this.windowMs;
+    const prev = this.buckets.get(ip) ?? [];
+    const recent = prev.filter((ts) => ts > cutoff);
+    if (recent.length >= this.maxReq) {
+      this.buckets.set(ip, recent);
+      throw new TooManyRequestsError('试读预览请求过于频繁，请稍后再试');
+    }
+    recent.push(now);
+    this.buckets.delete(ip);
+    this.buckets.set(ip, recent);
+    while (this.buckets.size > GUEST_PREVIEW_MAX_BUCKETS) {
+      const oldest = this.buckets.keys().next().value;
+      if (!oldest) break;
+      this.buckets.delete(oldest);
+    }
+  }
+}
+
+export function isPrivateOrReservedIp(rawIp: string): boolean {
+  const ip = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  const version = net.isIP(ip);
+  if (version === 4) {
+    const parts = ip.split('.').map((n) => Number(n));
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+    const [a, b] = parts as [number, number, number, number];
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+  if (version === 6) {
+    if (ip === '::' || ip === '::1') return true;
+    if (ip.startsWith('::ffff:')) {
+      return isPrivateOrReservedIp(ip.slice(7));
+    }
+    if (/^(fc|fd|fe[89ab])[0-9a-f]{0,2}:/i.test(ip)) return true;
+    return false;
+  }
+  return true;
+}
+
+export async function assertSafeGuestPreviewUrl(rawUrl: string): Promise<URL> {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2048) {
+    throw new ValidationError('请输入有效的公开网页链接');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new ValidationError('网页链接格式无效');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new ValidationError('仅支持 http 或 https 公开网页链接');
+  }
+  if (parsed.username || parsed.password) {
+    throw new ValidationError('不支持包含认证信息的链接');
+  }
+  const hostname = parsed.hostname.toLowerCase().replace(/\.$/, '');
+  if (
+    !hostname ||
+    hostname === 'localhost' ||
+    hostname.endsWith('.localhost') ||
+    hostname.endsWith('.local') ||
+    hostname.endsWith('.internal')
+  ) {
+    throw new ValidationError('禁止访问本地或内网地址');
+  }
+  if (net.isIP(hostname.replace(/^\[|\]$/g, '')) !== 0) {
+    if (isPrivateOrReservedIp(hostname)) {
+      throw new ValidationError('禁止访问私有或保留 IP 地址');
+    }
+    return parsed;
+  }
+  let addresses: Array<{ address: string }>;
+  try {
+    addresses = await dns.lookup(hostname, { all: true });
+  } catch {
+    throw new ValidationError('无法解析目标网页域名');
+  }
+  if (addresses.length === 0 || addresses.some((a) => isPrivateOrReservedIp(a.address))) {
+    throw new ValidationError('目标地址解析为内网或受限网络，已拒绝访问');
+  }
+  return parsed;
+}
+
+async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+      throw new ValidationError('网页内容超过试读大小限制');
+    }
+    return text;
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  // pack3-l1-allow: await-in-loop (streaming HTTP response chunks sequentially with hard byte cap)
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new ValidationError('网页内容超过试读大小限制');
+      }
+      chunks.push(value);
+    }
+  }
+  return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf8');
+}
+
+function estimateWordCountAndMinutes(body: string): { wordCount: number; estMinutes: number } {
+  const cjk = (body.match(/[\u4e00-\u9fff]/g) ?? []).length;
+  const latin = (body.replace(/[\u4e00-\u9fff]/g, ' ').match(/[A-Za-z0-9]+/g) ?? []).length;
+  const wordCount = cjk + latin;
+  const estMinutes = Math.max(1, Math.round(wordCount / 260));
+  return { wordCount, estMinutes };
+}
+
+export async function previewGuestContent(
+  input: { url?: string; text?: string; title?: string },
+  opts?: { fetcher?: typeof fetch; nowMs?: number },
+): Promise<GuestPreviewContentResult> {
+  const rawUrl = typeof input.url === 'string' ? input.url.trim() : '';
+  const rawText = typeof input.text === 'string' ? input.text.trim() : '';
+  const customTitle = typeof input.title === 'string' ? input.title.trim() : '';
+
+  if (!rawUrl && !rawText) {
+    throw new ValidationError('请粘贴文章链接或正文文本');
+  }
+
+  let body = '';
+  let title = '';
+  let sourceLabel = 'Pasted Text';
+  let sourceKind: 'web' | 'starter' = 'starter';
+  let reference = '';
+
+  if (rawUrl) {
+    const parsedUrl = await assertSafeGuestPreviewUrl(rawUrl);
+    const fetcher = opts?.fetcher ?? fetch;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), GUEST_PREVIEW_FETCH_TIMEOUT_MS);
+    try {
+      const response = await fetcher(parsedUrl.href, {
+        method: 'GET',
+        redirect: 'error',
+        signal: controller.signal,
+        headers: {
+          'user-agent': 'LectioGuestPreview/2.0 (+https://lectio.wiki)',
+          accept: 'text/html,text/plain;q=0.9,*/*;q=0.1',
+        },
+      });
+      if (!response.ok) {
+        throw new ValidationError(`网页暂时无法读取 (HTTP ${response.status})`);
+      }
+      const html = await readBoundedText(response, MAX_GUEST_PREVIEW_HTML_BYTES);
+      const converted = htmlToCleanMarkdown(html, parsedUrl.href);
+      body = converted.markdown.trim().slice(0, MAX_GUEST_PREVIEW_TEXT_CHARS);
+      title = cleanImportedTitle(customTitle || converted.title || parsedUrl.hostname);
+      sourceLabel = converted.siteName || parsedUrl.hostname.replace(/^www\./i, '');
+      sourceKind = 'web';
+      reference = parsedUrl.href;
+    } catch (err: unknown) {
+      if (err instanceof ValidationError) throw err;
+      throw new ValidationError('读取目标网页失败，请检查链接或改用粘贴正文试读');
+    } finally {
+      clearTimeout(timer);
+    }
+  } else {
+    if (rawText.length > MAX_GUEST_PREVIEW_TEXT_CHARS) {
+      throw new ValidationError('试读文本长度不能超过 32,768 字符');
+    }
+    body = rawText;
+    const firstLine = rawText.split(/\r?\n/).find((l) => l.trim().length > 0) ?? '';
+    const inferredTitle = firstLine.replace(/^#+\s*/, '').trim().slice(0, 64);
+    title = cleanImportedTitle(customTitle || inferredTitle || '试读文章');
+    sourceLabel = 'Pasted Text';
+    sourceKind = 'starter';
+  }
+
+  if (body.trim().length < 10) {
+    throw new ValidationError('可提取的正文内容过短，请粘贴更完整的段落');
+  }
+
+  const nowMs = opts?.nowMs ?? Date.now();
+  const id = `guest_try_${crypto.randomUUID().slice(0, 8)}`;
+  const blocks = splitPreviewBlocks(id, body);
+  const { wordCount, estMinutes } = estimateWordCountAndMinutes(body);
+  const topic: Topic = {
+    id,
+    numeric_deck_id: 99,
+    parent_id: null,
+    title,
+    body,
+    source_kind: sourceKind,
+    source_path: null,
+    reference,
+    is_folder: 0,
+    is_concept: 0,
+    tree_order: 0,
+    priority: 95,
+    a_factor: 1.5,
+    interval_days: 1,
+    due_at: nowMs,
+    read_at: null,
+    read_offset: 0,
+    read_point_text: null,
+    review_count: 0,
+    dwell_ms: 0,
+    pinned: 0,
+    status: 'open',
+    created_at: nowMs,
+    updated_at: nowMs,
+    last_edited_at: 0,
+    extract_count: 0,
+    card_count: 0,
+    blocks,
+    links_in: [],
+    body_loaded: true,
+  };
+
+  return {
+    topic,
+    suggested_clozes: extractSuggestedClozesFromBody(body, 3),
+    word_count: wordCount,
+    est_minutes: estMinutes,
+    source_label: sourceLabel,
+    read_only: true,
+  };
 }

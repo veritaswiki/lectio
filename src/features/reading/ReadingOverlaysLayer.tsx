@@ -261,6 +261,7 @@ export function ReadingOverlaysLayer({
                 );
               }
             }}
+            onInstantCloze={() => void overlays.instantClozeFromSelection()}
             onCloze={overlays.startClozeFromSelection}
             onQaCard={overlays.startQaFromSelection}
             onSynthesizeNote={overlays.synthesizeNoteFromSelection}

@@ -22,6 +22,7 @@ export const ROUTE_PATHS = {
   vocabBatchKnown: '/api/vocab/batch-known',
   capture: '/api/capture',
   notes: '/api/notes',
+  guestPreview: '/api/guest/preview',
 
   // Vault & workspace import/export
   vaultStatus: '/api/vault/status',

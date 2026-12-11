@@ -1,4 +1,5 @@
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
+import { computeDailySoftQuota, DEFAULT_DAILY_SOFT_QUOTA } from '../../../shared/todayFlow.ts';
 import { ReviewCardCanvas } from './ReviewCardCanvas.tsx';
 import {
   ReviewIntervalPicker,
@@ -11,6 +12,7 @@ import {
   ReviewFlowNudgeBanner,
   ReviewHistoryBanner,
   ReviewProgressHairline,
+  ReviewSoftQuotaBanner,
 } from './ReviewStageBanners.tsx';
 import { FocusCardTelemetryFloat, ReviewStageMicrobar } from './ReviewStageMicrobar.tsx';
 import {
@@ -164,6 +166,12 @@ export function ReviewStage(props: ReviewStageProps) {
   });
 
   const { dualTrack } = session;
+  const [quotaBannerDismissed, setQuotaBannerDismissed] = useState(false);
+  const dailyQuota = computeDailySoftQuota({
+    completedToday: Math.max(todayReviewsCompleted, session.sessionReviewed),
+    pendingCount: dualTrack.totalRemaining,
+    softGoal: props.dailySoftQuota ?? DEFAULT_DAILY_SOFT_QUOTA,
+  });
 
   return (
     <div className={`mem-stream-shell${chrome.focusScreen ? ' is-mini-focus-screen' : ''}`}>
@@ -201,6 +209,9 @@ export function ReviewStage(props: ReviewStageProps) {
               onEnterFocusScreen={chrome.enterFocusScreen}
               onExitFocusScreen={() => chrome.setFocusScreen(false)}
               dualTrackRemaining={dualTrack.totalRemaining}
+              quotaCompletedToday={dailyQuota.completedToday}
+              quotaSoftGoal={dailyQuota.softGoal}
+              quotaGoalMet={dailyQuota.goalMet}
               reviewScope={reviewScope}
               onClearScope={onClearScope}
               nonDefaultModePill={nonDefaultModePill}
@@ -263,6 +274,18 @@ export function ReviewStage(props: ReviewStageProps) {
               onOpenEngineSettings={onOpenEngineSettings}
               toast={toast}
             />
+
+            {dailyQuota.goalMet &&
+              !quotaBannerDismissed &&
+              !session.viewingHistory &&
+              Boolean(session.activeCard) && (
+                <ReviewSoftQuotaBanner
+                  completedToday={dailyQuota.completedToday}
+                  softGoal={dailyQuota.softGoal}
+                  onFinishToday={() => onNavigate('today')}
+                  onContinueBonus={() => setQuotaBannerDismissed(true)}
+                />
+              )}
 
             {session.sessionFlow.fatigued &&
               !session.flowNudgeDismissed &&

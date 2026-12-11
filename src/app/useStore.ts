@@ -9,6 +9,7 @@ import { buildFallbackWorkspaceSnapshot, loadWorkspaceSnapshot, persistWorkspace
 import { readStorageString, STORAGE_KEYS, writeStorageString } from '../lib/storage.ts';
 import { errorMessage } from '../ui/Formatters.ts';
 import type { ToastFn } from '../ui/Toast.tsx';
+import { useGuestPreviewActions } from './guestPreviewState.ts';
 import { useAuthState } from './useAuthState.ts';
 import { type LocalUndoEntry, type PushLocalUndoInput, type UndoRedoExecution, useUndoHistory } from './useUndoHistory.ts';
 import { type OpenDocTab, useWorkspaceNav } from './useWorkspaceNav.ts';
@@ -623,12 +624,13 @@ export function useStore(toast: ToastFn) {
     };
   }, [horizonSec, retention, streamScopeKey, toast]);
 
+  const guestActions = useGuestPreviewActions({ guestModeRef, setSnapshot, setCards, cacheTopicBody, focusTopicInReader });
   const activeVocab: VocabPayload | null = activeTopic
     ? vocabByTopic[activeTopic.id] ?? null
     : vocabByTopic.__global__ ?? null;
 
   return {
-    ...authPublic, ...navPublic, ...undoPublic,
+    ...authPublic, ...navPublic, ...undoPublic, ...guestActions,
     snapshot, setSnapshot, applyAuthoritativeSnapshot,
     cards, cardsLoaded, cardsLoading,
     vocab: activeVocab, globalVocab: vocabByTopic.__global__ ?? null,

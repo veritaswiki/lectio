@@ -203,6 +203,20 @@ export interface VaultUrlClipResult {
   author: string;
 }
 
+export interface GuestPreviewSuggestedCloze {
+  front: string;
+  back: string;
+}
+
+export interface GuestPreviewContentResult {
+  topic: Topic;
+  suggested_clozes: GuestPreviewSuggestedCloze[];
+  word_count: number;
+  est_minutes: number;
+  source_label: string;
+  read_only: true;
+}
+
 export interface DailyBundlePayload {
   iso_date: string;
   note: AtomicNote | null;

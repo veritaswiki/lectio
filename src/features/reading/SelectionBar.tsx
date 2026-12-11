@@ -1,8 +1,9 @@
-import { MoreHorizontal } from 'lucide-react';
+import { MoreHorizontal, Zap } from 'lucide-react';
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { VocabDictHint } from '../../../shared/types.ts';
 import { selectionWord } from '../../../shared/vocab.ts';
 import { lookupOfflineDict } from '../../../shared/vocabDict.ts';
+import { useWorkspaceCopy } from '../../lib/i18n.ts';
 import { clamp } from '../../ui/Formatters.ts';
 import { DURATION_MS, usePresence } from '../../ui/motion.ts';
 
@@ -21,6 +22,7 @@ export interface SelectionBarProps {
   onExtract: () => void;
   onExtractChildTopic: () => void;
   onAnnotate: () => void;
+  onInstantCloze?: () => void;
   onCloze: () => void;
   onQaCard: () => void;
   onSynthesizeNote: () => void;
@@ -37,6 +39,7 @@ export function SelectionBar({
   onExtract,
   onExtractChildTopic,
   onAnnotate,
+  onInstantCloze,
   onCloze,
   onQaCard,
   onSynthesizeNote,
@@ -45,6 +48,7 @@ export function SelectionBar({
   onExtractAndPin,
   onAppendToPinnedNote,
 }: SelectionBarProps) {
+  const selCopy = useWorkspaceCopy().selection;
   const barRef = useRef<HTMLDivElement | null>(null);
   const [barSize, setBarSize] = useState({ w: 280, h: 40 });
   const [moreOpen, setMoreOpen] = useState(false);
@@ -135,11 +139,14 @@ export function SelectionBar({
         </button>
         <button
           type="button"
+          className="selection-instant-cloze"
+          data-selection-instant-cloze="true"
           disabled={busy}
-          onClick={onCloze}
-          title="制作挖空卡片：生成后直接挂接在当前文档下级 (⌥Z)"
+          onClick={onInstantCloze ?? onCloze}
+          title={`${selCopy.instantCloze} (⌥Z)`}
         >
-          挖空
+          <Zap size={12} strokeWidth={1.9} />
+          <span>{selCopy.instantCloze}</span>
         </button>
         <button
           type="button"
@@ -179,6 +186,14 @@ export function SelectionBar({
 
       {moreOpen && (
         <div className="selection-overflow" role="menu" aria-label="更多划选操作">
+          <button
+            type="button"
+            role="menuitem"
+            disabled={busy}
+            onClick={() => runMore(onCloze)}
+          >
+            <span>{selCopy.clozeStudio}</span>
+          </button>
           <button
             type="button"
             role="menuitem"

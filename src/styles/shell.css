@@ -374,6 +374,14 @@
 .guest-preview-pill,.guest-preview-link,.guest-preview-cta{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:var(--r-pill);border:var(--b);background:var(--bg-sheet);color:var(--ink-2);font-size:var(--text-xs);font-weight:500;text-decoration:none;cursor:pointer}
 .guest-preview-pill.is-active,.guest-preview-cta{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 32%,transparent);color:var(--accent)}
 .guest-preview-dismiss{width:24px;height:24px}
+.topbar-more-wrap{position:relative;display:inline-flex;align-items:center}
+.topbar-more-btn{gap:4px}
+.topbar-more-menu{position:absolute;top:calc(100% + 6px);right:0;min-width:184px;padding:6px;border-radius:var(--r-md);border:var(--b);background:var(--bg-sheet);box-shadow:var(--shadow-popover,0 10px 28px rgba(0,0,0,0.16));display:flex;flex-direction:column;gap:2px;z-index:var(--z-popover)}
+.topbar-more-menu[hidden]{display:none}
+.topbar-more-menu button{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:34px;padding:6px 10px;border:0;border-radius:var(--r-sm);background:transparent;color:var(--ink-1);font-size:var(--text-sm);cursor:pointer;transition:background-color var(--t-fast),color var(--t-fast)}
+.topbar-more-menu button:hover,.topbar-more-menu button.is-active{background:var(--bg-hover);color:var(--accent)}
+.topbar-more-item-label{display:inline-flex;align-items:center;gap:8px}
+.topbar-nav-dot{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;background:var(--accent-soft);color:var(--accent)}
 @keyframes ui-drawer-in{from{opacity: 0.65;transform: translate3d(-100%, 0, 0)}to{opacity: 1;transform: translate3d(0, 0, 0)}}
 @keyframes ui-drawer-out{from{opacity: 1;transform: translate3d(0, 0, 0)}to{opacity: 0.65;transform: translate3d(-100%, 0, 0)}}
 @media (hover:hover) and (pointer:fine), (hover:none) and (pointer:none) and (min-width:1025px){.topbar.is-quiet-mode :is(.topbar-search-btn,.topbar-quiet-btn,.btn-capture){opacity:0.9}.topbar.is-quiet-mode:hover .topbar-search-btn,.topbar.is-quiet-mode:hover .topbar-quiet-btn,.topbar.is-quiet-mode:hover .btn-capture,.topbar.is-quiet-mode:focus-within .topbar-search-btn,.topbar.is-quiet-mode:focus-within .topbar-quiet-btn,.topbar.is-quiet-mode:focus-within .btn-capture{opacity:1}.app-shell.is-reading-scrolled .topbar{opacity:0.22}.app-shell.is-reading-scrolled .topbar:hover,.app-shell.is-reading-scrolled .topbar:focus-within{opacity:1}}

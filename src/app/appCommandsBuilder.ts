@@ -52,6 +52,7 @@ export type AppCommandBuilderInput = Omit<UseAppCommandsOptions, 'store' | 'layo
 const TTS_RATES = [1, 1.25, 1.5] as const;
 
 const MODE_NAV_SPECS = [
+  ['open-today-flow', '切换到今日心流（Today）', 'G T', 'today home flow start 今日 心流 首页 目标', 'today'],
   ['open-reading-atelier', '切换到精读工作台（Reading Atelier）', 'G R', 'read reading atelier 精读 阅读 文档 摘录', 'read'],
   ['open-daily-outliner', '打开今日日记与嵌套大纲', 'G D', 'daily journal outliner 日记 大纲 缩放 模板', 'daily'],
   ['open-spatial-whiteboard', '打开空间白板（Whiteboard）', 'G W', 'whiteboard canvas spatial 白板 画布 卡片 空间', 'whiteboard'],

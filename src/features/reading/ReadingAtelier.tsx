@@ -102,6 +102,8 @@ export interface ReadingAtelierProps {
   onOpenFontSettings?: () => void;
   onUndo?: () => Promise<void> | void;
   onGoMemory?: () => void;
+  isGuestPreview?: boolean;
+  onGuestCreateCard?: (input: { topicId: string; front: string; back: string; kind: 'cloze' | 'qa'; blockUid?: string | null }) => unknown;
   onRefreshSnapshot: () => Promise<unknown>;
   onRefreshVocab: (topicId: string) => Promise<VocabPayload | null>;
   toast: ToastFn;
@@ -153,6 +155,8 @@ export function ReadingAtelier({
   onOpenQuickCapture,
   onOpenFontSettings,
   onUndo,
+  isGuestPreview = false,
+  onGuestCreateCard,
   onRefreshSnapshot,
   onRefreshVocab,
   toast,
@@ -264,6 +268,9 @@ export function ReadingAtelier({
     onEditTopic,
     onPatchTopic,
     onRefreshSnapshot,
+    isGuestPreview,
+    onGuestCreateCard,
+    onUndo,
     toast,
   });
 
@@ -327,7 +334,7 @@ export function ReadingAtelier({
     onOpenConfirmDone: () => overlays.setConfirmDoneOpen(true),
     onOpenBranchStats: () => overlays.setBranchStatsOpen(true),
     onCreateExtractFromText: overlays.createExtractFromText,
-    onStartClozeFromSelection: overlays.startClozeFromSelection,
+    onStartClozeFromSelection: () => void overlays.instantClozeFromSelection(),
     onStartQaFromSelection: overlays.startQaFromSelection,
     onSplitFromSelection: overlays.splitFromSelection,
     toast,

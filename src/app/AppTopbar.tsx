@@ -1,4 +1,6 @@
 import {
+  Check,
+  ChevronDown,
   Library,
   LogIn,
   Moon,
@@ -9,7 +11,7 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import { type DragEvent, useState } from 'react';
+import { type DragEvent, useEffect, useRef, useState } from 'react';
 import { usePinboard } from '../features/pinboard/PinboardContext.tsx';
 import { GOLDEN_PATH_COPY, toggleUiLocale, useUiLocale } from '../lib/i18n.ts';
 import { fmtCompactCount } from '../ui/Formatters.ts';
@@ -17,13 +19,16 @@ import { AnimatedIconSwap } from '../ui/motion.ts';
 import { MODULE_BY_ID } from './moduleRegistry.ts';
 import type { OpenDocTab, WorkspaceMode } from './useStore.ts';
 
-const PRIMARY_STAGE_IDS: readonly WorkspaceMode[] = ['read', 'daily', 'whiteboard', 'memory', 'lexicon'];
+const PRIMARY_STAGE_IDS: readonly WorkspaceMode[] = ['today', 'read', 'memory'];
+const SECONDARY_STAGE_IDS: readonly WorkspaceMode[] = ['daily', 'whiteboard', 'lexicon'];
 
 export interface AppTopbarProps {
   mode: WorkspaceMode;
   drawerOpen: boolean;
   showDrawerToggle: boolean;
   dueCount: number;
+  calmBadgeCount?: number;
+  goalMet?: boolean;
   showDocTabs: boolean;
   openDocs: OpenDocTab[];
   activeTopicId: string | null;
@@ -51,6 +56,8 @@ export function AppTopbar({
   drawerOpen,
   showDrawerToggle,
   dueCount,
+  calmBadgeCount,
+  goalMet = false,
   showDocTabs,
   openDocs,
   activeTopicId,
@@ -79,6 +86,27 @@ export function AppTopbar({
   const pinCount = pinboard?.state.items.length ?? 0;
   const [dragTabId, setDragTabId] = useState<string | null>(null);
   const [overTabId, setOverTabId] = useState<string | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (!moreWrapRef.current?.contains(e.target as Node)) setMoreOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [moreOpen]);
+
+  const effectiveCalmCount = calmBadgeCount ?? dueCount;
+  const isSecondaryActive = SECONDARY_STAGE_IDS.includes(mode);
 
   const handleTabDragStart = (topicId: string) => (e: DragEvent<HTMLDivElement>) => {
     setDragTabId(topicId);
@@ -123,9 +151,9 @@ export function AppTopbar({
 
         <button
           type="button"
-          className={`topbar-brand serif${mode !== 'read' && mode !== 'system' ? ' is-secondary-mobile' : ''}`}
+          className={`topbar-brand serif${mode !== 'read' && mode !== 'today' && mode !== 'system' ? ' is-secondary-mobile' : ''}`}
           title={topbarCopy.brandTitle}
-          onClick={() => onModeChange('read')}
+          onClick={() => onModeChange('today')}
         >
           Lectio
         </button>
@@ -205,12 +233,60 @@ export function AppTopbar({
               onClick={() => onModeChange(stageId)}
             >
               <span>{label}</span>
-              {stageId === 'memory' && dueCount > 0 && (
-                <span className="topbar-nav-cnt num">{fmtCompactCount(dueCount)}</span>
-              )}
+              {stageId === 'memory' && goalMet ? (
+                <span className="topbar-nav-dot is-complete" aria-hidden="true">
+                  <Check size={10} strokeWidth={2.2} />
+                </span>
+              ) : stageId === 'memory' && effectiveCalmCount > 0 ? (
+                <span className="topbar-nav-cnt num">{fmtCompactCount(effectiveCalmCount)}</span>
+              ) : null}
             </button>
           );
         })}
+
+        <div ref={moreWrapRef} className="topbar-more-wrap">
+          <button
+            type="button"
+            data-topbar-more="true"
+            className={`topbar-nav-item topbar-more-btn${isSecondaryActive || moreOpen ? ' is-active' : ''}`}
+            aria-haspopup="menu"
+            aria-expanded={moreOpen}
+            aria-label={topbarCopy.moreAria}
+            onClick={() => setMoreOpen((v) => !v)}
+          >
+            <span>{isSecondaryActive ? stageCopy[mode] : topbarCopy.moreLabel}</span>
+            <ChevronDown size={12} strokeWidth={1.75} />
+          </button>
+
+          <div className="topbar-more-menu" role="menu" aria-label={topbarCopy.moreAria} hidden={!moreOpen}>
+            {SECONDARY_STAGE_IDS.map((stageId) => {
+              const spec = MODULE_BY_ID[stageId];
+              const Icon = spec.Icon;
+              const active = mode === stageId;
+              return (
+                <button
+                  key={stageId}
+                  type="button"
+                  role="menuitem"
+                  data-stage-id={stageId}
+                  className={active ? 'is-active' : undefined}
+                  onMouseEnter={() => onPrefetchMode(stageId)}
+                  onFocus={() => onPrefetchMode(stageId)}
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onModeChange(stageId);
+                  }}
+                >
+                  <span className="topbar-more-item-label">
+                    <Icon size={13} strokeWidth={1.75} />
+                    <span>{stageCopy[stageId]}</span>
+                  </span>
+                  <kbd className="topbar-kbd">{spec.chordLabel}</kbd>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </nav>
 
       <div className="topbar-right">

@@ -9,6 +9,7 @@ export type UiLocale = 'zh-CN' | 'en';
 export const GOLDEN_PATH_COPY = {
   'zh-CN': {
     stages: {
+      today: '今日',
       read: '精读',
       daily: '日记',
       whiteboard: '白板',
@@ -20,8 +21,10 @@ export const GOLDEN_PATH_COPY = {
       library: '资料库',
       libraryAria: '资料库抽屉',
       libraryTitle: '展开或收起资料库 (⌘\\)',
-      brandTitle: '返回精读画布 (G R)',
+      brandTitle: '返回今日心流 (G T)',
       navAria: '主工作区导航',
+      moreLabel: '更多',
+      moreAria: '更多工作区',
       search: '搜索',
       searchAria: '全局搜索与命令面板',
       searchTitle: '全局搜索、跳转文档与命令面板 (⌘K)',
@@ -45,6 +48,7 @@ export const GOLDEN_PATH_COPY = {
       stepExtract: '2. 摘录',
       stepWhiteboard: '3. 白板',
       stepReview: '4. 每日复习',
+      ctaTryout: '试读链接 / 文本',
       ctaDownload: '下载本地桌面版',
       ctaSignIn: '早鸟许可 / 登录同步',
       ctaDismiss: '收起访客引导栏',
@@ -101,6 +105,7 @@ export const GOLDEN_PATH_COPY = {
   },
   en: {
     stages: {
+      today: 'Today',
       read: 'Read',
       daily: 'Outliner',
       whiteboard: 'Whiteboard',
@@ -112,8 +117,10 @@ export const GOLDEN_PATH_COPY = {
       library: 'Library',
       libraryAria: 'Library drawer',
       libraryTitle: 'Toggle library drawer (⌘\\)',
-      brandTitle: 'Back to Reading Canvas (G R)',
+      brandTitle: 'Back to Today (G T)',
       navAria: 'Primary workspace navigation',
+      moreLabel: 'More',
+      moreAria: 'More workspaces',
       search: 'Search',
       searchAria: 'Global search and command palette',
       searchTitle: 'Search, jump to topic & commands (⌘K)',
@@ -137,6 +144,7 @@ export const GOLDEN_PATH_COPY = {
       stepExtract: '2. Extract',
       stepWhiteboard: '3. Whiteboard',
       stepReview: '4. Daily Review',
+      ctaTryout: 'Try URL / Text',
       ctaDownload: 'Download Desktop',
       ctaSignIn: 'Early-Bird / Sign In',
       ctaDismiss: 'Dismiss guest preview bar',
