@@ -33,6 +33,7 @@ const CARD_CREATION_EXACT = new Set<string>([
   ROUTE_PATHS.cards,
   ROUTE_PATHS.cardsBatch,
   ROUTE_PATHS.cardsOcclusion,
+  ROUTE_PATHS.capture,
   ROUTE_PATHS.importExternal,
   ROUTE_PATHS.importBundle,
 ]);
@@ -139,6 +140,7 @@ export function shouldInvalidateStorageCache(method: string, pathname: string): 
   return (
     STORAGE_UPLOAD_EXACT.has(pathname) ||
     TOPIC_CREATION_EXACT.has(pathname) ||
+    pathname === ROUTE_PATHS.capture ||
     pathname === ROUTE_PATHS.workspaceReset ||
     pathname === ROUTE_PATHS.vaultSync
   );

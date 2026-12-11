@@ -1,4 +1,5 @@
 import type { StoreContext } from './db/context.ts';
+import { captureQuickItem, type QuickCaptureInput } from './domains/captureService.ts';
 import { exportMarkdownBundleZip, exportRoamJson } from './vault/roamAndBundleExport.ts';
 import {
   exportFullBundleJson,
@@ -85,6 +86,9 @@ export class SymbioteStoreExtensions {
 
   async createOcclusionCards(input: Parameters<typeof createOcclusionCards>[1]) {
     return createOcclusionCards(this.ctx, input);
+  }
+  async captureQuickItem(input: QuickCaptureInput) {
+    return captureQuickItem(this.ctx, input);
   }
   batchMutateTopics(input: Parameters<typeof batchMutateTopics>[1]) {
     return batchMutateTopics(this.ctx, input);
