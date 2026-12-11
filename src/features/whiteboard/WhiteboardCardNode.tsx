@@ -1,5 +1,5 @@
 import { ArrowUpRight, BookOpen, CalendarDays, FileText, FolderKanban, Link2, Pin, Quote, Type } from 'lucide-react';
-import { type PointerEvent, useEffect, useState } from 'react';
+import { type PointerEvent, useEffect, useRef, useState } from 'react';
 import type { AtomicNote, Extract, Topic, WhiteboardItem } from '../../../shared/types.ts';
 import { api } from '../../api/client.ts';
 import { useBiText, useWorkspaceCopy } from '../../lib/i18n.ts';
@@ -15,9 +15,12 @@ export interface WhiteboardCardNodeProps {
   heat?: MemoryHeatSummary;
   selected: boolean;
   editing: boolean;
+  resizing?: boolean;
   connectMode: boolean;
   connectSource: boolean;
   onPointerDownCard: (e: PointerEvent<HTMLElement>, item: WhiteboardItem) => void;
+  onResizeStart?: (e: PointerEvent<HTMLButtonElement>, item: WhiteboardItem) => void;
+  onResetSize?: (item: WhiteboardItem) => void;
   onStartConnect: (e: PointerEvent<HTMLButtonElement>, item: WhiteboardItem) => void;
   onCompleteConnect: (item: WhiteboardItem) => void;
   onEnterEdit: (id: string) => void;
@@ -31,8 +34,8 @@ export interface WhiteboardCardNodeProps {
 }
 
 export function WhiteboardCardNode({
-  item, note, extract, topic, subboardTitle, heat, selected, editing, connectMode, connectSource,
-  onPointerDownCard, onStartConnect, onCompleteConnect, onEnterEdit, onExitEdit, onPatchContent,
+  item, note, extract, topic, subboardTitle, heat, selected, editing, resizing = false, connectMode, connectSource,
+  onPointerDownCard, onResizeStart, onResetSize, onStartConnect, onCompleteConnect, onEnterEdit, onExitEdit, onPatchContent,
   onOpenTopic, onOpenNote, onSendToDaily, onOpenSubboard, onRefreshSnapshot,
 }: WhiteboardCardNodeProps) {
   const pinboard = usePinboard();
@@ -54,10 +57,30 @@ export function WhiteboardCardNode({
 
   const [titleDraft, setTitleDraft] = useState(resolvedTitle);
   const [bodyDraft, setBodyDraft] = useState(resolvedBody);
+  const [isOverflowing, setIsOverflowing] = useState(false);
+  const previewRef = useRef<HTMLParagraphElement | null>(null);
 
   useEffect(() => {
     if (!editing) { setTitleDraft(resolvedTitle); setBodyDraft(resolvedBody); }
   }, [editing, resolvedBody, resolvedTitle]);
+
+  useEffect(() => {
+    if (editing) {
+      setIsOverflowing(false);
+      return;
+    }
+    const el = previewRef.current;
+    if (!el) return;
+    const measure = () => {
+      const next = el.scrollHeight > el.clientHeight + 2;
+      setIsOverflowing((prev) => (prev === next ? prev : next));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [editing, item.height, item.width, previewBody]);
 
   const commitInlineEdit = async () => {
     if (item.kind === 'card' && item.ref_id && note) {
@@ -87,7 +110,7 @@ export function WhiteboardCardNode({
 
   return (
     <article
-      className={['wb-card', `is-color-${item.color}`, `is-kind-${item.kind}`, selected ? 'is-selected' : '', editing ? 'is-editing' : '', connectSource ? 'is-connect-src' : ''].filter(Boolean).join(' ')}
+      className={['wb-card', `is-color-${item.color}`, `is-kind-${item.kind}`, selected ? 'is-selected' : '', editing ? 'is-editing' : '', resizing ? 'is-resizing' : '', connectSource ? 'is-connect-src' : ''].filter(Boolean).join(' ')}
       data-wb-item-id={item.id}
       style={{ left: `${item.x}px`, top: `${item.y}px`, width: `${item.width}px`, height: `${item.height}px`, zIndex: selected ? 40 : Math.max(2, item.z_index + 2) }}
       onPointerDown={(e) => {
@@ -170,7 +193,7 @@ export function WhiteboardCardNode({
           ) : null}
         </div>
       </header>
-      <div className="wb-card-body">
+      <div className={`wb-card-body${isOverflowing ? ' is-overflowing' : ''}`}>
         {editing ? (
           <div className="wb-inline-editor" onPointerDown={(e) => e.stopPropagation()}>
             {item.kind === 'card' && (
@@ -195,11 +218,28 @@ export function WhiteboardCardNode({
         ) : (
           <>
             <h4 className="wb-card-title" title={resolvedTitle}>{resolvedTitle}</h4>
-            <p className="wb-card-preview">{previewBody || (item.kind === 'subboard' ? L('双击进入下级嵌套空间白板…', 'Double-click to open sub-board…') : L('双击卡片就地编辑内容…', 'Double-click to edit inline…'))}</p>
+            <p ref={previewRef} className="wb-card-preview">{previewBody || (item.kind === 'subboard' ? L('双击进入下级嵌套空间白板…', 'Double-click to open sub-board…') : L('双击卡片就地编辑内容…', 'Double-click to edit inline…'))}</p>
             <div className="wb-card-fade" aria-hidden="true" />
           </>
         )}
       </div>
+      {!editing && onResizeStart && (
+        <button
+          type="button"
+          className="wb-card-resize"
+          data-wb-resize-handle="se"
+          aria-label="调整卡片尺寸"
+          title="拖拽调整卡片尺寸（双击还原）"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            onResizeStart(e, item);
+          }}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            onResetSize?.(item);
+          }}
+        />
+      )}
     </article>
   );
 }

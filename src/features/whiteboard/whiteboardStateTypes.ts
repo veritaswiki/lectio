@@ -48,6 +48,9 @@ export type WhiteboardAction =
   | { type: 'BEGIN_DRAG'; itemIds: string[] }
   | { type: 'MOVE_ITEMS'; deltas: Record<string, WorldPoint> }
   | { type: 'END_DRAG' }
+  | { type: 'BEGIN_RESIZE'; itemId: string }
+  | { type: 'RESIZE_ITEM'; id: string; width: number; height: number }
+  | { type: 'END_RESIZE' }
   | { type: 'BEGIN_CONNECT'; fromId: string; pointer: WorldPoint }
   | { type: 'UPDATE_CONNECT'; pointer: WorldPoint }
   | { type: 'COMPLETE_CONNECT'; toId: string; edge: WhiteboardEdge }
